@@ -782,6 +782,29 @@ test.describe("typegen", () => {
       await $("pnpm typecheck");
     });
 
+    test("works with tsconfig 'exactOptionalPropertyTypes' set to 'true'", async ({
+      edit,
+      $,
+    }) => {
+      await edit({
+        "app/routes.ts": tsx`
+          import { type RouteConfig } from "@react-router/dev/routes";
+          export default [] satisfies RouteConfig;
+        `,
+        "app/handler.ts": tsx`
+          import { createRequestHandler } from "react-router";
+          import * as serverBuild from "virtual:react-router/server-build";
+          export default createRequestHandler(serverBuild);
+        `,
+        "tsconfig.json": (contents) => {
+          const tsconfig = JSON.parse(contents);
+          tsconfig.compilerOptions.exactOptionalPropertyTypes = true;
+          return JSON.stringify(tsconfig, null, 2);
+        },
+      });
+      await $("pnpm typecheck");
+    });
+
     test("dynamic import matches 'createRequestHandler' function argument type", async ({
       edit,
       $,
