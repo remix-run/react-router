@@ -679,6 +679,7 @@ function applyManifestPatches(
         undefined,
         undefined,
         isApiOnly,
+        manifest.crossOrigin,
       ),
     ),
   );

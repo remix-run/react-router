@@ -141,6 +141,7 @@ function createHydratedRouter({
     undefined,
     undefined,
     isApiOnly,
+    ssrInfo.manifest.crossOrigin,
   );
 
   let hydrationData: HydrationState | undefined = undefined;

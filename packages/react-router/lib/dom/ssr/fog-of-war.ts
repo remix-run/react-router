@@ -520,6 +520,7 @@ export async function fetchAndApplyManifestPatches(
         undefined,
         undefined,
         isApiOnly,
+        manifest.crossOrigin,
       ),
     ),
   );
