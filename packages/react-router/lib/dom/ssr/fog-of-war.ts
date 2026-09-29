@@ -137,14 +137,18 @@ export function getPatchRoutesOnNavigationFunction(
       return;
     }
     let { state } = getRouter();
+    let { navigation } = state;
     let isFetcher = Boolean(fetcherKey);
+    let replayNavigation =
+      navigation.location &&
+      (!navigation.formMethod || navigation.formMethod.toUpperCase() === "GET");
+    let preserveCurrentHash = isFetcher && !replayNavigation;
     await fetchAndApplyManifestPatches(
       [path],
-      // If we're patching for a fetcher call, reload the current location
-      // Otherwise prefer any ongoing navigation location
-      isFetcher
+      // Fetchers reload the current location unless a GET navigation can be replayed.
+      preserveCurrentHash
         ? window.location.href
-        : createPath(state.navigation.location || state.location),
+        : createPath(navigation.location || state.location),
       manifest,
       routeModules,
       ssr,
@@ -156,7 +160,7 @@ export function getPatchRoutesOnNavigationFunction(
       fetchImplementation,
       serverOrigin,
       isApiOnly,
-      isFetcher,
+      preserveCurrentHash,
     );
   };
 }

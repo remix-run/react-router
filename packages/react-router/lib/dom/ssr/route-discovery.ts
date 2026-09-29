@@ -207,6 +207,7 @@ export class RouteDiscoveryRuntime {
   private async dispatchMismatch(
     source: ManifestMismatchEvent["source"],
     reloadUrl: string | null,
+    preserveCurrentHash = false,
   ) {
     let { version } = this.ssrInfo.manifest;
     let stopped = false;
@@ -226,7 +227,7 @@ export class RouteDiscoveryRuntime {
               true,
               version,
               reloadUrl,
-              source === "fetcher",
+              preserveCurrentHash,
             );
           }
         });
@@ -301,6 +302,7 @@ export class RouteDiscoveryRuntime {
     reloadUrl: string | null,
     signal?: AbortSignal,
     patch = this.router.patchRoutes,
+    preserveCurrentHash = source === "fetcher",
   ): Promise<DiscoveryResult> {
     let { manifest, routeModules, context } = this.ssrInfo;
     if (signal?.aborted) return { type: "aborted" };
@@ -365,7 +367,9 @@ export class RouteDiscoveryRuntime {
           ) {
             if (!this.mismatch) {
               this.mismatch = Promise.resolve()
-                .then(() => this.dispatchMismatch(source, reloadUrl))
+                .then(() =>
+                  this.dispatchMismatch(source, reloadUrl, preserveCurrentHash),
+                )
                 .finally(() => {
                   this.mismatch = undefined;
                 });
@@ -375,7 +379,7 @@ export class RouteDiscoveryRuntime {
             // Defaults recover each operation independently: an eager warning
             // must not suppress a concurrent navigation's document reload.
             await waitForDiscovery(
-              this.dispatchMismatch(source, reloadUrl),
+              this.dispatchMismatch(source, reloadUrl, preserveCurrentHash),
               signal,
             );
           }
@@ -510,14 +514,21 @@ export function getCustomPatchRoutesOnNavigationFunction(
 
   return async ({ path, patch, signal, fetcherKey }) => {
     let { state } = getRouter();
+    let { navigation } = state;
+    let isFetcher = fetcherKey != null;
+    let replayNavigation =
+      navigation.location &&
+      (!navigation.formMethod || navigation.formMethod.toUpperCase() === "GET");
+    let preserveCurrentHash = isFetcher && !replayNavigation;
     let result = await runtime.discover(
       [path],
-      fetcherKey != null ? "fetcher" : "navigation",
-      fetcherKey != null
+      isFetcher ? "fetcher" : "navigation",
+      preserveCurrentHash
         ? window.location.href
-        : createPath(state.navigation.location || state.location),
+        : createPath(navigation.location || state.location),
       signal,
       patch,
+      preserveCurrentHash,
     );
     if (result.type === "version-mismatch") throw new DiscoveryCancelledError();
   };
