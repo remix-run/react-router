@@ -40,6 +40,8 @@ export async function decode(
   } else {
     donePromise = decodeDeferred.call(decoder, reader).catch((reason) => {
       for (const deferred of Object.values(decoder.deferred)) {
+        // Deferred values may never be consumed after an interrupted navigation.
+        deferred.promise.catch(() => {});
         deferred.reject(reason);
       }
 
