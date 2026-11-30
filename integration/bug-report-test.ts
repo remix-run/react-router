@@ -1,8 +1,15 @@
-import { expect } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 
-import { createEditor, test, viteConfig } from "./helpers/vite.js";
+import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
+import type { Fixture, AppFixture } from "./helpers/create-fixture.js";
+import {
+  createAppFixture,
+  createFixture,
+  js,
+} from "./helpers/create-fixture.js";
 
-const js = String.raw;
+let fixture: Fixture;
+let appFixture: AppFixture;
 
 ////////////////////////////////////////////////////////////////////////////////
 // 👋 Hola! I'm here to help you write a great bug report pull request.
@@ -43,46 +50,75 @@ const js = String.raw;
 //    ```
 ////////////////////////////////////////////////////////////////////////////////
 
-test("dev server picks up edited .env values after restarting", async ({
-  page,
-  dev,
-}) => {
-  let { cwd, port } = await dev(async ({ port }) => ({
-    "vite.config.js": await viteConfig.basic({ port }),
-    ".env": "ENV_VAR_FROM_DOTENV_FILE=old\n",
-    "app/routes.ts": js`
-      import { type RouteConfig, index } from "@react-router/dev/routes";
+test.beforeEach(async ({ context }) => {
+  await context.route(/\.data$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    route.continue();
+  });
+});
 
-      export default [index("routes/_index.tsx")] satisfies RouteConfig;
-    `,
-    "app/routes/_index.tsx": js`
-      import { useLoaderData } from "react-router";
+test.beforeAll(async () => {
+  fixture = await createFixture({
+    ////////////////////////////////////////////////////////////////////////////
+    // 💿 Next, add files to this object, just like files in a real app,
+    // `createFixture` will make an app and run your tests against it.
+    ////////////////////////////////////////////////////////////////////////////
+    files: {
+      "app/routes/_index.tsx": js`
+        import { useLoaderData, Link } from "react-router";
 
-      export const loader = () => process.env.ENV_VAR_FROM_DOTENV_FILE;
+        export function loader() {
+          return "pizza";
+        }
 
-      export default function Index() {
-        return <div data-env>{useLoaderData()}</div>;
-      }
-    `,
-  }));
-  let url = `http://localhost:${port}/`;
+        export default function Index() {
+          let data = useLoaderData();
+          return (
+            <div>
+              {data}
+              <Link to="/burgers">Other Route</Link>
+            </div>
+          )
+        }
+      `,
 
-  await page.goto(url, { waitUntil: "networkidle" });
-  await expect(page.locator("[data-env]")).toHaveText("old");
+      "app/routes/burgers.tsx": js`
+        export default function Index() {
+          return <div>cheeseburger</div>;
+        }
+      `,
+    },
+  });
 
-  // Vite restarts the dev server in the same process when `.env` changes
-  let edit = createEditor(cwd);
-  await edit(".env", () => "ENV_VAR_FROM_DOTENV_FILE=new\n");
+  // This creates an interactive app using playwright.
+  appFixture = await createAppFixture(fixture);
+});
 
-  await expect
-    .poll(
-      async () => {
-        await page.goto(url, { waitUntil: "networkidle" });
-        return page.locator("[data-env]").textContent();
-      },
-      { timeout: 10_000 },
-    )
-    .toBe("new");
+test.afterAll(() => {
+  appFixture.close();
+});
+
+////////////////////////////////////////////////////////////////////////////////
+// 💿 Almost done, now write your failing test case(s) down here Make sure to
+// add a good description for what you expect React Router to do 👇🏽
+////////////////////////////////////////////////////////////////////////////////
+
+test("[description of what you expect it to do]", async ({ page }) => {
+  let app = new PlaywrightFixture(appFixture, page);
+  // You can test any request your app might get using `fixture`.
+  let response = await fixture.requestDocument("/");
+  expect(await response.text()).toMatch("pizza");
+
+  // If you need to test interactivity use the `app`
+  await app.goto("/");
+  await app.clickLink("/burgers");
+  await page.waitForSelector("text=cheeseburger");
+
+  // If you're not sure what's going on, you can "poke" the app, it'll
+  // automatically open up in your browser for 20 seconds, so be quick!
+  // await app.poke(20);
+
+  // Go check out the other tests to see what else you can do.
 });
 
 ////////////////////////////////////////////////////////////////////////////////

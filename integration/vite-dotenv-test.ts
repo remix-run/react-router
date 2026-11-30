@@ -6,6 +6,7 @@ import * as Express from "./helpers/express";
 import { test } from "./helpers/fixtures";
 import * as Stream from "./helpers/stream";
 import { viteMajorTemplates, getTemplates } from "./helpers/templates";
+import { createEditor, test as viteTest, viteConfig } from "./helpers/vite.js";
 
 const templates = [
   ...viteMajorTemplates,
@@ -111,5 +112,54 @@ test.describe("Vite .env", () => {
         });
       });
     });
+  });
+});
+
+viteTest.describe("Vite .env in dev", () => {
+  viteMajorTemplates.forEach((template) => {
+    viteTest(
+      `picks up edited .env values after restarting (${template.displayName})`,
+      async ({ page, dev }) => {
+        let { cwd, port } = await dev(
+          async ({ port }) => ({
+            "vite.config.js": await viteConfig.basic({ port }),
+            ".env": "ENV_VAR_FROM_DOTENV_FILE=old\n",
+            "app/routes.ts": tsx`
+              import { type RouteConfig, index } from "@react-router/dev/routes";
+
+              export default [index("routes/_index.tsx")] satisfies RouteConfig;
+            `,
+            "app/routes/_index.tsx": tsx`
+              import { useLoaderData } from "react-router";
+
+              export const loader = () => process.env.ENV_VAR_FROM_DOTENV_FILE;
+
+              export default function Index() {
+                return <div data-env>{useLoaderData()}</div>;
+              }
+            `,
+          }),
+          template.name,
+        );
+        let url = `http://localhost:${port}/`;
+
+        await page.goto(url, { waitUntil: "networkidle" });
+        await expect(page.locator("[data-env]")).toHaveText("old");
+
+        // Vite restarts the dev server in the same process when `.env` changes
+        let edit = createEditor(cwd);
+        await edit(".env", () => "ENV_VAR_FROM_DOTENV_FILE=new\n");
+
+        await expect
+          .poll(
+            async () => {
+              await page.goto(url, { waitUntil: "networkidle" });
+              return page.locator("[data-env]").textContent();
+            },
+            { timeout: 10_000 },
+          )
+          .toBe("new");
+      },
+    );
   });
 });
