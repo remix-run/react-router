@@ -2057,9 +2057,9 @@ export type ScrollRestorationProps = ScriptsProps & {
 };
 
 /**
- * Emulates the browser's scroll restoration on location changes. Scroll position 
- * is restored as soon as a navigation completes, so it applies to the initial render 
- * page height.  Apps should only render one of these, right before the {@link Scripts} 
+ * Emulates the browser's scroll restoration on location changes. Scroll position
+ * is restored as soon as a navigation completes, so it applies to the initial render
+ * page height.  Apps should only render one of these, right before the {@link Scripts}
  * component.
  *
  * ```tsx
