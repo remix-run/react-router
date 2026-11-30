@@ -902,14 +902,10 @@ describe("flatRoutes", () => {
           `${rootDirectory}/staff`,
         ]);
 
-        let staffFolder =
-          process.platform === "win32"
-            ? String.raw`${rootDirectory}\\staff`
-            : `${rootDirectory}/staff`;
         expect(
           flatRoutes(
             appDirectory,
-            [`${rootDirectory}/home.tsx`, staffFolder],
+            [`${rootDirectory}/home.tsx`, `${rootDirectory}/staff`],
             rootDirectory,
           ),
         ).toEqual({});
@@ -918,6 +914,56 @@ describe("flatRoutes", () => {
       }
     },
   );
+
+  test.each([
+    [
+      "ignores folders with either separator and skips dot folders",
+      ["routes/staff", String.raw`routes\\legacy`],
+      "routes/home.tsx",
+    ],
+    [
+      "honors a negated forward-slash glob",
+      ["!routes/staff"],
+      "routes/staff/route.tsx",
+    ],
+    [
+      "preserves a negated escaped-backslash glob",
+      [String.raw`!routes\\staff`],
+      "routes/staff/route.tsx",
+    ],
+  ])("%s on Windows", (_name, ignoredPatterns, expectedFile) => {
+    let appDirectory = mkdtempSync(path.join(os.tmpdir(), "rr-flat-routes-"));
+    let routesDirectory = path.join(appDirectory, "routes");
+    let folderPaths = ["staff", "legacy", ".notes"].map((folder) =>
+      normalizeSlashes(path.join(routesDirectory, folder)),
+    );
+    let nativeRelative = path.relative;
+    let windowsRelative = path.win32.relative;
+    let relative = jest
+      .spyOn(path, "relative")
+      .mockImplementation((from, to) =>
+        from === appDirectory && folderPaths.includes(to)
+          ? windowsRelative(from, to)
+          : nativeRelative(from, to),
+      );
+
+    try {
+      for (let folderPath of folderPaths) {
+        mkdirSync(folderPath, { recursive: true });
+        writeFileSync(path.join(folderPath, "route.tsx"), "");
+      }
+      writeFileSync(path.join(appDirectory, "root.tsx"), "");
+      writeFileSync(path.join(routesDirectory, "home.tsx"), "");
+
+      let routes = flatRoutes(appDirectory, ignoredPatterns);
+      expect(Object.values(routes).map(({ file }) => file)).toEqual([
+        expectedFile,
+      ]);
+    } finally {
+      relative.mockRestore();
+      rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
 
   describe("throws expected errors", () => {
     let tempDir = path.join(

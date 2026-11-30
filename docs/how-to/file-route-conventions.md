@@ -37,7 +37,7 @@ export default flatRoutes({
 }) satisfies RouteConfig;
 ```
 
-For a folder route, the glob matches the folder path itself. On Windows, escape the backslashes in folder paths, as in `` String.raw`routes\\staff` ``.
+For a folder route, match the containing folder path. Use forward slashes on all platforms.
 
 Set `rootDirectory` to look for routes in another directory. Globs are still relative to the app directory, so the following example looks for routes in `app/file-routes` and ignores `app/file-routes/home.tsx`.
 

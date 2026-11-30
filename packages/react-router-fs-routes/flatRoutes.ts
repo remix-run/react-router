@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { makeRe } from "minimatch";
+import { Minimatch } from "minimatch";
 
 import type { RouteManifest, RouteManifestEntry } from "./manifest";
 import { normalizeSlashes } from "./normalizeSlashes";
@@ -71,14 +71,20 @@ class PrefixLookupTrie {
   }
 }
 
+type IgnoredRoutePattern = { regex: RegExp; negated: boolean };
+
 export function flatRoutes(
   appDirectory: string,
   ignoredFilePatterns: string[] = [],
   prefix = "routes",
 ) {
-  let ignoredFileRegex = Array.from(new Set(["**/.*", ...ignoredFilePatterns]))
-    .map((re) => makeRe(re))
-    .filter((re: any): re is RegExp => !!re);
+  let ignoredPatterns = Array.from(
+    new Set(["**/.*", ...ignoredFilePatterns]),
+  ).flatMap((pattern) => {
+    let matcher = new Minimatch(pattern);
+    let regex = matcher.makeRe();
+    return regex ? [{ regex, negated: matcher.negate }] : [];
+  });
   let routesDir = path.join(appDirectory, prefix);
 
   let rootRoute = findFile(appDirectory, "root", routeModuleExts);
@@ -108,13 +114,9 @@ export function flatRoutes(
     let route: string | null = null;
     // If it's a directory, don't recurse into it, instead just look for a route module
     if (entry.isDirectory()) {
-      route = findRouteModuleForFolder(
-        appDirectory,
-        filepath,
-        ignoredFileRegex,
-      );
+      route = findRouteModuleForFolder(appDirectory, filepath, ignoredPatterns);
     } else if (entry.isFile()) {
-      route = findRouteModuleForFile(appDirectory, filepath, ignoredFileRegex);
+      route = findRouteModuleForFile(appDirectory, filepath, ignoredPatterns);
     }
 
     if (route) routes.push(route);
@@ -300,10 +302,10 @@ export function flatRoutesUniversal(
 function findRouteModuleForFile(
   appDirectory: string,
   filepath: string,
-  ignoredFileRegex: RegExp[],
+  ignoredPatterns: IgnoredRoutePattern[],
 ): string | null {
   let relativePath = normalizeSlashes(path.relative(appDirectory, filepath));
-  let isIgnored = ignoredFileRegex.some((regex) => regex.test(relativePath));
+  let isIgnored = ignoredPatterns.some(({ regex }) => regex.test(relativePath));
   if (isIgnored) return null;
   return filepath;
 }
@@ -311,10 +313,20 @@ function findRouteModuleForFile(
 function findRouteModuleForFolder(
   appDirectory: string,
   filepath: string,
-  ignoredFileRegex: RegExp[],
+  ignoredPatterns: IgnoredRoutePattern[],
 ): string | null {
   let relativePath = path.relative(appDirectory, filepath);
-  let isIgnored = ignoredFileRegex.some((regex) => regex.test(relativePath));
+  let normalizedPath = normalizeSlashes(relativePath);
+  let isIgnored = ignoredPatterns.some(({ regex, negated }) => {
+    let normalizedMatch = regex.test(normalizedPath);
+    if (normalizedPath === relativePath) return normalizedMatch;
+
+    // Keep accepting escaped Windows separators in existing folder globs.
+    let nativeMatch = regex.test(relativePath);
+    return negated
+      ? normalizedMatch && nativeMatch
+      : normalizedMatch || nativeMatch;
+  });
   if (isIgnored) return null;
 
   let routeRouteModule = findFile(filepath, "route", routeModuleExts);
