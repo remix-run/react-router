@@ -84,6 +84,11 @@ describe("a memory history", () => {
       expect(history.createURL("\\/about").pathname).toBe("//about");
     });
 
+    it("preserves a trailing pathname space", () => {
+      let history = createMemoryHistory();
+      expect(history.createURL("/books ").pathname).toBe("/books%20");
+    });
+
     it("keeps absolute URLs intact", () => {
       let history = createMemoryHistory();
       let url = history.createURL("https://example.com/about?tab=1#top");

@@ -311,7 +311,7 @@ export function createMemoryHistory(
     },
     createHref,
     createURL(to) {
-      return createBrowserURLImpl(null, to);
+      return createURLImpl(to);
     },
     encodeLocation(to: To) {
       let path = typeof to === "string" ? parsePath(to) : to;
@@ -737,7 +737,7 @@ function getUrlBasedHistory(
   }
 
   function createURL(to: To): URL {
-    return createBrowserURLImpl(window, to);
+    return createURLImpl(to, window);
   }
 
   let history: History = {
@@ -782,9 +782,9 @@ function getUrlBasedHistory(
   return history;
 }
 
-export function createBrowserURLImpl(
-  windowImpl: Window | null,
+export function createURLImpl(
   to: To,
+  windowImpl?: Window,
   isAbsolute = false,
 ): URL {
   let base = "http://localhost";
