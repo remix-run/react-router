@@ -2057,7 +2057,10 @@ export type ScrollRestorationProps = ScriptsProps & {
 };
 
 /**
- * Emulates the browser's scroll restoration on location changes. Apps should only render one of these, right before the {@link Scripts} component.
+ * Emulates the browser's scroll restoration on location changes. Scroll position 
+ * is restored as soon as a navigation completes, so it applies to the initial render 
+ * page height.  Apps should only render one of these, right before the {@link Scripts} 
+ * component.
  *
  * ```tsx
  * import { ScrollRestoration } from "react-router";
@@ -2073,11 +2076,6 @@ export type ScrollRestorationProps = ScriptsProps & {
  *   );
  * }
  * ```
- *
- * The saved scroll position is restored as soon as a navigation completes, so
- * the page has to be tall enough to scroll there at that point. Data from route
- * `loader`s is already rendered by then, but data that a component fetches after
- * it renders (for example in a `useEffect`) is not, so the position is lost.
  *
  * This component renders an inline `<script>` to prevent scroll flashing. The
  * `nonce` prop will be passed down to the script tag to allow CSP nonce usage.
