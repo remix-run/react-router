@@ -137,12 +137,13 @@ export function getPatchRoutesOnNavigationFunction(
       return;
     }
     let { state } = getRouter();
+    let isFetcher = Boolean(fetcherKey);
     await fetchAndApplyManifestPatches(
       [path],
       // If we're patching for a fetcher call, reload the current location
       // Otherwise prefer any ongoing navigation location
-      fetcherKey
-        ? { currentPage: window.location.href }
+      isFetcher
+        ? window.location.href
         : createPath(state.navigation.location || state.location),
       manifest,
       routeModules,
@@ -155,6 +156,7 @@ export function getPatchRoutesOnNavigationFunction(
       fetchImplementation,
       serverOrigin,
       isApiOnly,
+      isFetcher,
     );
   };
 }
@@ -291,16 +293,13 @@ const MANIFEST_VERSION_STORAGE_KEY = "react-router-manifest-version";
 const MANIFEST_RELOAD_TIMEOUT = 5000;
 let pendingManifestReload: Promise<never> | undefined;
 
-// Capture the current page URL for fetchers, but keep the live hash if it
-// changes while discovery is in flight. A string is an explicit destination.
-export type ManifestReloadTarget = string | { currentPage: string } | null;
-
-function reloadManifestDocument(target: NonNullable<ManifestReloadTarget>) {
-  let href = typeof target === "string" ? target : target.currentPage;
+function reloadManifestDocument(href: string, preserveCurrentHash: boolean) {
   let current = window.location.href;
   let next = new URL(href, current).href;
   if (next.split("#", 1)[0] === current.split("#", 1)[0]) {
-    if (typeof target !== "string") {
+    // Current-page recovery can keep the live fragment on the same document.
+    // An explicit destination uses its own fragment, including an absent one.
+    if (preserveCurrentHash) {
       href = next = current;
     }
     // Assigning a same-document URL with a fragment only moves the hash.
@@ -319,7 +318,8 @@ function reloadManifestDocument(target: NonNullable<ManifestReloadTarget>) {
 export async function handleClientVersionMismatch(
   needsReload: boolean,
   version: string,
-  reloadTarget: ManifestReloadTarget,
+  errorReloadPath: string | null,
+  preserveCurrentHash = false,
 ): Promise<boolean> {
   // A sibling request already started a document navigation. Keep this request
   // pending too, without clearing the loop guard or continuing on the stale tree.
@@ -337,7 +337,7 @@ export async function handleClientVersionMismatch(
     return false;
   }
 
-  if (!reloadTarget) {
+  if (!errorReloadPath) {
     // No-op during eager route discovery so we will trigger a hard reload
     // of the destination during the next navigation instead of reloading
     // while the user is sitting on the current page. Slightly more
@@ -402,7 +402,7 @@ export async function handleClientVersionMismatch(
 
   // Reload the destination on navigations, or the current page on fetcher calls.
   try {
-    reloadManifestDocument(reloadTarget);
+    reloadManifestDocument(errorReloadPath, preserveCurrentHash);
     console.warn("Detected manifest version mismatch, reloading...");
   } catch {
     failReload();
@@ -412,7 +412,7 @@ export async function handleClientVersionMismatch(
 
 export async function fetchAndApplyManifestPatches(
   paths: string[],
-  reloadTarget: ManifestReloadTarget,
+  errorReloadPath: string | null,
   manifest: AssetsManifest,
   routeModules: RouteModules,
   ssr: boolean,
@@ -424,6 +424,7 @@ export async function fetchAndApplyManifestPatches(
   fetchImplementation: RouterFetch = (request) => fetch(request),
   serverOrigin?: string,
   isApiOnly: boolean = false,
+  preserveCurrentHash = false,
 ): Promise<void> {
   paths = getPathsWithAncestors(paths);
 
@@ -461,7 +462,8 @@ export async function fetchAndApplyManifestPatches(
       await handleClientVersionMismatch(
         res.status === 204 && res.headers.has("X-Remix-Reload-Document"),
         manifest.version,
-        reloadTarget,
+        errorReloadPath,
+        preserveCurrentHash,
       )
     ) {
       return;

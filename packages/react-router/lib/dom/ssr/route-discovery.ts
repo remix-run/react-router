@@ -225,9 +225,8 @@ export class RouteDiscoveryRuntime {
             await handleClientVersionMismatch(
               true,
               version,
-              source === "fetcher" && reloadUrl
-                ? { currentPage: reloadUrl }
-                : reloadUrl,
+              reloadUrl,
+              source === "fetcher",
             );
           }
         });
