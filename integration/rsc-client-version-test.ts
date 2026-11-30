@@ -333,6 +333,64 @@ test.describe("RSC client versions", () => {
     expect(documentRequests[1]).toBe(`${baseUrl}/other`);
   });
 
+  test("RSC payload recovery navigates to the explicit URL with its hash removed", async ({
+    page,
+    vitePreview,
+  }) => {
+    let { cwd, port } = await vitePreview(
+      async () => ({
+        "app/routes/page.tsx": `
+          import { Link } from "react-router";
+
+          export function loader() {
+            return "Page data";
+          }
+
+          export default function Page() {
+            return (
+              <>
+                <h1>Page</h1>
+                <Link to="/page">Remove hash</Link>
+              </>
+            );
+          }
+        `,
+      }),
+      "rsc-vite-framework",
+    );
+    let url = `http://localhost:${port}/page`;
+    let { default: manifest } = await import(
+      pathToFileURL(
+        path.join(cwd, "build/server/__vite_rsc_assets_manifest.js"),
+      ).href
+    );
+    let clientVersion = manifest.clientVersion as string;
+    let staleVersion = clientVersion === "deadbeef" ? "feedface" : "deadbeef";
+
+    let documents = trackDocumentRequests(page);
+    await page.route(/\/page\.rsc(?:\?|$)/, async (route) => {
+      let response = await route.fetch();
+      let source = await response.text();
+      expect(source).toContain(clientVersion);
+      await route.fulfill({
+        response,
+        body: source.replaceAll(clientVersion, staleVersion),
+      });
+    });
+
+    await page.goto(url + "#settings");
+    await page.waitForFunction(
+      () => (window as any).__reactRouterDataRouter?.state.initialized,
+    );
+    let rscResponse = page.waitForResponse(
+      (response) => /\/page\.rsc(?:\?|$)/.test(response.url()) && response.ok(),
+    );
+    await page.getByRole("link", { name: "Remove hash" }).click();
+    await rscResponse;
+    await expect.poll(() => documents.length).toBe(2);
+    await expect(page).toHaveURL(url);
+  });
+
   test("renders an error when manifest discovery already reloaded for the same client version", async ({
     page,
     vitePreview,
