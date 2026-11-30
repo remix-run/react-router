@@ -82,7 +82,7 @@ describe("client version mismatch", () => {
     currentHref = "http://localhost/page#settings";
     let settled = jest.fn();
     fogOfWar
-      .handleClientVersionMismatch(true, "v1", "http://localhost/page#settings")
+      .handleClientVersionMismatch(true, "v1", { currentPage: currentHref })
       .then(settled, settled);
     await jest.advanceTimersByTimeAsync(0);
 
@@ -94,15 +94,24 @@ describe("client version mismatch", () => {
 
   it("reloads when the captured URL and the current URL differ only by hash", async () => {
     currentHref = "http://localhost/page#other";
-    fogOfWar.handleClientVersionMismatch(
-      true,
-      "v1",
-      "http://localhost/page#settings",
-    );
+    fogOfWar.handleClientVersionMismatch(true, "v1", {
+      currentPage: "http://localhost/page#settings",
+    });
     await jest.advanceTimersByTimeAsync(0);
 
     expect(documentReload).toHaveBeenCalledTimes(1);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("navigates to the current URL without a hash using href", async () => {
+    currentHref = "http://localhost/page";
+    fogOfWar.handleClientVersionMismatch(true, "v1", {
+      currentPage: currentHref,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(reload).toHaveBeenCalledWith(currentHref);
+    expect(documentReload).not.toHaveBeenCalled();
   });
 
   it("holds concurrent mismatches behind the pending document reload", async () => {
