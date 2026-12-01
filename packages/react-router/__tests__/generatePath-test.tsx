@@ -207,6 +207,16 @@ describe("generatePath", () => {
       );
     });
 
+    it("encodes dot-segment values so they are not resolved as . or ..", () => {
+      expect(generatePath("/users/:id/edit", { id: ".." })).toBe(
+        "/users/%2E%2E/edit",
+      );
+      expect(generatePath("/users/:id/edit", { id: "." })).toBe(
+        "/users/%2E/edit",
+      );
+      expect(generatePath("/users/:id", { id: "..." })).toBe("/users/...");
+    });
+
     it("preserves characters RFC 3986 allows literally in a path segment", () => {
       // pchar sub-delims plus ":" and "@" — see RFC 3986 §3.3
       expect(generatePath("/courses/:id", { id: "$&+,;=:@" })).toBe(
