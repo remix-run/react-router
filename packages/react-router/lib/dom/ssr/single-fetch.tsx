@@ -612,6 +612,11 @@ export function singleFetchUrl(
     url = new URL(url.pathname + url.search + url.hash, serverOrigin);
   }
 
+  // Only re-encode the query string if there is a stale route filter to remove.
+  if (url.searchParams.has("_routes")) {
+    url.searchParams.delete("_routes");
+  }
+
   if (url.pathname.endsWith("/")) {
     // Preserve trailing slash by using /_.data pattern
     // e.g., /about/ -> /about/_.data
