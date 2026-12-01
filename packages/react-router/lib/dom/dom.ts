@@ -86,9 +86,7 @@ export function createSearchParams(
   init: URLSearchParamsInit = "",
 ): URLSearchParams {
   return new URLSearchParams(
-    typeof init === "string" ||
-      Array.isArray(init) ||
-      init instanceof URLSearchParams
+    typeof init === "string" || Symbol.iterator in init
       ? init
       : Object.keys(init).reduce((memo, key) => {
           let value = init[key];
