@@ -1287,8 +1287,6 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         let mode = _viteConfigEnv.mode;
 
-        // Preview servers, including the one used for prerendering, serve
-        // the build output, so there are no types to generate or keep fresh
         if (viteCommand === "serve" && !viteIsPreview) {
           typegenWatcherPromise = Typegen.watch(rootDirectory, {
             mode,
