@@ -1566,6 +1566,7 @@ const PATH_PARAM_OVERESCAPED: Record<string, string> = {
  * @returns The encoded value, safe for use as a single path segment.
  */
 export function encodePathParam(value: string): string {
+  if (value === "." || value === "..") return value.replace(/\./g, "%2E");
   return encodeURIComponent(value).replace(
     /%(?:24|26|2B|2C|3A|3B|3D|40)/g,
     (match) => PATH_PARAM_OVERESCAPED[match],
