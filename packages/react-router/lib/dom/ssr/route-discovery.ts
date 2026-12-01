@@ -222,7 +222,12 @@ export class RouteDiscoveryRuntime {
       defaultBehavior: () => {
         defaultBehavior ??= Promise.resolve().then(async () => {
           if (source !== "imperative" && !this.isComplete()) {
-            await handleClientVersionMismatch(true, version, reloadUrl);
+            await handleClientVersionMismatch(
+              true,
+              version,
+              reloadUrl,
+              source === "fetcher",
+            );
           }
         });
         return defaultBehavior;
