@@ -16,19 +16,24 @@ describe("singleFetchUrl", () => {
       singleFetchUrl("https://app.example.com/dashboard", "data").toString(),
     ).toBe("https://app.example.com/dashboard.data");
   });
+
   it.each(["data", "rsc"] as const)(
     "drops stale route filters from .%s requests",
     (extension) => {
       let page = new URL(
-        "https://app.example.com/page?_routes=one&tab=a&_routes=two&tab=b",
+        "https://app.example.com/page?_routes=one&tab=a%20b&%5Froutes=two&raw=%FF&flag",
       );
       let url = singleFetchUrl(page, extension);
       expect(url.pathname).toBe(`/page.${extension}`);
-      expect([...url.searchParams]).toEqual([
-        ["tab", "a"],
-        ["tab", "b"],
-      ]);
+      expect(url.search).toBe("?tab=a%20b&raw=%FF&flag");
       expect(page.searchParams.getAll("_routes")).toEqual(["one", "two"]);
+
+      expect(
+        singleFetchUrl(
+          "https://app.example.com/page?_routes=one&?tab=a&?_routes=keep",
+          extension,
+        ).search,
+      ).toBe("??tab=a&?_routes=keep");
     },
   );
 });

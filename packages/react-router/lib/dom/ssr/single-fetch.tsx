@@ -612,9 +612,16 @@ export function singleFetchUrl(
     url = new URL(url.pathname + url.search + url.hash, serverOrigin);
   }
 
-  // Only re-encode the query string if there is a stale route filter to remove.
+  // Drop a stale route filter from the page URL; callers add their own. Filter
+  // the raw fields so the rest of the query keeps its original encoding.
   if (url.searchParams.has("_routes")) {
-    url.searchParams.delete("_routes");
+    // Prefix "?" so a field name with a literal leading "?" survives parsing
+    // and assignment.
+    let fields = url.search
+      .slice(1)
+      .split("&")
+      .filter((field) => !new URLSearchParams(`?${field}`).has("_routes"));
+    url.search = fields.length ? `?${fields.join("&")}` : "";
   }
 
   if (url.pathname.endsWith("/")) {
