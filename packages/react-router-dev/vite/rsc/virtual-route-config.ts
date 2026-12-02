@@ -1,5 +1,5 @@
 import path from "pathe";
-import type { RouteConfigEntry } from "../../routes";
+import { type RouteConfigEntry, createRouteId } from "../../config/routes";
 
 const js = String.raw;
 
@@ -105,7 +105,7 @@ export default [`;
 
     code += "{";
     const routeFile = path.resolve(appDirectory, route.file);
-    const routeId = route.id || createRouteId(route.file, appDirectory);
+    const routeId = route.id || createRouteId(route.file);
     routeIdByFile.set(routeFile, routeId);
     code += `lazy: frameworkRoute(() => import(${JSON.stringify(
       `${routeFile}`,
@@ -133,17 +133,4 @@ export default [`;
   code += "];\n";
 
   return { code, routeIdByFile };
-}
-
-function createRouteId(file: string, appDirectory: string) {
-  // Route config files are relative to the app directory, but they may also be
-  // absolute. Match the IDs generated for non-RSC Framework Mode
-  // (i.e. `routes/home` for `app/routes/home.tsx`)
-  let relativeFile = path.isAbsolute(file)
-    ? path.relative(appDirectory, file)
-    : file;
-  return path
-    .normalize(relativeFile)
-    .replace(/\\/g, "/")
-    .slice(0, -path.extname(relativeFile).length);
 }

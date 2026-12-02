@@ -5,8 +5,8 @@ import {
   createFixture,
   js,
 } from "./helpers/create-fixture.js";
-import type { TemplateName } from "./helpers/templates.js";
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
+import type { TemplateName } from "./helpers/vite.js";
 
 const templateNames = [
   "vite-7-template",
@@ -23,11 +23,18 @@ test.describe("route IDs", () => {
           templateName,
           files: {
             "app/routes.ts": js`
-              import { type RouteConfig, index, route } from "@react-router/dev/routes";
+              import {
+                type RouteConfig,
+                index,
+                relative,
+                route,
+              } from "@react-router/dev/routes";
 
               export default [
                 index("routes/home.tsx"),
                 route("nested", "routes/nested/page.tsx"),
+                // Absolute route file, so the ID is the absolute path
+                relative(import.meta.dirname).route("absolute", "routes/absolute.tsx"),
               ] satisfies RouteConfig;
             `,
             "app/routes/home.tsx": js`
@@ -68,20 +75,46 @@ test.describe("route IDs", () => {
                 return <p id="nested">{data?.name ?? "missing"}</p>;
               }
             `,
+            "app/routes/absolute.tsx": js`
+              import { useMatches, useRouteLoaderData } from "react-router";
+
+              export function loader() {
+                return { name: "absolute" };
+              }
+
+              export default function Absolute() {
+                let id = useMatches().at(-1)?.id ?? "missing";
+                let data = useRouteLoaderData(id);
+                return (
+                  <div>
+                    <p id="absolute-id">{id}</p>
+                    <p id="absolute">{data?.name ?? "missing"}</p>
+                  </div>
+                );
+              }
+            `,
           },
         });
         let appFixture = await createAppFixture(fixture);
-        let app = new PlaywrightFixture(appFixture, page);
+        try {
+          let app = new PlaywrightFixture(appFixture, page);
 
-        await app.goto("/", true);
-        await expect(page.locator("#ids")).toHaveText("root,routes/home");
-        await expect(page.locator("#route-loader-data")).toHaveText("home");
-        await expect(page.locator("#use-route")).toHaveText("home");
+          await app.goto("/", true);
+          await expect(page.locator("#ids")).toHaveText("root,routes/home");
+          await expect(page.locator("#route-loader-data")).toHaveText("home");
+          await expect(page.locator("#use-route")).toHaveText("home");
 
-        await app.clickLink("/nested");
-        await expect(page.locator("#nested")).toHaveText("nested");
+          await app.clickLink("/nested");
+          await expect(page.locator("#nested")).toHaveText("nested");
 
-        appFixture.close();
+          await app.goto("/absolute", true);
+          await expect(page.locator("#absolute-id")).toHaveText(
+            /^(?:[A-Za-z]:)?\/.*\/app\/routes\/absolute$/,
+          );
+          await expect(page.locator("#absolute")).toHaveText("absolute");
+        } finally {
+          appFixture.close();
+        }
       });
     });
   }
