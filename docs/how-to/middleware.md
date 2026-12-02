@@ -550,9 +550,7 @@ export const cmsFallbackMiddleware = async (
 
   // Check if we got a 404
   if (response.status === 404) {
-    // Check CMS for a redirect. Use `url` rather than `request.url`, which
-    // includes React Router's `.data` suffix and internal search params on
-    // data requests.
+    // Check CMS for a redirect
     const cmsRedirect = await checkCMSRedirects(url.href);
     if (cmsRedirect) {
       throw redirect(cmsRedirect, 302);
