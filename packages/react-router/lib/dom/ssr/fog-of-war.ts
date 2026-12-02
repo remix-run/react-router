@@ -57,6 +57,27 @@ export function isFogOfWarEnabled(
   return routeDiscovery.mode === "lazy" && ssr;
 }
 
+const MANIFEST_MATCH_COST_LIMIT = 50_000;
+const MANIFEST_MATCH_COST_SEGMENT_THRESHOLD = 10;
+
+export function shouldUseInitialRouteDiscovery(
+  pathname: string,
+  matchCost = 0,
+): boolean {
+  let segmentCount = pathname.split("/").length - 1;
+  let ancestorCount = Math.max(segmentCount - 1, 0);
+
+  // Each ancestor is shorter than the incoming pathname. Use an upper bound on
+  // their cumulative length, plus the root path, to avoid expanding every prefix.
+  // Regex matching scans candidate branches. Bound its estimated metadata
+  // visits for deep paths while keeping typical shallow paths lazy.
+  return (
+    ancestorCount * pathname.length + 1 > URL_LIMIT ||
+    (segmentCount > MANIFEST_MATCH_COST_SEGMENT_THRESHOLD &&
+      segmentCount * matchCost > MANIFEST_MATCH_COST_LIMIT)
+  );
+}
+
 export function getPartialManifest(
   { sri, ...manifest }: AssetsManifest,
   router: DataRouter,
@@ -116,11 +137,12 @@ export function getPatchRoutesOnNavigationFunction(
       return;
     }
     let { state } = getRouter();
+    let isFetcher = Boolean(fetcherKey);
     await fetchAndApplyManifestPatches(
       [path],
       // If we're patching for a fetcher call, reload the current location
       // Otherwise prefer any ongoing navigation location
-      fetcherKey
+      isFetcher
         ? window.location.href
         : createPath(state.navigation.location || state.location),
       manifest,
@@ -134,6 +156,7 @@ export function getPatchRoutesOnNavigationFunction(
       fetchImplementation,
       serverOrigin,
       isApiOnly,
+      isFetcher,
     );
   };
 }
@@ -248,6 +271,16 @@ export function useFogOFWarDiscovery(
   ]);
 }
 
+// Paths are comma-delimited in the `paths` search param, so any literal commas
+// within a path must be encoded. The server decodes each path when matching.
+export function getManifestPathsParam(paths: string[]) {
+  return paths
+    .slice()
+    .sort()
+    .map((path) => path.replace(/,/g, "%2C"))
+    .join(",");
+}
+
 export function getManifestPath(
   _manifestPath: string | undefined,
   basename: string | undefined,
@@ -260,10 +293,33 @@ const MANIFEST_VERSION_STORAGE_KEY = "react-router-manifest-version";
 const MANIFEST_RELOAD_TIMEOUT = 5000;
 let pendingManifestReload: Promise<never> | undefined;
 
+function reloadManifestDocument(href: string, preserveCurrentHash: boolean) {
+  let current = window.location.href;
+  let next = new URL(href, current).href;
+  if (next.split("#", 1)[0] === current.split("#", 1)[0]) {
+    // Current-page recovery can keep the live fragment on the same document.
+    // An explicit destination uses its own fragment, including an absent one.
+    if (preserveCurrentHash) {
+      href = next = current;
+    }
+    // Assigning a same-document URL with a fragment only moves the hash.
+    // Without a fragment, href assignment already starts a GET navigation.
+    if (next.includes("#")) {
+      if (next !== current) {
+        window.location.href = next;
+      }
+      window.location.reload();
+      return;
+    }
+  }
+  window.location.href = href;
+}
+
 export async function handleClientVersionMismatch(
   needsReload: boolean,
   version: string,
   errorReloadPath: string | null,
+  preserveCurrentHash = false,
 ): Promise<boolean> {
   // A sibling request already started a document navigation. Keep this request
   // pending too, without clearing the loop guard or continuing on the stale tree.
@@ -346,7 +402,7 @@ export async function handleClientVersionMismatch(
 
   // Reload the destination on navigations, or the current page on fetcher calls.
   try {
-    window.location.href = errorReloadPath;
+    reloadManifestDocument(errorReloadPath, preserveCurrentHash);
     console.warn("Detected manifest version mismatch, reloading...");
   } catch {
     failReload();
@@ -368,6 +424,7 @@ export async function fetchAndApplyManifestPatches(
   fetchImplementation: RouterFetch = (request) => fetch(request),
   serverOrigin?: string,
   isApiOnly: boolean = false,
+  preserveCurrentHash = false,
 ): Promise<void> {
   paths = getPathsWithAncestors(paths);
 
@@ -376,7 +433,7 @@ export async function fetchAndApplyManifestPatches(
   // https://issues.chromium.org/issues/331406951
   // https://github.com/nodejs/node/issues/51518
   const searchParams = new URLSearchParams();
-  searchParams.set("paths", paths.sort().join(","));
+  searchParams.set("paths", getManifestPathsParam(paths));
   searchParams.set("version", manifest.version);
   let url = new URL(
     getManifestPath(manifestPath, basename),
@@ -406,6 +463,7 @@ export async function fetchAndApplyManifestPatches(
         res.status === 204 && res.headers.has("X-Remix-Reload-Document"),
         manifest.version,
         errorReloadPath,
+        preserveCurrentHash,
       )
     ) {
       return;
