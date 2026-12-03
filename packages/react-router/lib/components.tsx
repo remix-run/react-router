@@ -2146,44 +2146,13 @@ function useRouteComponentProps() {
 export type RouteComponentProps = ReturnType<typeof useRouteComponentProps>;
 type RouteComponentType = React.ComponentType<RouteComponentProps>;
 
-type ReactServerDOMLazyChunk = {
-  $$typeof: symbol;
-  _payload: { status: unknown };
-  _init: (payload: unknown) => React.ReactElement;
-};
-
-function isReactServerDOMLazyChunk(
-  value: unknown,
-): value is ReactServerDOMLazyChunk {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "$$typeof" in value &&
-    value.$$typeof === Symbol.for("react.lazy") &&
-    "_payload" in value &&
-    typeof value._payload === "object" &&
-    value._payload !== null &&
-    "status" in value._payload &&
-    "_init" in value &&
-    typeof value._init === "function"
-  );
-}
-
-function unwrapReactServerDOMLazyChunk(
-  element: React.ReactElement,
-): React.ReactElement {
-  return isReactServerDOMLazyChunk(element)
-    ? element._init(element._payload)
-    : element;
-}
-
 export function WithComponentProps({
-  children,
+  Component,
 }: {
-  children: React.ReactElement;
+  Component: RouteComponentType;
 }) {
   const props = useRouteComponentProps();
-  return React.cloneElement(unwrapReactServerDOMLazyChunk(children), props);
+  return React.createElement(Component, props);
 }
 
 export function withComponentProps(Component: RouteComponentType) {
@@ -2205,12 +2174,12 @@ export type HydrateFallbackProps = ReturnType<typeof useHydrateFallbackProps>;
 type HydrateFallbackType = React.ComponentType<HydrateFallbackProps>;
 
 export function WithHydrateFallbackProps({
-  children,
+  Component,
 }: {
-  children: React.ReactElement;
+  Component: HydrateFallbackType;
 }) {
   const props = useHydrateFallbackProps();
-  return React.cloneElement(unwrapReactServerDOMLazyChunk(children), props);
+  return React.createElement(Component, props);
 }
 
 export function withHydrateFallbackProps(HydrateFallback: HydrateFallbackType) {
@@ -2233,12 +2202,12 @@ export type ErrorBoundaryProps = ReturnType<typeof useErrorBoundaryProps>;
 type ErrorBoundaryType = React.ComponentType<ErrorBoundaryProps>;
 
 export function WithErrorBoundaryProps({
-  children,
+  Component,
 }: {
-  children: React.ReactElement;
+  Component: ErrorBoundaryType;
 }) {
   const props = useErrorBoundaryProps();
-  return React.cloneElement(unwrapReactServerDOMLazyChunk(children), props);
+  return React.createElement(Component, props);
 }
 
 export function withErrorBoundaryProps(ErrorBoundary: ErrorBoundaryType) {
