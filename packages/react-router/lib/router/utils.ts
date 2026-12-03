@@ -1014,7 +1014,7 @@ export function convertRoutesToDataRoutes(
   routes: RouteObject[],
   mapRouteProperties: MapRoutePropertiesFunction = defaultMapRouteProperties,
   parentPath: string[] = [],
-  manifest: RouteManifest = {},
+  manifest: RouteManifest = Object.create(null),
   allowInPlaceMutations = false,
 ): DataRouteObject[] {
   return routes.map((route, index) => {
@@ -1025,7 +1025,7 @@ export function convertRoutesToDataRoutes(
       `Cannot specify children on an index route`,
     );
     invariant(
-      allowInPlaceMutations || !manifest[id],
+      allowInPlaceMutations || !Object.hasOwn(manifest, id),
       `Found a route id collision on id "${id}".  Route ` +
         "id's must be globally unique within Data Router usages",
     );

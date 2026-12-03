@@ -2306,6 +2306,41 @@ describe("ssr", () => {
         expect(data).toBeInstanceOf(URLSearchParams);
         expect((data as URLSearchParams).get("foo")).toBe("bar");
       });
+
+      it("accepts Object.prototype property names as route ids", async () => {
+        let handler = createStaticHandler([
+          {
+            id: "toString",
+            path: "/to-string",
+            loader: () => "toString data",
+          },
+          {
+            id: "constructor",
+            path: "/constructor",
+            loader: () => "constructor data",
+          },
+          {
+            id: "__proto__",
+            path: "/proto",
+            loader: () => "proto data",
+          },
+        ]);
+
+        let toStringCtx = (await handler.query(
+          createRequest("/to-string"),
+        )) as StaticHandlerContext;
+        expect(toStringCtx.statusCode).toBe(200);
+        expect(toStringCtx.loaderData.toString).toBe("toString data");
+
+        let protoCtx = (await handler.query(
+          createRequest("/proto"),
+        )) as StaticHandlerContext;
+        expect(protoCtx.statusCode).toBe(200);
+        expect(
+          Object.getOwnPropertyDescriptor(protoCtx.loaderData, "__proto__")
+            ?.value,
+        ).toBe("proto data");
+      });
     });
   });
 });

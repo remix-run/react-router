@@ -3,6 +3,7 @@ import { normalize as normalizePath } from "pathe";
 
 import {
   validateRouteConfig,
+  configRoutesToRouteManifest,
   route,
   layout,
   index,
@@ -560,6 +561,38 @@ describe("route config", () => {
         let { prefix: relativePrefix } = relative("/path/to/dirname");
         expect(relativePrefix).toBe(prefix);
       });
+    });
+  });
+
+  describe("configRoutesToRouteManifest", () => {
+    it("preserves Object.prototype property names such as __proto__ and toString as own entries", () => {
+      let manifest = configRoutesToRouteManifest("/app", [
+        route("/ok", "routes/ok.tsx"),
+        route("/to-string", "toString.tsx"),
+        route("/constructor", "constructor.tsx"),
+        route("/proto", "__proto__.tsx"),
+      ]);
+
+      expect(Object.keys(manifest)).toEqual([
+        "routes/ok",
+        "toString",
+        "constructor",
+        "__proto__",
+      ]);
+      expect(Object.hasOwn(manifest, "__proto__")).toBe(true);
+      expect(Object.hasOwn(manifest, "toString")).toBe(true);
+      expect(manifest["__proto__"]?.file).toBe("__proto__.tsx");
+    });
+
+    it("throws on duplicate __proto__ or toString route ids", () => {
+      for (let dup of ["toString", "__proto__"]) {
+        expect(() =>
+          configRoutesToRouteManifest("/app", [
+            route("/one", `${dup}.tsx`, { id: dup }),
+            route("/two", `${dup}-2.tsx`, { id: dup }),
+          ]),
+        ).toThrow(`Unable to define routes with duplicate route id: "${dup}"`);
+      }
     });
   });
 });

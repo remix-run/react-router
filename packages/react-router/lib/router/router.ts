@@ -1096,7 +1096,7 @@ export function createRouter(init: RouterInit): Router {
   let dataRouteMatcher = createDataRouteMatcher(future, basename);
 
   // Routes keyed by ID
-  let manifest: RouteManifest = {};
+  let manifest: RouteManifest = Object.create(null);
   // Route tree, in-flight variant, and their pre-computed ranked branch caches.
   // Always updated together via the Routes class to keep them in sync.
   let dataRoutes = new DataRoutes(
@@ -3673,7 +3673,7 @@ export function createRouter(init: RouterInit): Router {
     navigationType: NavigationType | null = null,
   ): Promise<Record<string, DataResult>> {
     let results: Record<string, DataStrategyResult>;
-    let dataResults: Record<string, DataResult> = {};
+    let dataResults: Record<string, DataResult> = Object.create(null);
     try {
       results = await callDataStrategyImpl(
         dataStrategyImpl as DataStrategyFunction<unknown>,
@@ -3711,21 +3711,24 @@ export function createRouter(init: RouterInit): Router {
     // returned on the descendant route
     if (!isMutationMethod(request.method)) {
       for (let match of matches) {
-        if (results[match.route.id]?.type === ResultType.error) {
+        if (
+          Object.hasOwn(results, match.route.id) &&
+          results[match.route.id]?.type === ResultType.error
+        ) {
           break;
         }
         if (
-          !results.hasOwnProperty(match.route.id) &&
-          !state.loaderData.hasOwnProperty(match.route.id) &&
-          (!state.errors || !state.errors.hasOwnProperty(match.route.id)) &&
+          !Object.hasOwn(results, match.route.id) &&
+          !Object.hasOwn(state.loaderData, match.route.id) &&
+          (!state.errors || !Object.hasOwn(state.errors, match.route.id)) &&
           match.shouldCallHandler()
         ) {
-          results[match.route.id] = {
+          setOwnProperty(results, match.route.id, {
             type: ResultType.error,
             result: new Error(
               `No result returned from dataStrategy for route ${match.route.id}`,
             ),
-          };
+          });
         }
       }
     }
@@ -4243,7 +4246,7 @@ export function createRouter(init: RouterInit): Router {
   }
 
   function _internalSetRoutes(newRoutes: DataRouteObject[]) {
-    manifest = {};
+    manifest = Object.create(null);
     dataRoutes.setHmrRoutes(
       convertRoutesToDataRoutes(
         newRoutes,
@@ -4390,7 +4393,7 @@ export function createStaticHandler(
     "You must provide a non-empty routes array to createStaticHandler",
   );
 
-  let manifest: RouteManifest = {};
+  let manifest: RouteManifest = Object.create(null);
   let basename = (opts ? opts.basename : null) || "/";
   let _mapRouteProperties = opts?.mapRouteProperties;
   let mapRouteProperties: MapRoutePropertiesFunction = _mapRouteProperties
@@ -5302,10 +5305,10 @@ export function createStaticHandler(
       true,
     );
 
-    let dataResults: Record<string, DataResult> = {};
+    let dataResults: Record<string, DataResult> = Object.create(null);
     await Promise.all(
       matches.map(async (match) => {
-        if (!(match.route.id in results)) {
+        if (!Object.hasOwn(results, match.route.id)) {
           return;
         }
         let result = results[match.route.id];
@@ -5982,7 +5985,7 @@ function isNewLoader(
 
   // Handle the case that we don't have data for a re-used route, potentially
   // from a prior error
-  let isMissingData = !currentLoaderData.hasOwnProperty(match.route.id);
+  let isMissingData = !Object.hasOwn(currentLoaderData, match.route.id);
 
   // Always load if this is a net-new route or we don't yet have data
   return isNew || isMissingData;
@@ -6082,7 +6085,7 @@ function patchRoutesImpl(
         [newRoute],
         mapRouteProperties,
         [], // Doesn't matter for mutated routes since they already have an id
-        {}, // Don't touch the manifest here since we're updating in place
+        Object.create(null), // Don't touch the manifest here since we're updating in place
         true,
       ) as RouteObject[];
       Object.assign(existingRouteTyped, {
@@ -6430,7 +6433,7 @@ async function defaultDataStrategy(
   args: DataStrategyFunctionArgs<unknown>,
 ): ReturnType<DataStrategyFunction<unknown>> {
   let matchesToLoad = args.matches.filter((m) => m.shouldLoad);
-  let keyedResults: Record<string, DataStrategyResult> = {};
+  let keyedResults: Record<string, DataStrategyResult> = Object.create(null);
   let results = await Promise.all(matchesToLoad.map((m) => m.resolve()));
   results.forEach((result, i) => {
     keyedResults[matchesToLoad[i].route.id] = result;
@@ -7335,7 +7338,7 @@ function processRouteLoaderData(
 
   // Process loader results into state.loaderData/state.errors
   matches.forEach((match) => {
-    if (!(match.route.id in results)) {
+    if (!Object.hasOwn(results, match.route.id)) {
       return;
     }
     let id = match.route.id;
@@ -7357,20 +7360,20 @@ function processRouteLoaderData(
       errors = errors || {};
 
       if (skipLoaderErrorBubbling) {
-        errors[id] = error;
+        setOwnProperty(errors, id, error);
       } else {
         // Look upwards from the matched route for the closest ancestor error
         // boundary, defaulting to the root match.  Prefer higher error values
         // if lower errors bubble to the same boundary
         let boundaryMatch = findNearestBoundary(matches, id);
-        if (errors[boundaryMatch.route.id] == null) {
-          errors[boundaryMatch.route.id] = error;
+        if (!Object.hasOwn(errors, boundaryMatch.route.id)) {
+          setOwnProperty(errors, boundaryMatch.route.id, error);
         }
       }
 
       // Clear our any prior loaderData for the throwing route
       if (!isStaticHandler) {
-        loaderData[id] = ResetLoaderDataSymbol;
+        setOwnProperty(loaderData, id, ResetLoaderDataSymbol);
       }
 
       // Once we find our first (highest) error, we set the status code and
@@ -7382,17 +7385,17 @@ function processRouteLoaderData(
           : 500;
       }
       if (result.headers) {
-        loaderHeaders[id] = result.headers;
+        setOwnProperty(loaderHeaders, id, result.headers);
       }
     } else {
-      loaderData[id] = result.data;
+      setOwnProperty(loaderData, id, result.data);
       // Error status codes always override success status codes, but if all
       // loaders are successful we take the deepest status code.
       if (result.statusCode && result.statusCode !== 200 && !foundError) {
         statusCode = result.statusCode;
       }
       if (result.headers) {
-        loaderHeaders[id] = result.headers;
+        setOwnProperty(loaderHeaders, id, result.headers);
       }
     }
   });
@@ -7400,7 +7403,8 @@ function processRouteLoaderData(
   // If we didn't consume the pending action error (i.e., all loaders
   // resolved), then consume it here
   if (pendingError !== undefined && pendingActionResult) {
-    errors = { [pendingActionResult[0]]: pendingError };
+    errors = {};
+    setOwnProperty(errors, pendingActionResult[0], pendingError);
     // Clear out any loaderData for the throwing route
     if (pendingActionResult[2]) {
       loaderData[pendingActionResult[2]] = undefined;
@@ -7471,6 +7475,19 @@ function processLoaderData(
   return { loaderData, errors };
 }
 
+function setOwnProperty<T>(obj: Record<string, T>, key: string, value: T) {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    obj[key] = value;
+  }
+}
+
 function mergeLoaderData(
   loaderData: RouteData,
   newLoaderData: RouteData,
@@ -7481,7 +7498,7 @@ function mergeLoaderData(
   let mergedLoaderData = Object.entries(newLoaderData)
     .filter(([, v]) => v !== ResetLoaderDataSymbol)
     .reduce((merged, [k, v]) => {
-      merged[k] = v;
+      setOwnProperty(merged, k, v);
       return merged;
     }, {} as RouteData);
 
@@ -7491,15 +7508,15 @@ function mergeLoaderData(
   for (let match of matches) {
     let id = match.route.id;
     if (
-      !newLoaderData.hasOwnProperty(id) &&
-      loaderData.hasOwnProperty(id) &&
+      !Object.hasOwn(newLoaderData, id) &&
+      Object.hasOwn(loaderData, id) &&
       match.route.loader
     ) {
-      mergedLoaderData[id] = loaderData[id];
+      setOwnProperty(mergedLoaderData, id, loaderData[id]);
       preservedCount++;
     }
 
-    if (errors && errors.hasOwnProperty(id)) {
+    if (errors && Object.hasOwn(errors, id)) {
       // Don't keep any loader data below the boundary
       break;
     }

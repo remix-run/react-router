@@ -106,6 +106,25 @@ describe("createMemoryRouter", () => {
     `);
   });
 
+  it("supports Object.prototype property names as route ids", () => {
+    let router = createMemoryRouter(
+      [
+        { id: "toString", path: "/to-string", element: <h1>toString</h1> },
+        {
+          id: "constructor",
+          path: "/constructor",
+          element: <h1>constructor</h1>,
+        },
+        { id: "__proto__", path: "/proto", element: <h1>proto</h1> },
+      ],
+      { initialEntries: ["/to-string"] },
+    );
+
+    let { container } = render(<RouterProvider router={router} />);
+    expect(getHtml(container)).toContain("<h1>");
+    expect(getHtml(container)).toContain("toString");
+  });
+
   it("renders the first route that matches the URL when wrapped in a root route", () => {
     let router = createMemoryRouter(
       createRoutesFromElements(

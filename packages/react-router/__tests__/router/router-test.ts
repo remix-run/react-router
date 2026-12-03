@@ -181,6 +181,46 @@ describe("a router", () => {
       );
     });
 
+    it("accepts Object.prototype property names as unique route ids", () => {
+      let prototypeIds = [
+        "toString",
+        "constructor",
+        "hasOwnProperty",
+        "valueOf",
+        "__proto__",
+      ];
+      let routes: RouteObject[] = prototypeIds.map((id) => ({
+        id,
+        path: `/${id}`,
+      }));
+
+      let router = createRouter({
+        routes,
+        history: createMemoryHistory({
+          initialEntries: ["/__proto__"],
+        }),
+      });
+
+      expect(router.state.matches[0].route.id).toBe("__proto__");
+      for (let id of prototypeIds) {
+        expect(Object.hasOwn(router.routes[0] ? [] : {}, id)).toBe(false);
+      }
+
+      for (let duplicateId of ["toString", "__proto__"]) {
+        expect(() =>
+          createRouter({
+            routes: [
+              { id: duplicateId, path: "/one" },
+              { id: duplicateId, path: "/two" },
+            ],
+            history: createMemoryHistory(),
+          }),
+        ).toThrow(
+          `Found a route id collision on id "${duplicateId}".  Route id's must be globally unique within Data Router usages`,
+        );
+      }
+    });
+
     it("throws if it finds index routes with children", async () => {
       let routes: RouteObject[] = [
         // @ts-expect-error

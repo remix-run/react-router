@@ -488,12 +488,15 @@ export async function fetchAndApplyManifestPatches(
 
   // Patch routes we don't know about yet into the manifest
   let knownRoutes = new Set(Object.keys(manifest.routes));
-  let patches = Object.values(serverPatches).reduce((acc, route) => {
-    if (route && !knownRoutes.has(route.id)) {
-      acc[route.id] = route;
-    }
-    return acc;
-  }, {} as RouteManifest<EntryRoute>);
+  let patches = Object.values(serverPatches).reduce(
+    (acc, route) => {
+      if (route && !knownRoutes.has(route.id)) {
+        acc[route.id] = route;
+      }
+      return acc;
+    },
+    Object.create(null) as RouteManifest<EntryRoute>,
+  );
   Object.assign(manifest.routes, patches);
 
   // Track discovered paths so we don't have to fetch them again
