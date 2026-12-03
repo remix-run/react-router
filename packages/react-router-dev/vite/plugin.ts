@@ -982,8 +982,8 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
       null,
     );
 
-    let browserRoutes: ReactRouterManifest["routes"] = {};
-    let serverRoutes: ReactRouterManifest["routes"] = {};
+    let browserRoutes: ReactRouterManifest["routes"] = Object.create(null);
+    let serverRoutes: ReactRouterManifest["routes"] = Object.create(null);
 
     let routeManifestExports = await getRouteManifestModuleExports(
       viteChildCompiler,
@@ -1133,7 +1133,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
   // In dev, the server and browser manifests are the same
   let currentReactRouterManifestForDev: ReactRouterManifest | null = null;
   let getReactRouterManifestForDev = async (): Promise<ReactRouterManifest> => {
-    let routes: ReactRouterManifest["routes"] = {};
+    let routes: ReactRouterManifest["routes"] = Object.create(null);
 
     let routeManifestExports = await getRouteManifestModuleExports(
       viteChildCompiler,
@@ -3241,7 +3241,8 @@ export async function getPrerenderPaths(
 
 // Note: Duplicated from react-router/lib/server-runtime
 function groupRoutesByParentId(manifest: GenericRouteManifest) {
-  let routes: Record<string, Omit<RouteManifestEntry, "file">[]> = {};
+  let routes: Record<string, Omit<RouteManifestEntry, "file">[]> =
+    Object.create(null);
 
   Object.values(manifest).forEach((route) => {
     if (route) {
@@ -3426,12 +3427,13 @@ function getRoutesByServerBundleId(
     return {};
   }
 
-  let routesByServerBundleId: Record<string, RouteManifest> = {};
+  let routesByServerBundleId: Record<string, RouteManifest> =
+    Object.create(null);
 
   for (let [routeId, serverBundleId] of Object.entries(
     buildManifest.routeIdToServerBundleId,
   )) {
-    routesByServerBundleId[serverBundleId] ??= {};
+    routesByServerBundleId[serverBundleId] ??= Object.create(null);
     let branch = getRouteBranch(buildManifest.routes, routeId);
     for (let route of branch) {
       routesByServerBundleId[serverBundleId][route.id] = route;

@@ -28,7 +28,8 @@ export interface ServerRoute extends Route {
 }
 
 function groupRoutesByParentId(manifest: ServerRouteManifest) {
-  let routes: Record<string, Omit<ServerRoute, "children">[]> = {};
+  let routes: Record<string, Omit<ServerRoute, "children">[]> =
+    Object.create(null);
 
   Object.values(manifest).forEach((route) => {
     if (route) {

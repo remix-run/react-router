@@ -51,7 +51,8 @@ export interface EntryRoute extends Route {
 // Create a map of routes by parentId to use recursively instead of
 // repeatedly filtering the manifest.
 function groupRoutesByParentId(manifest: RouteManifest<EntryRoute>) {
-  let routes: Record<string, Omit<EntryRoute, "children">[]> = {};
+  let routes: Record<string, Omit<EntryRoute, "children">[]> =
+    Object.create(null);
 
   Object.values(manifest).forEach((route) => {
     if (route) {

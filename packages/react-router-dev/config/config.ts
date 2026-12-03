@@ -681,7 +681,7 @@ async function resolveConfig({
   let routeConfig: RouteConfigEntry[] = [];
 
   if (skipRoutes) {
-    routes = {};
+    routes = Object.create(null);
   } else {
     let routeConfigFile = findEntry(appDirectory, "routes");
 

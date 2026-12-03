@@ -358,7 +358,7 @@ export function configRoutesToRouteManifest(
   appDirectory: string,
   routes: RouteConfigEntry[],
 ): RouteManifest {
-  let routeManifest: RouteManifest = {};
+  let routeManifest: RouteManifest = Object.create(null);
 
   function walk(route: RouteConfigEntry, parentId?: string) {
     let id = route.id || createRouteId(route.file);
@@ -373,7 +373,7 @@ export function configRoutesToRouteManifest(
       caseSensitive: route.caseSensitive,
     };
 
-    if (routeManifest.hasOwnProperty(id)) {
+    if (Object.hasOwn(routeManifest, id)) {
       throw new Error(
         `Unable to define routes with duplicate route id: "${id}"`,
       );
