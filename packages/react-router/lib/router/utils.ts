@@ -1244,10 +1244,12 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     };
 
     if (meta.relativePath.startsWith("/")) {
-      if (
-        !meta.relativePath.startsWith(parentPath) &&
-        hasParentOptionalSegments
-      ) {
+      let startsWithParentPath =
+        meta.relativePath.startsWith(parentPath) &&
+        (parentPath.endsWith("/") ||
+          meta.relativePath.length === parentPath.length ||
+          meta.relativePath[parentPath.length] === "/");
+      if (!startsWithParentPath && hasParentOptionalSegments) {
         // If we're inside of a parent route that has optional segments, we don't
         // want to throw a hard error here because due to the route exploding
         // approach, some of the routes won't match by design and we can just
@@ -1256,7 +1258,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         return;
       }
       invariant(
-        meta.relativePath.startsWith(parentPath),
+        startsWithParentPath,
         `Absolute route path "${meta.relativePath}" nested under path ` +
           `"${parentPath}" is not valid. An absolute child route path ` +
           `must start with the combined path of all its parent routes.`,

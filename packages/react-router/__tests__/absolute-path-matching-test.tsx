@@ -58,4 +58,18 @@ describe("absolute path matching", () => {
       );
     }).toThrow("absolute child route path must start");
   });
+
+  it("throws when the nested path only shares a prefix with its parent path", () => {
+    expect(() => {
+      matchRoutes(
+        [
+          {
+            path: "/user",
+            children: [{ path: "/users" }],
+          },
+        ],
+        "/users",
+      );
+    }).toThrow("absolute child route path must start");
+  });
 });
