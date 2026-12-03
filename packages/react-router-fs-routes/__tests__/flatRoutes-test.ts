@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -880,6 +880,44 @@ describe("flatRoutes", () => {
       expect(routes).toHaveLength(3);
     });
   });
+
+  test.each(["routes", "file-routes"])(
+    "matches ignored route files and folders relative to the app directory with root %s",
+    (rootDirectory) => {
+      let appDirectory = mkdtempSync(path.join(os.tmpdir(), "rr-flat-routes-"));
+      try {
+        let routesDirectory = path.join(appDirectory, rootDirectory);
+        mkdirSync(path.join(routesDirectory, "staff"), { recursive: true });
+        writeFileSync(path.join(appDirectory, "root.tsx"), "");
+        writeFileSync(path.join(routesDirectory, "home.tsx"), "");
+        writeFileSync(path.join(routesDirectory, "staff", "route.tsx"), "");
+
+        let routes = flatRoutes(
+          appDirectory,
+          ["home.tsx", "**/staff/**/*"],
+          rootDirectory,
+        );
+        expect(Object.keys(routes).sort()).toEqual([
+          `${rootDirectory}/home`,
+          `${rootDirectory}/staff`,
+        ]);
+
+        let staffFolder =
+          process.platform === "win32"
+            ? String.raw`${rootDirectory}\\staff`
+            : `${rootDirectory}/staff`;
+        expect(
+          flatRoutes(
+            appDirectory,
+            [`${rootDirectory}/home.tsx`, staffFolder],
+            rootDirectory,
+          ),
+        ).toEqual({});
+      } finally {
+        rmSync(appDirectory, { recursive: true, force: true });
+      }
+    },
+  );
 
   describe("throws expected errors", () => {
     let tempDir = path.join(
