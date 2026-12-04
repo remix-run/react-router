@@ -332,11 +332,6 @@ export function createClientRoutes(
       let initialData = hasInitialData
         ? initialState?.loaderData?.[route.id]
         : undefined;
-      let hasInitialError =
-        initialState && initialState.errors && route.id in initialState.errors;
-      let initialError = hasInitialError
-        ? initialState?.errors?.[route.id]
-        : undefined;
       let isHydrationRequest =
         needsRevalidation == null &&
         (routeModule.clientLoader?.hydrate === true || !route.hasLoader);
@@ -369,14 +364,11 @@ export function createClientRoutes(
             async serverLoader() {
               preventInvalidServerHandlerCall("loader", route);
 
-              // On the first call, resolve with the server result
-              if (_isHydrationRequest) {
-                if (hasInitialData) {
-                  return initialData;
-                }
-                if (hasInitialError) {
-                  throw initialError;
-                }
+              // On the first call, resolve with the server data.  A route that
+              // errored on the server doesn't load on hydration, so it calls the
+              // server instead of replaying the initial error on a later load
+              if (_isHydrationRequest && hasInitialData) {
+                return initialData;
               }
 
               // Call the server loader for client-side navigations
