@@ -4265,6 +4265,110 @@ describe("fetchers", () => {
     });
   });
 
+  describe("fetchRedirectIds cleanup", () => {
+    it("does not mark a fetcher done when its earlier redirect lands", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let AR = await A.actions.foo.redirect("/bar");
+
+      let B = await t.fetch("/baz", key);
+      await AR.loaders.root.resolve("ROOT*");
+      await AR.loaders.bar.resolve("BAR");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/bar" },
+        navigation: { state: "idle" },
+        loaderData: { root: "ROOT*", bar: "BAR" },
+      });
+      expect(t.fetchers[key].state).toBe("loading");
+
+      await B.loaders.baz.resolve("BAZ");
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "BAZ" });
+    });
+
+    it("still marks a fetcher done when its redirect lands after a rejected call", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let AR = await A.actions.foo.redirect("/bar");
+
+      await expect(
+        t.router.fetch(key, "root", "/\t/example.com/path"),
+      ).rejects.toThrow("External navigation is not allowed");
+      expect(t.router.getFetcher(key).state).toBe("loading");
+
+      await AR.loaders.root.resolve("ROOT*");
+      await AR.loaders.bar.resolve("BAR");
+      expect(t.router.state.location.pathname).toBe("/bar");
+      expect(t.router.getFetcher(key).state).toBe("idle");
+    });
+
+    it("completes a navigation after a resubmitted fetcher went idle before its redirect landed", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await A.actions.foo.redirect("/bar");
+
+      // A changed search revalidates the root loader after the action
+      let B = await t.navigate("/foo?a", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let C = await t.fetch("/baz", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await C.actions.baz.resolve("BAZ");
+      await C.loaders.root.resolve("ROOT*");
+      await C.loaders.foo.resolve("FOO*");
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "BAZ" });
+
+      await B.actions.foo.resolve("ACTION");
+      await B.loaders.root.resolve("ROOT**");
+      await B.loaders.foo.resolve("FOO**");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/foo" },
+        navigation: { state: "idle" },
+        actionData: { foo: "ACTION" },
+        loaderData: { root: "ROOT**", foo: "FOO**" },
+      });
+    });
+
+    it("completes the redirect navigation when a fetcher redirects during router.revalidate()", async () => {
+      let t = setup({
+        routes: TASK_ROUTES,
+        initialEntries: ["/"],
+        hydrationData: { loaderData: { root: "ROOT", index: "INDEX" } },
+      });
+      let key = "key";
+      let A = await t.fetch("/tasks/1", key);
+      await A.loaders.tasksId.resolve("TASKS 1");
+      expect(t.router.state.fetchers.has(key)).toBe(false);
+
+      let B = await t.revalidate("navigation", "tasksId");
+      await B.loaders.root.resolve("ROOT*");
+      await B.loaders.index.resolve("INDEX*");
+      let C = await B.loaders.tasksId.redirect("/tasks");
+      await C.loaders.root.resolve("ROOT**");
+      await C.loaders.tasks.resolve("TASKS");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/tasks" },
+        navigation: { state: "idle" },
+        loaderData: { root: "ROOT**", tasks: "TASKS" },
+      });
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "TASKS 1" });
+    });
+  });
+
   describe("fetcher Map mutation", () => {
     // The root cause of the bug: after updateState({ fetchers: new Map(...) })
     // hands a Map (MapA) to React, a subsequent direct mutation of

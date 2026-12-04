@@ -2849,7 +2849,6 @@ export function createRouter(init: RouterInit): Router {
     opts?: RouterFetchOptions,
   ) {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
-    abortFetcher(key);
 
     let flushSync = (opts && opts.flushSync) === true;
 
@@ -2872,6 +2871,14 @@ export function createRouter(init: RouterInit): Router {
       init.history.createURL("/"),
       "reject",
     );
+
+    // This call now owns the fetcher. Abort the previous call and stop its
+    // redirect navigation from marking this call's fetcher done. Do it after
+    // validation, so a rejected call leaves the previous call to settle the
+    // fetcher, and before any await, so the previous call can't redirect.
+    abortFetcher(key);
+    fetchRedirectIds.delete(key);
+
     let matches = dataRouteMatcher.match(normalizedPath);
 
     let fogOfWar = checkFogOfWar(matches, normalizedPath);
@@ -3958,8 +3965,10 @@ export function createRouter(init: RouterInit): Router {
     let didUpdateFetchers = false;
     for (let key of fetchRedirectIds) {
       let fetcher = fetchers.get(key);
-      invariant(fetcher, `Expected fetcher: ${key}`);
-      if (fetcher.state === "loading") {
+      if (!fetcher) {
+        // Idle fetchers are pruned from state.fetchers, so this one is done
+        fetchRedirectIds.delete(key);
+      } else if (fetcher.state === "loading") {
         fetchRedirectIds.delete(key);
         doneKeys.push(key);
         didUpdateFetchers = true;
