@@ -372,6 +372,7 @@ function createRouterFromPayload({
         return;
       }
       let { state } = globalVar.__reactRouterDataRouter;
+      let isFetcher = Boolean(fetcherKey);
       await fetchAndApplyManifestPatches(
         [path],
         createFromReadableStream,
@@ -379,10 +380,11 @@ function createRouterFromPayload({
         clientVersion,
         // If we're patching for a fetcher call, reload the current location.
         // Otherwise prefer any ongoing navigation location.
-        fetcherKey
+        isFetcher
           ? window.location.href
           : createPath(state.navigation.location || state.location),
         signal,
+        isFetcher,
       );
     },
     // FIXME: Pass `build.ssr` into this function
@@ -641,18 +643,19 @@ function getFetchAndDecodeViaRSC(
         throw new Error("Unexpected payload type");
       }
 
-      if (
-        clientVersion !== undefined &&
-        (await handleClientVersionMismatch(
-          payload.clientVersion !== clientVersion,
-          clientVersion,
-          createPath(
-            getRouter().state.navigation.location || getRouter().state.location,
-          ),
-        ))
-      ) {
-        // The page is about to be reloaded so we can keep this promise pending.
-        return new Promise(() => {});
+      if (clientVersion !== undefined) {
+        let { navigation, location } = getRouter().state;
+        if (
+          await handleClientVersionMismatch(
+            payload.clientVersion !== clientVersion,
+            clientVersion,
+            createPath(navigation.location || location),
+            !navigation.location,
+          )
+        ) {
+          // The page is about to be reloaded so we can keep this promise pending.
+          return new Promise(() => {});
+        }
       }
 
       // Track routes rendered per-single-fetch call so we can gather them up
@@ -1121,6 +1124,7 @@ async function fetchAndApplyManifestPatches(
   clientVersion: string | undefined,
   errorReloadPath: string | null,
   signal?: AbortSignal,
+  preserveCurrentHash = false,
 ) {
   paths = getPathsWithAncestors(paths);
 
@@ -1143,7 +1147,12 @@ async function fetchAndApplyManifestPatches(
     response.status === 204 &&
     response.headers.has("X-Remix-Reload-Document")
   ) {
-    await handleClientVersionMismatch(true, clientVersion, errorReloadPath);
+    await handleClientVersionMismatch(
+      true,
+      clientVersion,
+      errorReloadPath,
+      preserveCurrentHash,
+    );
     return;
   }
 

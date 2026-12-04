@@ -3638,14 +3638,14 @@ test.describe("single-fetch", () => {
 
       let appFixture = await createAppFixture(fixture);
       let app = new PlaywrightFixture(appFixture, page);
-      await app.goto("/a/b");
+      await app.goto("/a/b?view=all&_routes=routes%2Fa.b");
       await app.clickElement("#submit");
       await page.waitForSelector("#data");
       expect(await app.getHtml("#data")).toContain("ACTION");
 
-      // No clientLoaders so we can make a single parameter-less fetch
+      // Revalidation calls all loaders, even when the page URL has a route filter.
       expect(urls.length).toBe(1);
-      expect(urls[0].endsWith("/a/b.data")).toBe(true);
+      expect(urls[0].endsWith("/a/b.data?view=all")).toBe(true);
     });
 
     test("Fetcher loads do not revalidate on GET navigations by default", async ({

@@ -3,7 +3,7 @@ import {
   Action as NavigationType,
   createLocation,
   createPath,
-  createBrowserURLImpl,
+  createURLImpl,
   invariant,
   parsePath,
   warning,
@@ -1474,7 +1474,10 @@ export function createRouter(init: RouterInit): Router {
     // get references to the latest elements here
     if (newState.matches) {
       newState.matches = newState.matches.map((m) => {
-        let route = manifest[m.route.id]! as RouteObject;
+        let route = manifest[m.route.id] as RouteObject | undefined;
+        if (!route) {
+          return m;
+        }
         let matchRoute = m.route as RouteObject;
         if (
           matchRoute.element !== route.element ||
@@ -2081,6 +2084,9 @@ export function createRouter(init: RouterInit): Router {
     let scopedContext = init.getContext
       ? await init.getContext()
       : new RouterContextProvider();
+    if (request.signal.aborted) {
+      return;
+    }
     let pendingActionResult: PendingActionResult | undefined;
 
     if (opts && opts.pendingError) {
@@ -3569,7 +3575,7 @@ export function createRouter(init: RouterInit): Router {
       } else if (isAbsoluteUrl(location)) {
         // We skip `history.createURL` here for absolute URLs because we don't
         // want to inherit the current `window.location` base URL
-        const url = createBrowserURLImpl(routerWindow, location, true);
+        const url = createURLImpl(location, routerWindow, true);
         isDocumentReload =
           // Hard reload if it's an absolute URL to a new origin
           url.origin !== routerWindow.location.origin ||
@@ -7121,7 +7127,7 @@ async function convertDataStrategyResultToDataResult(
       return {
         type: ResultType.error,
         error: dataWithResponseInitToErrorResponse(result),
-        statusCode: isRouteErrorResponse(result) ? result.status : undefined,
+        statusCode: result.init?.status,
         headers: result.init?.headers
           ? new Headers(result.init.headers)
           : undefined,

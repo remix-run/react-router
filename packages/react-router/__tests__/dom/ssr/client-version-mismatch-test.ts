@@ -10,8 +10,7 @@ describe("client version mismatch", () => {
   let fogOfWar: FogOfWar;
   let stored: Map<string, string>;
   let reload: jest.Mock;
-  let reloadCurrentDocument: jest.Mock;
-  let replaceState: jest.Mock;
+  let documentReload: jest.Mock;
   let currentHref: string;
   let windowEvents: EventTarget;
   let originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -28,8 +27,7 @@ describe("client version mismatch", () => {
     jest.useFakeTimers();
     stored = new Map();
     reload = jest.fn();
-    reloadCurrentDocument = jest.fn();
-    replaceState = jest.fn();
+    documentReload = jest.fn();
     currentHref = "http://localhost/";
     windowEvents = new EventTarget();
     Object.defineProperty(globalThis, "window", {
@@ -38,7 +36,6 @@ describe("client version mismatch", () => {
         addEventListener: windowEvents.addEventListener.bind(windowEvents),
         removeEventListener:
           windowEvents.removeEventListener.bind(windowEvents),
-        history: { state: { idx: 1 }, replaceState },
         location: {
           origin: "http://localhost",
           get href() {
@@ -47,7 +44,9 @@ describe("client version mismatch", () => {
           set href(path: string) {
             reload(path);
           },
-          reload: reloadCurrentDocument,
+          reload() {
+            documentReload();
+          },
         },
       },
     });
@@ -79,6 +78,43 @@ describe("client version mismatch", () => {
     }
   });
 
+  it("reloads the document when the target only differs by hash", async () => {
+    currentHref = "http://localhost/page#settings";
+    let settled = jest.fn();
+    fogOfWar
+      .handleClientVersionMismatch(true, "v1", currentHref, true)
+      .then(settled, settled);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(documentReload).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+    expect(stored.get(storageKey)).toBe("v1");
+  });
+
+  it("reloads when the captured URL and the current URL differ only by hash", async () => {
+    currentHref = "http://localhost/page#other";
+    fogOfWar.handleClientVersionMismatch(
+      true,
+      "v1",
+      "http://localhost/page#settings",
+      true,
+    );
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(documentReload).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("navigates to the current URL without a hash using href", async () => {
+    currentHref = "http://localhost/page";
+    fogOfWar.handleClientVersionMismatch(true, "v1", currentHref, true);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(reload).toHaveBeenCalledWith(currentHref);
+    expect(documentReload).not.toHaveBeenCalled();
+  });
+
   it("holds concurrent mismatches behind the pending document reload", async () => {
     let settled = jest.fn();
     fogOfWar
@@ -93,19 +129,6 @@ describe("client version mismatch", () => {
     expect(stored.get(storageKey)).toBe("v1");
     expect(settled).not.toHaveBeenCalled();
     expect(console.error).not.toHaveBeenCalled();
-  });
-
-  it("reloads the document at the destination fragment", () => {
-    currentHref = "http://localhost/current?query=1#before";
-    fogOfWar.handleClientVersionMismatch(true, "v1", "/current?query=1#after");
-
-    expect(replaceState).toHaveBeenCalledWith(
-      { idx: 1 },
-      "",
-      "http://localhost/current?query=1#after",
-    );
-    expect(reloadCurrentDocument).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
   });
 
   it("rejects discovery when a previous document already tried this version", async () => {
