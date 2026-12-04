@@ -1287,7 +1287,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         let mode = _viteConfigEnv.mode;
 
-        if (viteCommand === "serve") {
+        if (viteCommand === "serve" && !viteIsPreview) {
           typegenWatcherPromise = Typegen.watch(rootDirectory, {
             mode,
             rsc: false,
