@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "../../lib/router/history";
 import { IDLE_NAVIGATION, createRouter } from "../../lib/router/router";
-import { replace } from "../../lib/router/utils";
+import { redirect, replace } from "../../lib/router/utils";
 import type { TestRouteObject } from "./utils/data-router-setup";
 import { cleanup, setup } from "./utils/data-router-setup";
 import { createFormData, tick } from "./utils/utils";
@@ -891,6 +891,37 @@ describe("redirects", () => {
       expect(request.method).toBe("POST");
       let fd = await request.formData();
       expect(Array.from(fd.entries())).toEqual([["key", "value"]]);
+    });
+
+    it("should not re-submit on 307 loader redirects after a submission redirect", async () => {
+      let bazAction = jest.fn(() => "BAZ ACTION");
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/foo"] }),
+        routes: [
+          { path: "/foo", action: () => redirect("/bar") },
+          { path: "/bar", loader: () => redirect("/baz", 307) },
+          { path: "/baz", loader: () => "BAZ", action: bazAction },
+        ],
+      });
+      router.initialize();
+      await tick();
+
+      router.navigate("/foo", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await tick();
+      expect(router.state.location.pathname).toBe("/baz");
+
+      router.fetch("key", "0", "/foo", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await tick();
+      expect(router.state.location.pathname).toBe("/baz");
+
+      expect(bazAction).not.toHaveBeenCalled();
+      router.dispose();
     });
   });
 });

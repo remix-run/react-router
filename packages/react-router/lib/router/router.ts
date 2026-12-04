@@ -2729,6 +2729,8 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          // Keep sending fetcher submissions through for shouldRevalidate
+          fetcherSubmission,
           replace,
         },
       );
@@ -3621,6 +3623,7 @@ export function createRouter(init: RouterInit): Router {
     let activeSubmission = submission || fetcherSubmission;
     if (
       redirectPreserveMethodStatusCodes.has(redirect.response.status) &&
+      isMutationMethod(request.method) &&
       activeSubmission &&
       isMutationMethod(activeSubmission.formMethod)
     ) {

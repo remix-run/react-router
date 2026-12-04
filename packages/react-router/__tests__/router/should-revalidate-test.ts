@@ -783,6 +783,50 @@ describe("shouldRevalidate", () => {
     router.dispose();
   });
 
+  it("includes fetcher submissions through consecutive redirects", async () => {
+    let count = 0;
+    let shouldRevalidate = jest.fn(
+      ({
+        formMethod,
+        defaultShouldRevalidate,
+      }: ShouldRevalidateFunctionArgs) =>
+        !formMethod || formMethod === "GET" ? false : defaultShouldRevalidate,
+    );
+    let router = createRouter({
+      history: createMemoryHistory({ initialEntries: ["/foo"] }),
+      routes: [
+        {
+          id: "layout",
+          loader: () => ++count,
+          shouldRevalidate,
+          children: [
+            { path: "/foo", id: "foo", action: () => redirect("/bar") },
+            { path: "/bar", id: "bar", loader: () => redirect("/baz") },
+            { path: "/baz", id: "baz" },
+          ],
+        },
+      ],
+    });
+    router.initialize();
+    await tick();
+    expect(router.state.loaderData.layout).toBe(1);
+
+    router.fetch("key", "layout", "/foo", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await tick();
+
+    expect(router.state.location.pathname).toBe("/baz");
+    expect(shouldRevalidate.mock.calls.map(([arg]) => arg.formMethod)).toEqual([
+      "POST",
+      "POST",
+    ]);
+    expect(router.state.loaderData.layout).toBe(3);
+
+    router.dispose();
+  });
+
   it("preserves non-revalidated loaderData on navigations", async () => {
     let count = 0;
     let history = createMemoryHistory();
