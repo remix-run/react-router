@@ -62,13 +62,15 @@ import {
 import type {
   Await as AwaitType,
   Outlet as OutletType,
-  WithComponentProps as WithComponentPropsType,
-  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
-  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
   RouteComponentProps,
   ErrorBoundaryProps,
   HydrateFallbackProps,
 } from "../components";
+import type {
+  WithComponentProps as WithComponentPropsType,
+  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
+  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
+} from "./with-props";
 
 import {
   createRedirectErrorDigest,
