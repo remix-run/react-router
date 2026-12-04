@@ -73,6 +73,45 @@ function getFiles() {
   };
 }
 
+function getServerFunctionFiles() {
+  return {
+    ...getFiles(),
+    "app/actions.ts": js`
+      "use server";
+
+      export async function increment(count: number) {
+        return count + 1;
+      }
+    `,
+    "app/routes/_index.tsx": js`
+      import { Counter } from "../counter";
+
+      export default function Index() {
+        return <Counter />;
+      }
+    `,
+    "app/counter.tsx": js`
+      "use client";
+
+      import { useActionState, useEffect, useState } from "react";
+      import { increment } from "./actions";
+
+      export function Counter() {
+        let [count, action] = useActionState(increment, 0);
+        let [hydrated, setHydrated] = useState(false);
+        useEffect(() => setHydrated(true), []);
+
+        return (
+          <form id="counter" action={action}>
+            <output>{count}</output>
+            <button disabled={!hydrated} type="submit">Increment</button>
+          </form>
+        );
+      }
+    `,
+  };
+}
+
 function trackDocumentRequests(page: Page) {
   let requests: string[] = [];
   page.on("request", (request) => {
@@ -395,51 +434,11 @@ test.describe("RSC client versions", () => {
     page,
     vitePreview,
   }) => {
-    let files: Files = async () => ({
-      ...getFiles(),
-      "app/actions.ts": js`
-        "use server";
-
-        export async function increment(count: number) {
-          return count + 1;
-        }
-      `,
-      "app/routes/_index.tsx": js`
-        import { Counter } from "../counter";
-
-        export default function Index() {
-          return <Counter />;
-        }
-      `,
-      "app/counter.tsx": js`
-        "use client";
-
-        import { useActionState, useEffect, useState } from "react";
-        import { increment } from "./actions";
-
-        export function Counter() {
-          let [count, action] = useActionState(increment, 0);
-          let [hydrated, setHydrated] = useState(false);
-          useEffect(() => setHydrated(true), []);
-
-          return (
-            <form id="counter" action={action}>
-              <output>{count}</output>
-              <button disabled={!hydrated} type="submit">Increment</button>
-            </form>
-          );
-        }
-      `,
-    });
+    let files: Files = async () => getServerFunctionFiles();
     let { cwd, port } = await vitePreview(files, templateName);
     let documentUrl = `http://localhost:${port}/?view=preview`;
     let pageUrl = `${documentUrl}#counter`;
-    let documentGets: string[] = [];
-    page.on("request", (request) => {
-      if (request.resourceType() === "document" && request.method() === "GET") {
-        documentGets.push(request.url());
-      }
-    });
+    let documentGets = trackDocumentRequests(page);
 
     let { default: assetsManifest } = await import(
       pathToFileURL(
@@ -484,6 +483,53 @@ test.describe("RSC client versions", () => {
     await expect.poll(() => documentGets).toEqual([documentUrl, documentUrl]);
     await expect(page.locator("output")).toHaveText("0");
     await expect(page).toHaveURL(pageUrl);
+  });
+
+  test("renders an error when a server function rerender mismatch already reloaded for the same client version", async ({
+    page,
+    vitePreview,
+  }) => {
+    let files: Files = async () => getServerFunctionFiles();
+    let { cwd, port } = await vitePreview(files, templateName);
+    let baseUrl = `http://localhost:${port}`;
+    let documentRequests = trackDocumentRequests(page);
+    let { default: assetsManifest } = await import(
+      pathToFileURL(
+        path.join(cwd, "build/server/__vite_rsc_assets_manifest.js"),
+      ).href
+    );
+    let clientVersion = assetsManifest.clientVersion as string;
+    let newVersion = clientVersion === "deadbeef" ? "feedface" : "deadbeef";
+
+    await page.goto(`${baseUrl}/`);
+    let increment = page.getByRole("button", { name: "Increment" });
+    await expect(increment).toBeEnabled();
+
+    await page.route(`${baseUrl}/`, async (route) => {
+      let request = route.request();
+      if (request.method() !== "POST" || !request.headers()["rsc-action-id"]) {
+        await route.continue();
+        return;
+      }
+
+      let response = await route.fetch();
+      let source = await response.text();
+      expect(source).toContain(clientVersion);
+      await route.fulfill({
+        response,
+        body: source.replaceAll(clientVersion, newVersion),
+      });
+    });
+    await page.evaluate((version) => {
+      sessionStorage.setItem("react-router-manifest-version", version);
+    }, clientVersion);
+
+    await increment.click();
+
+    await expect(page.locator("[data-error]")).toHaveText(
+      "Unable to discover routes due to manifest version mismatch.",
+    );
+    expect(documentRequests).toHaveLength(1);
   });
 
   test("renders an error when manifest discovery already reloaded for the same client version", async ({

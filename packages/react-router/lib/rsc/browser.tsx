@@ -9,6 +9,7 @@ import { createBrowserHistory, createPath, invariant } from "../router/history";
 import type { Router as DataRouter, RouterInit } from "../router/router";
 import {
   createRouter,
+  findNearestBoundary,
   hasInvalidProtocol,
   isMutationMethod,
 } from "../router/router";
@@ -185,15 +186,26 @@ export function createCallServer({
           if (rerender?.type === "render" && clientVersion !== undefined) {
             const navigation =
               globalVar.__reactRouterDataRouter.state.navigation;
-            if (
-              await handleClientVersionMismatch(
-                rerender.clientVersion !== clientVersion,
-                clientVersion,
-                navigation.location
-                  ? createPath(navigation.location)
-                  : window.location.href,
-              )
-            ) {
+            try {
+              if (
+                await handleClientVersionMismatch(
+                  rerender.clientVersion !== clientVersion,
+                  clientVersion,
+                  navigation.location
+                    ? createPath(navigation.location)
+                    : window.location.href,
+                )
+              ) {
+                return;
+              }
+            } catch (error) {
+              // The reload failed, so show the mismatch instead of stale data.
+              const router = globalVar.__reactRouterDataRouter;
+              router._internalSetStateDoNotUseOrYouWillBreakYourApp({
+                errors: {
+                  [findNearestBoundary(router.state.matches).route.id]: error,
+                },
+              });
               return;
             }
           }
