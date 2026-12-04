@@ -218,15 +218,22 @@ export function createCallServer({
                 lastMatch = match;
               }
 
+              let loaderData = Object.assign(
+                {},
+                globalVar.__reactRouterDataRouter.state.loaderData,
+                rerender.loaderData,
+              );
+              for (const match of rerender.matches) {
+                if (isSkippedErrorElement(match, rerender)) {
+                  delete loaderData[match.id];
+                }
+              }
+
               (
                 window as WindowWithRouterGlobals
               ).__reactRouterDataRouter._internalSetStateDoNotUseOrYouWillBreakYourApp(
                 {
-                  loaderData: Object.assign(
-                    {},
-                    globalVar.__reactRouterDataRouter.state.loaderData,
-                    rerender.loaderData,
-                  ),
+                  loaderData,
                   errors: rerender.errors
                     ? Object.assign(
                         {},
@@ -315,7 +322,7 @@ function createRouterFromPayload({
         return {
           clientLoader: match.clientLoader,
           clientMiddleware: match.clientMiddleware,
-          hasLoader: match.hasLoader,
+          hasLoader: match.hasLoader || isSkippedErrorElement(match, payload),
           hasHydrateFallback: match.hydrateFallbackElement != null,
         };
       },
@@ -939,6 +946,26 @@ export function RSCHydratedRouter({
         </FrameworkContext.Provider>
       </RSCRouterGlobalErrorBoundary>
     </RSCRouterContext.Provider>
+  );
+}
+
+// The server skips the server Component of a route without a `loader` or
+// `clientLoader` that holds an error without `loaderData`, and sends a `null`
+// element.  A healthy Component can also render `null`, hence the other checks.
+// Keep such a route's `loaderData` missing so it fetches a fresh element on a
+// later navigation that matches it instead of showing the element it had
+// before.
+function isSkippedErrorElement(
+  match: RSCRouteManifest,
+  payload: RSCRenderPayload,
+) {
+  return (
+    match.element === null &&
+    !match.hasLoader &&
+    match.clientLoader == null &&
+    payload.errors != null &&
+    match.id in payload.errors &&
+    !(match.id in payload.loaderData)
   );
 }
 

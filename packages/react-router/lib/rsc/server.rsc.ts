@@ -238,7 +238,7 @@ export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
-  element?: React.ReactElement | false;
+  element?: React.ReactElement | false | null;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -1357,14 +1357,31 @@ async function getRSCRouteMatch({
   const actionData = staticContext.actionData?.[route.id];
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
-  let element: React.ReactElement | undefined = undefined;
+  let element: React.ReactElement | null | undefined = undefined;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
   // `routeIdsToLoad`.  This is specifically important when a middleware
   // or loader throws and we don't have any `loaderData` to pass through as
   // props leading to render-time errors of the server component
-  if (Component && shouldLoadRoute) {
+  if (
+    Component &&
+    shouldLoadRoute &&
+    !isClientReference(Component) &&
+    route.loader == null &&
+    route.clientLoader == null &&
+    staticContext.errors != null &&
+    route.id in staticContext.errors &&
+    !(route.id in staticContext.loaderData)
+  ) {
+    // A route without a loader that holds an error and has no `loaderData`
+    // (its middleware threw, or it caught a descendant's error) shows the
+    // applicable error boundary, so skip its server Component.  The client keeps the
+    // route's `loaderData` missing so it fetches the element on a later
+    // navigation that matches the route.  `null` instead of `undefined`
+    // avoids the missing element warning for a leaf route.
+    element = null;
+  } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
           Layout,
