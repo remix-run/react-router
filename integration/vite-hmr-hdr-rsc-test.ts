@@ -76,9 +76,19 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     });
     await expect(page.locator("[data-context]")).toHaveText("a: middleware: 0");
 
+    // Under load, the HMR update can take longer than the assertion timeout to
+    // reach the browser, so wait for Vite to apply it before asserting
+    let hmrUpdated = page.waitForEvent("console", (message) =>
+      message
+        .text()
+        .endsWith(
+          "hot updated: /app/routes/parent.tsx?client-route-module=shared",
+        ),
+    );
     await edit("app/routes/parent.tsx", (contents) =>
       contents.replace("Parent: 0", "Parent: 1"),
     );
+    await hmrUpdated;
     await expect(page.getByRole("heading")).toHaveText("Parent: 1");
     expect(documentRequests).toHaveLength(1);
     await page.getByRole("link", { name: "B", exact: true }).click();
