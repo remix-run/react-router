@@ -62,13 +62,15 @@ import {
 import type {
   Await as AwaitType,
   Outlet as OutletType,
-  WithComponentProps as WithComponentPropsType,
-  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
-  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
   RouteComponentProps,
   ErrorBoundaryProps,
   HydrateFallbackProps,
 } from "../components";
+import type {
+  WithComponentProps as WithComponentPropsType,
+  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
+  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
+} from "./with-props";
 
 import {
   createRedirectErrorDigest,
@@ -1391,9 +1393,7 @@ async function getRSCRouteMatch({
           Layout,
           null,
           isClientReference(Component)
-            ? React.createElement(WithComponentProps, {
-                children: React.createElement(Component),
-              })
+            ? React.createElement(WithComponentProps, { Component })
             : React.createElement(Component, {
                 loaderData,
                 actionData,
@@ -1416,7 +1416,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(ErrorBoundary)
           ? React.createElement(WithErrorBoundaryProps, {
-              children: React.createElement(ErrorBoundary),
+              Component: ErrorBoundary,
             })
           : React.createElement(ErrorBoundary, {
               loaderData,
@@ -1432,7 +1432,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(HydrateFallback)
           ? React.createElement(WithHydrateFallbackProps, {
-              children: React.createElement(HydrateFallback),
+              Component: HydrateFallback,
             })
           : React.createElement(HydrateFallback, {
               loaderData,
