@@ -425,6 +425,10 @@ export function RouterProvider({
   let [state, setOptimisticState] = useOptimistic(_state);
   // Rendered state may lag behind notifications during a transition.
   let lastState = React.useRef(state);
+  let committedState = React.useRef(_state);
+  React.useLayoutEffect(() => {
+    committedState.current = _state;
+  }, [_state]);
   let [pendingState, setPendingState] = React.useState<RouterState>();
   let [vtContext, setVtContext] = React.useState<ViewTransitionContextObject>({
     isTransitioning: false,
@@ -446,7 +450,10 @@ export function RouterProvider({
       newState: RouterState,
       { deletedFetchers, newErrors, flushSync, viewTransitionOpts },
     ) => {
+      let prevState = lastState.current;
       lastState.current = newState;
+      let fetchersChanged =
+        prevState.fetchers !== newState.fetchers || deletedFetchers.length > 0;
 
       if (newErrors && newState.errors && clientErrors.has(newState.errors)) {
         if (handledErrors.current.has(newState.errors)) {
@@ -509,6 +516,18 @@ export function RouterProvider({
           React.startTransition(() => {
             if (useTransitions === true) {
               setOptimisticState((s) => getOptimisticRouterState(s, newState));
+            } else if (
+              fetchersChanged &&
+              committedState.current !== prevState
+            ) {
+              // If an earlier router transition is still pending (e.g. suspended
+              // behind <Suspense>/<Await>), surface fetcher updates optimistically
+              // so concurrent fetchers are not stalled until it settles.
+              setOptimisticState((s) =>
+                s.fetchers === newState.fetchers
+                  ? s
+                  : { ...s, fetchers: newState.fetchers },
+              );
             }
             setStateImpl(newState);
           });

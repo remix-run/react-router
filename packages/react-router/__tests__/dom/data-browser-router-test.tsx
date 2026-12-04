@@ -6685,6 +6685,159 @@ function testDomRouter(
         expect(lastEmptyIdx).toBeGreaterThan(loadingIdx);
       });
 
+      it.each([undefined, true])(
+        "useFetchers surfaces concurrent fetchers on deferred routes using Suspense and Await (useTransitions=%s)",
+        async (useTransitions) => {
+          let loaderCount = 0;
+          let loaderDfds = [
+            createDeferred<string>(),
+            createDeferred<string>(),
+            createDeferred<string>(),
+          ];
+          let actionDfds = [createDeferred<string>(), createDeferred<string>()];
+          let loader2Gate = createDeferred<void>();
+          let fetch3Dfd = createDeferred<string>();
+          let observedStates: string[] = [];
+
+          function Content({ data }: { data: string }) {
+            let fetchers = useFetchers();
+            let fetcher1 = useFetcher({ key: "f1" });
+            let fetcher2 = useFetcher({ key: "f2" });
+            let fetcher3 = useFetcher({ key: "f3" });
+            observedStates.push(
+              fetchers.map((f) => `${f.key}:${f.state}`).join(",") || "empty",
+            );
+            return (
+              <div>
+                <span>{data}</span>
+                <span data-testid="fetchers">
+                  {fetchers.map((f) => `${f.key}:${f.state}`).join(",") ||
+                    "empty"}
+                </span>
+                <span data-testid="f2-data">{String(fetcher2.data)}</span>
+                <span data-testid="f3-data">{String(fetcher3.data)}</span>
+                <button
+                  onClick={() =>
+                    fetcher1.submit({ id: "1" }, { method: "post" })
+                  }
+                >
+                  submit1
+                </button>
+                <button
+                  onClick={() =>
+                    fetcher2.submit({ id: "2" }, { method: "post" })
+                  }
+                >
+                  submit2
+                </button>
+                <button onClick={() => fetcher3.load("/fetch3")}>load3</button>
+              </div>
+            );
+          }
+
+          function Parent() {
+            let data = useLoaderData() as { deferred: Promise<string> };
+            return (
+              <React.Suspense fallback={<p>Loading...</p>}>
+                <Await resolve={data.deferred}>
+                  {(resolved) => <Content data={resolved} />}
+                </Await>
+              </React.Suspense>
+            );
+          }
+
+          let router = createTestRouter(
+            [
+              {
+                path: "/",
+                Component: Parent,
+                loader: async () => {
+                  let idx = loaderCount++;
+                  if (idx === 2) {
+                    await loader2Gate.promise;
+                  }
+                  return { deferred: loaderDfds[idx].promise };
+                },
+                action: async ({ request }) => {
+                  let formData = await request.formData();
+                  let id = Number(formData.get("id")) - 1;
+                  return actionDfds[id].promise;
+                },
+              },
+              {
+                path: "/fetch3",
+                loader: () => fetch3Dfd.promise,
+              },
+            ],
+            {
+              window: getWindow("/"),
+            },
+          );
+          render(
+            <RouterProvider router={router} useTransitions={useTransitions} />,
+          );
+
+          // Resolve initial deferred loader data
+          await act(async () => {
+            loaderDfds[0].resolve("initial");
+          });
+          await waitFor(() => screen.getByText("initial"));
+
+          // Submit fetcher1 & fetcher2 sequentially so both are submitting
+          fireEvent.click(screen.getByText("submit1"));
+          fireEvent.click(screen.getByText("submit2"));
+          await waitFor(() =>
+            expect(screen.getByTestId("fetchers").textContent).toBe(
+              "f1:submitting,f2:submitting",
+            ),
+          );
+
+          // Fetcher1 action completes -> revalidates loader -> returns pending loaderDfds[1]
+          await act(async () => {
+            actionDfds[0].resolve("a1");
+          });
+
+          // While loaderDfds[1] is STILL unresolved (suspended), start fetcher3
+          // and complete fetcher2's action
+          fireEvent.click(screen.getByText("load3"));
+          await waitFor(() =>
+            expect(screen.getByTestId("fetchers").textContent).toContain(
+              "f3:loading",
+            ),
+          );
+
+          await act(async () => {
+            actionDfds[1].resolve("a2");
+          });
+          await waitFor(() =>
+            expect(screen.getByTestId("fetchers").textContent).toContain(
+              "f2:loading",
+            ),
+          );
+
+          // Finish fetcher3 and fetcher2 revalidation while deferred loader promises remain pending
+          await act(async () => {
+            fetch3Dfd.resolve("f3-data");
+            loader2Gate.resolve();
+          });
+          await waitFor(() => {
+            expect(screen.getByTestId("fetchers").textContent).toBe("empty");
+            expect(screen.getByTestId("f2-data").textContent).toBe("a2");
+            expect(screen.getByTestId("f3-data").textContent).toBe("f3-data");
+          });
+
+          // Finally settle deferred loader promises
+          await act(async () => {
+            loaderDfds[1].resolve("revalidated-1");
+            loaderDfds[2].resolve("revalidated-2");
+          });
+          await waitFor(() => screen.getByText("revalidated-2"));
+
+          expect(observedStates.join("|")).toContain("f2:loading");
+          expect(observedStates.join("|")).toContain("f3:loading");
+        },
+      );
+
       it("handles revalidating fetchers", async () => {
         let count = 0;
         let fetchCount = 0;
