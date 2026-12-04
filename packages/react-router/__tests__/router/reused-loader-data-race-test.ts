@@ -24,7 +24,8 @@ function setup() {
   let mutateDfd = createDeferred();
   let saveDfd = createDeferred();
   let staleRootDfd = createDeferred();
-  let childDfd = createDeferred();
+  let childDfds = [createDeferred(), createDeferred()];
+  let childCalls = 0;
   let layoutLoader = jest.fn(() => "LAYOUT");
 
   router = createRouter({
@@ -48,7 +49,7 @@ function setup() {
               {
                 id: "child",
                 path: ":id",
-                loader: () => childDfd.promise,
+                loader: () => childDfds[childCalls++].promise,
               },
             ],
           },
@@ -74,7 +75,14 @@ function setup() {
   });
   router.initialize();
 
-  return { mutateDfd, saveDfd, staleRootDfd, childDfd, layoutLoader };
+  return {
+    mutateDfd,
+    saveDfd,
+    staleRootDfd,
+    childDfd: childDfds[0],
+    fetcherChildDfd: childDfds[1],
+    layoutLoader,
+  };
 }
 
 describe("reused loader data during concurrent fetcher revalidation", () => {
@@ -160,5 +168,210 @@ describe("reused loader data during concurrent fetcher revalidation", () => {
     expect(router.state.location.pathname).toBe("/layout/next");
     expect(router.state.errors).toEqual({ root: new Error("child failed") });
     expect(router.state.loaderData).toEqual({ root: "ROOT" });
+  });
+
+  it("does not lose reused layout data when a newer fetcher revalidation completes the navigation", async () => {
+    let t = setup();
+    let fetcherPromise = router.fetch("bg", "layout", "/mutate", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    let navPromise = router.navigate("/save", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await t.mutateDfd.resolve({ ok: true });
+    await t.saveDfd.resolve();
+    await tick();
+    expect(router.state.navigation.location?.pathname).toBe("/layout/next");
+
+    // A newer fetcher submission revalidates against /layout/next, also
+    // reusing the layout data and waiting on the child loader
+    let newerFetcherPromise = router.fetch("bg2", "layout", "/mutate", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await tick();
+
+    // The stale background revalidation fails at the root boundary and drops
+    // the reused layout data
+    await t.staleRootDfd.reject(new Error("background root failed"));
+    await fetcherPromise;
+    expect(router.state.loaderData.layout).toBeUndefined();
+
+    // The newer fetcher revalidation completes the navigation on its behalf
+    await t.fetcherChildDfd.resolve("NEXT");
+    await newerFetcherPromise;
+
+    expect(router.state.navigation.state).toBe("idle");
+    expect(router.state.location.pathname).toBe("/layout/next");
+    expect(router.state.errors).toBe(null);
+    expect(t.layoutLoader).not.toHaveBeenCalled();
+    expect(router.state.loaderData).toEqual({
+      root: "ROOT",
+      layout: "LAYOUT",
+      child: "NEXT",
+    });
+
+    await t.childDfd.resolve("ABORTED");
+    await navPromise;
+    expect(router.state.loaderData.child).toBe("NEXT");
+  });
+
+  it("does not restore reused data below an error carried through partial hydration", async () => {
+    let mutateDfd = createDeferred();
+    let staleRootDfd = createDeferred();
+    let hydrationChildDfd = createDeferred();
+    let childCalls = 0;
+    router = createRouter({
+      history: createMemoryHistory({ initialEntries: ["/layout/start"] }),
+      routes: [
+        {
+          id: "root",
+          path: "/",
+          hasErrorBoundary: true,
+          loader: () => staleRootDfd.promise,
+          children: [
+            {
+              id: "layout",
+              path: "layout",
+              loader: () => "LAYOUT",
+              shouldRevalidate: () => false,
+              children: [
+                {
+                  id: "child",
+                  path: ":id",
+                  loader: () =>
+                    childCalls++ === 0 ? hydrationChildDfd.promise : "FETCHER",
+                },
+              ],
+            },
+            {
+              id: "mutate",
+              path: "mutate",
+              action: () => mutateDfd.promise,
+            },
+          ],
+        },
+      ],
+      hydrationData: { loaderData: { root: "ROOT", layout: "LAYOUT" } },
+    });
+    router.initialize();
+    await tick();
+
+    // A fetcher revalidation fails at the root while the child is hydrating
+    let fetcherPromise = router.fetch("bg", "root", "/mutate", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await mutateDfd.resolve({ ok: true });
+    await staleRootDfd.reject(new Error("background root failed"));
+    await fetcherPromise;
+    expect(router.state.errors?.root).toEqual(
+      new Error("background root failed"),
+    );
+
+    // Hydration carries the root error forward, so the layout stays empty
+    await hydrationChildDfd.resolve("CHILD");
+    await tick();
+    expect(router.state.initialized).toBe(true);
+    expect(router.state.errors?.root).toEqual(
+      new Error("background root failed"),
+    );
+    expect(router.state.loaderData.layout).toBeUndefined();
+  });
+
+  it("does not lose layout data a dataStrategy chooses to reuse", async () => {
+    let mutateDfd = createDeferred();
+    let saveDfd = createDeferred();
+    let staleRootDfd = createDeferred();
+    let childDfd = createDeferred();
+    router = createRouter({
+      history: createMemoryHistory({ initialEntries: ["/layout/start"] }),
+      routes: [
+        {
+          id: "root",
+          path: "/",
+          hasErrorBoundary: true,
+          loader: ({ request }) =>
+            new URL(request.url).pathname === "/save"
+              ? staleRootDfd.promise
+              : "ROOT",
+          children: [
+            {
+              id: "layout",
+              path: "layout",
+              hasErrorBoundary: true,
+              ErrorBoundary: () => null,
+              loader: () => {
+                throw new Error("layout fetch failed");
+              },
+              children: [
+                { id: "child", path: ":id", loader: () => childDfd.promise },
+              ],
+            },
+            {
+              id: "save",
+              path: "save",
+              action: async () => {
+                await saveDfd.promise;
+                return redirect("/layout/next");
+              },
+            },
+            {
+              id: "mutate",
+              path: "mutate",
+              action: () => mutateDfd.promise,
+            },
+          ],
+        },
+      ],
+      hydrationData: {
+        loaderData: { root: "ROOT", layout: "LAYOUT", child: "START" },
+      },
+      // The strategy, not `shouldRevalidate`, opts the layout out of reloading
+      async dataStrategy({ matches }) {
+        let toLoad = matches.filter((m) =>
+          m.shouldCallHandler(m.route.id === "layout" ? false : undefined),
+        );
+        let results = await Promise.all(toLoad.map((m) => m.resolve()));
+        return Object.fromEntries(
+          toLoad.map((m, i) => [m.route.id, results[i]]),
+        );
+      },
+    });
+    router.initialize();
+
+    let fetcherPromise = router.fetch("bg", "layout", "/mutate", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    let navPromise = router.navigate("/save", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await mutateDfd.resolve({ ok: true });
+    await saveDfd.resolve();
+    await tick();
+
+    // A background revalidation error at the root drops the layout data, then
+    // a layout fetcher error sets the layout's boundary
+    await staleRootDfd.reject(new Error("background root failed"));
+    await fetcherPromise;
+    await router.fetch("layout-fetcher", "layout", "/layout");
+    expect(Object.keys(router.state.errors!)).toEqual(["layout"]);
+    expect(router.state.loaderData.layout).toBeUndefined();
+
+    await childDfd.resolve("NEXT");
+    await navPromise;
+
+    expect(router.state.navigation.state).toBe("idle");
+    expect(router.state.location.pathname).toBe("/layout/next");
+    expect(router.state.errors).toBe(null);
+    expect(router.state.loaderData).toEqual({
+      root: "ROOT",
+      layout: "LAYOUT",
+      child: "NEXT",
+    });
   });
 });
