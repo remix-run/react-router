@@ -7538,7 +7538,7 @@ function getActionDataForCommit(
 // Find the nearest error boundary, looking upwards from the leaf route (or the
 // route specified by routeId) for the closest ancestor error boundary,
 // defaulting to the root match
-function findNearestBoundary(
+export function findNearestBoundary(
   matches: DataRouteMatch[],
   routeId?: string,
 ): DataRouteMatch {
