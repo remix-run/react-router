@@ -2749,6 +2749,7 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          fetcherSubmission,
           replace,
         },
       );
