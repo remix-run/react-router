@@ -1,6 +1,7 @@
 import {
   test,
   expect,
+  type Page,
   type Response as PlaywrightResponse,
 } from "@playwright/test";
 import getPort from "get-port";
@@ -60,9 +61,111 @@ implementations.forEach((implementation) => {
                       path: "client-error-boundary-props-server-loader",
                       lazy: () => import("./routes/client-error-boundary-props-server-loader/home"),
                     },
+                    {
+                      id: "deferred-route-elements",
+                      path: "deferred-route-elements",
+                      lazy: () => import("./routes/deferred-route-elements/root"),
+                      children: [
+                        {
+                          id: "deferred-route-elements.index",
+                          index: true,
+                          lazy: () => import("./routes/deferred-route-elements/index"),
+                        },
+                        {
+                          id: "deferred-route-elements.error",
+                          path: "error",
+                          lazy: () => import("./routes/deferred-route-elements/error"),
+                        },
+                        {
+                          id: "deferred-route-elements.hydrate-fallback",
+                          path: "hydrate-fallback",
+                          lazy: () => import("./routes/deferred-route-elements/hydrate-fallback"),
+                        },
+                      ],
+                    },
                   ],
                 },
               ] satisfies RSCRouteConfig;
+            `,
+
+            "src/routes/deferred-route-elements/root.tsx": js`
+              import { Outlet } from "react-router";
+
+              export function loader({ request }) {
+                // Short strings count toward React Flight's row size limit
+                let size = Number(new URL(request.url).searchParams.get("size"));
+                return { padding: Array.from({ length: size }, () => "x") };
+              }
+
+              export default function DeferredRouteElementsRoute() {
+                return <Outlet />;
+              }
+            `,
+            "src/routes/deferred-route-elements/index.tsx": js`
+              export function loader() {
+                return { message: "Hello from server loader!" };
+              }
+
+              export { default } from "./index.client";
+            `,
+            "src/routes/deferred-route-elements/index.client.tsx": js`
+              "use client";
+
+              import { useEffect, useState } from "react";
+
+              export default function IndexRoute({ loaderData }) {
+                const [hydrated, setHydrated] = useState(false);
+                useEffect(() => setHydrated(true), []);
+                return (
+                  <div data-hydrated={hydrated}>
+                    <p data-loader-data>{loaderData.message}</p>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/deferred-route-elements/error.tsx": js`
+              export function loader() {
+                throw new Error("Intentional error from server loader");
+              }
+
+              export default function ErrorRoute() {
+                return <h2>This should not be rendered</h2>;
+              }
+
+              export { ErrorBoundary } from "./error.client";
+            `,
+            "src/routes/deferred-route-elements/error.client.tsx": js`
+              "use client";
+
+              import { useEffect, useState } from "react";
+
+              export function ErrorBoundary({ error }) {
+                const [hydrated, setHydrated] = useState(false);
+                useEffect(() => setHydrated(true), []);
+                return (
+                  <div data-hydrated={hydrated}>
+                    <p data-error-message>{error.message}</p>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/deferred-route-elements/hydrate-fallback.tsx": js`
+              export { default, clientLoader, HydrateFallback } from "./hydrate-fallback.client";
+            `,
+            "src/routes/deferred-route-elements/hydrate-fallback.client.tsx": js`
+              "use client";
+
+              export async function clientLoader() {
+                return { message: "Hello from client loader!" };
+              }
+
+              export function HydrateFallback({ params }) {
+                return <p data-hydrate-fallback>{"params: " + typeof params}</p>;
+              }
+
+              export default function HydrateFallbackRoute({ loaderData }) {
+                return <p data-loader-data>{loaderData.message}</p>;
+              }
             `,
 
             "src/routes/loader-error-server-boundary/home.tsx": js`
@@ -273,6 +376,93 @@ implementations.forEach((implementation) => {
 
           // Ensure this is using RSC
           validateRSCHtml(await page.content());
+        });
+      });
+
+      test.describe("Deferred route elements", () => {
+        // React Flight defers every element it reaches once a payload row
+        // passes 3200 characters. Just below the padding that defers a whole
+        // route element, only the route export inside its `With*Props`
+        // wrapper is past the limit.
+        async function getSizesBelowRowLimit(
+          page: Page,
+          path: string,
+          key: "element" | "errorElement" | "hydrateFallbackElement",
+        ) {
+          let low = 0;
+          let high = 1000;
+          while (low < high) {
+            let size = Math.floor((low + high) / 2);
+            let rsc = await (
+              await page.request.get(
+                `http://localhost:${port}${path}.rsc?size=${size}`,
+              )
+            ).text();
+            let row = rsc.split("\n").find((line) => line.startsWith("0:"))!;
+            let match = JSON.parse(row.slice(2)).matches.at(-1);
+            let element = match[key];
+            if (typeof element === "string" && element.startsWith("$L")) {
+              high = size;
+            } else {
+              low = size + 1;
+            }
+          }
+          expect(low).toBeGreaterThan(5);
+          expect(low).toBeLessThan(1000);
+          return Array.from({ length: 5 }, (_, i) => low - 5 + i);
+        }
+
+        test("Passes props to a client Component", async ({ page }) => {
+          let path = "/deferred-route-elements";
+          for (let size of await getSizesBelowRowLimit(page, path, "element")) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(
+              ">Hello from server loader!</p>",
+            );
+            await page.waitForSelector("[data-hydrated=true]");
+            await expect(page.locator("[data-loader-data]")).toHaveText(
+              "Hello from server loader!",
+            );
+          }
+        });
+
+        test("Passes props to a client ErrorBoundary", async ({ page }) => {
+          let path = "/deferred-route-elements/error";
+          for (let size of await getSizesBelowRowLimit(
+            page,
+            path,
+            "errorElement",
+          )) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(
+              ">Intentional error from server loader</p>",
+            );
+            await page.waitForSelector("[data-hydrated=true]");
+            await expect(page.locator("[data-error-message]")).toHaveText(
+              "Intentional error from server loader",
+            );
+          }
+        });
+
+        test("Passes props to a client HydrateFallback", async ({ page }) => {
+          let path = "/deferred-route-elements/hydrate-fallback";
+          for (let size of await getSizesBelowRowLimit(
+            page,
+            path,
+            "hydrateFallbackElement",
+          )) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(">params: object</p>");
+            await expect(page.locator("[data-loader-data]")).toHaveText(
+              "Hello from client loader!",
+            );
+          }
         });
       });
     });
