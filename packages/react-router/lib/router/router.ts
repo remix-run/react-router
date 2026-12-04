@@ -2873,7 +2873,8 @@ export function createRouter(init: RouterInit): Router {
     );
 
     // Abort the previous call after validation, so a rejected call leaves it
-    // to settle the fetcher, and before any await, so it can't redirect
+    // to settle the fetcher, and before awaiting getContext(), so it can't
+    // redirect
     abortFetcher(key);
 
     let matches = dataRouteMatcher.match(normalizedPath);
