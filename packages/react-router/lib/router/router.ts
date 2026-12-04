@@ -5556,10 +5556,10 @@ function normalizeNavigateOptions(
           : opts.body instanceof FormData ||
               opts.body instanceof URLSearchParams
             ? // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plain-text-form-data
-              Array.from(opts.body.entries()).reduce(
-                (acc, [name, value]) => `${acc}${name}=${value}\n`,
-                "",
-              )
+              Array.from(opts.body.entries()).reduce((acc, [name, value]) => {
+                let fieldValue = typeof value === "string" ? value : value.name;
+                return `${acc}${name}=${fieldValue}\n`;
+              }, "")
             : String(opts.body);
 
       return {
