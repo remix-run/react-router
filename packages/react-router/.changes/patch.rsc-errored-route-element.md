@@ -1,1 +1,3 @@
-Fix RSC data requests rendering a Component element for a route whose loader errored, crashing on undefined `loaderData` instead of surfacing the original error
+Skip rendering an RSC route's server `Component` when the route has a `loader`, has no `clientLoader`, holds an error, and has no entry in `loaderData`
+
+- The client renders the applicable error boundary instead, so this avoids a wasted server render and a secondary error passed to `onError`
