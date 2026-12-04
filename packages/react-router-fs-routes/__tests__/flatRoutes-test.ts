@@ -953,7 +953,7 @@ describe("flatRoutes", () => {
 
   describe("generates route manifest entry files relative to the app directory", () => {
     test("routes directory inside the app directory", () => {
-      let routeFile = path.posix.join(APP_DIR, "routes", "route.tsx");
+      let routeFile = path.join(APP_DIR, "routes", "route.tsx");
       let routeInfo = flatRoutesUniversal(APP_DIR, [routeFile]);
       let routes = Object.values(routeInfo);
 
@@ -962,7 +962,7 @@ describe("flatRoutes", () => {
     });
 
     test("routes directory outside the app directory", () => {
-      let routeFile = path.posix.join(APP_DIR, "..", "routes", "route.tsx");
+      let routeFile = path.join(APP_DIR, "..", "routes", "route.tsx");
       let routeInfo = flatRoutesUniversal(APP_DIR, [routeFile]);
       let routes = Object.values(routeInfo);
 
