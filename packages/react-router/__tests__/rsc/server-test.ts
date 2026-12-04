@@ -1047,6 +1047,9 @@ describe("RSC server", () => {
         elements: Object.fromEntries(
           payload.matches.map((m) => [m.id, m.element]),
         ),
+        skipped: payload.matches
+          .filter((m) => m.elementSkipped)
+          .map((m) => m.id),
         loaderData: payload.loaderData,
       };
     }
@@ -1058,23 +1061,28 @@ describe("RSC server", () => {
           `https://remix.run/middleware-error/${timing}`,
           `https://remix.run/middleware-error/${timing}.rsc`,
         ]) {
-          let { elements, loaderData } = await getPayload(url);
+          let { elements, skipped, loaderData } = await getPayload(url);
           expect(elements["middleware-error"]).toBeNull();
+          expect(skipped).toEqual(["middleware-error"]);
           expect(loaderData).not.toHaveProperty("middleware-error");
           expect(elements.root).toBeTruthy();
         }
 
         // A `clientLoader` may recover from the error, so it keeps its element
-        let { elements } = await getPayload(
+        let { elements, skipped } = await getPayload(
           `https://remix.run/middleware-error-client-loader/${timing}`,
         );
         expect(elements["middleware-error-client-loader"]).toBeTruthy();
+        expect(skipped).toEqual([]);
       },
     );
 
     test("skips the Component of a boundary that caught a descendant's error", async () => {
-      let { elements } = await getPayload("https://remix.run/parent/child");
+      let { elements, skipped } = await getPayload(
+        "https://remix.run/parent/child",
+      );
       expect(elements.parent).toBeNull();
+      expect(skipped).toEqual(["parent"]);
       expect(elements.root).toBeTruthy();
     });
   });

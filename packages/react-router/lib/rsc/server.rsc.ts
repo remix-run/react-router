@@ -239,6 +239,13 @@ export type RSCRouteManifest = {
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
   element?: React.ReactElement | false | null;
+  /**
+   * Set when the server skipped this route's server Component because the
+   * route holds an error (`element` is `null`).  The client keeps the route's
+   * `loaderData` missing so it fetches the element on a later navigation.
+   * @private
+   */
+  elementSkipped?: true;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -1358,6 +1365,7 @@ async function getRSCRouteMatch({
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
   let element: React.ReactElement | null | undefined = undefined;
+  let elementSkipped = false;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
@@ -1381,6 +1389,7 @@ async function getRSCRouteMatch({
     // navigation that matches the route.  `null` instead of `undefined`
     // avoids the missing element warning for a leaf route.
     element = null;
+    elementSkipped = true;
   } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
@@ -1447,6 +1456,7 @@ async function getRSCRouteMatch({
     clientLoader: route.clientLoader,
     clientMiddleware: route.clientMiddleware,
     element,
+    ...(elementSkipped ? { elementSkipped: true as const } : {}),
     errorElement,
     handle: route.handle,
     hasAction: !!route.action,

@@ -209,7 +209,7 @@ export function createCallServer({
 
             React.startTransition(() => {
               let lastMatch: RSCRouteManifest | undefined;
-              for (const match of rerender.matches) {
+              for (let match of rerender.matches) {
                 globalVar.__reactRouterDataRouter.patchRoutes(
                   lastMatch?.id ?? null,
                   [createRouteFromServerManifest(match)],
@@ -223,8 +223,10 @@ export function createCallServer({
                 globalVar.__reactRouterDataRouter.state.loaderData,
                 rerender.loaderData,
               );
-              for (const match of rerender.matches) {
-                if (isSkippedErrorElement(match, rerender)) {
+              // Keep the `loaderData` of a route whose server Component was
+              // skipped missing so it fetches the element on a later navigation
+              for (let match of rerender.matches) {
+                if (match.elementSkipped) {
                   delete loaderData[match.id];
                 }
               }
@@ -322,7 +324,10 @@ function createRouterFromPayload({
         return {
           clientLoader: match.clientLoader,
           clientMiddleware: match.clientMiddleware,
-          hasLoader: match.hasLoader || isSkippedErrorElement(match, payload),
+          // Treat a route whose server Component was skipped as having a
+          // loader so hydration doesn't fill in `null` `loaderData` for it,
+          // and it fetches the element on a later navigation
+          hasLoader: match.hasLoader || match.elementSkipped === true,
           hasHydrateFallback: match.hydrateFallbackElement != null,
         };
       },
@@ -946,26 +951,6 @@ export function RSCHydratedRouter({
         </FrameworkContext.Provider>
       </RSCRouterGlobalErrorBoundary>
     </RSCRouterContext.Provider>
-  );
-}
-
-// The server skips the server Component of a route without a `loader` or
-// `clientLoader` that holds an error without `loaderData`, and sends a `null`
-// element.  A healthy Component can also render `null`, hence the other checks.
-// Keep such a route's `loaderData` missing so it fetches a fresh element on a
-// later navigation that matches it instead of showing the element it had
-// before.
-function isSkippedErrorElement(
-  match: RSCRouteManifest,
-  payload: RSCRenderPayload,
-) {
-  return (
-    match.element === null &&
-    !match.hasLoader &&
-    match.clientLoader == null &&
-    payload.errors != null &&
-    match.id in payload.errors &&
-    !(match.id in payload.loaderData)
   );
 }
 
