@@ -4660,10 +4660,9 @@ export function createStaticHandler(
               // If we had loaderData for the route that threw, clear it out
               // to align server/client behavior.  Client side middleware uses
               // dataStrategy and a given route can only have one result, so the
-              // error overwrites any prior loader data.
-              if (routeId in renderedStaticContext.loaderData) {
-                renderedStaticContext.loaderData[routeId] = undefined;
-              }
+              // error overwrites any prior loader data.  Remove the key, as for
+              // a loader error, so the route reloads on the next navigation.
+              delete renderedStaticContext.loaderData[routeId];
 
               let staticContext = getStaticContextFromError(
                 dataRoutes,

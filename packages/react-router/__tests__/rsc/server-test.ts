@@ -1025,11 +1025,13 @@ describe("RSC server", () => {
       matches = await getMatches("https://remix.run/child-without-boundary");
       expect(matches.parent.element).toBeTruthy();
 
-      // ...and when it has no loader, so no `loaderData` to miss
+      // A parent boundary without a loader has no `loaderData`, so the client
+      // fetches its element on a later navigation instead
       matches = await getMatches(
         "https://remix.run/parent-without-loader/child",
       );
-      expect(matches["parent-without-loader"].element).toBeTruthy();
+      expect(matches["parent-without-loader"].element).toBeNull();
+      expect(matches["parent-without-loader"]._elementSkipped).toBe(true);
     });
 
     test("logs the underlying error for internal error responses", async () => {
@@ -1047,6 +1049,122 @@ describe("RSC server", () => {
         }),
       );
       expect(consoleError).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("errored routes without a loader", () => {
+    let consoleError: jest.SpyInstance;
+
+    beforeEach(() => {
+      consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+
+    let middleware: RSCRouteConfigEntry["middleware"] = [
+      async ({ params }, next) => {
+        if (params.timing === "after") await next();
+        throw new Error("MIDDLEWARE_ERROR");
+      },
+    ];
+    let routes: RSCRouteConfigEntry[] = [
+      {
+        id: "root",
+        path: "/",
+        Component: () => null,
+        children: [
+          {
+            id: "middleware-error",
+            path: "middleware-error/:timing",
+            middleware,
+            Component: () => null,
+            ErrorBoundary: () => null,
+          },
+          {
+            id: "middleware-error-client-loader",
+            path: "middleware-error-client-loader/:timing",
+            middleware,
+            clientLoader: () => null,
+            Component: () => null,
+            ErrorBoundary: () => null,
+          },
+          {
+            id: "parent",
+            path: "parent",
+            Component: () => null,
+            ErrorBoundary: () => null,
+            children: [
+              {
+                id: "child",
+                path: "child",
+                loader() {
+                  throw new Error("LOADER_ERROR");
+                },
+                Component: () => null,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    async function getPayload(url: string) {
+      let payload: RSCMatch["payload"] | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request(url),
+        routes,
+        generateResponse(match) {
+          payload = match.payload;
+          return new Response(null, { status: match.statusCode });
+        },
+      });
+      if (payload?.type !== "render") {
+        throw new Error("Expected a render payload");
+      }
+      return {
+        elements: Object.fromEntries(
+          payload.matches.map((m) => [m.id, m.element]),
+        ),
+        skipped: payload.matches
+          .filter((m) => m._elementSkipped)
+          .map((m) => m.id),
+        loaderData: payload.loaderData,
+      };
+    }
+
+    test.each(["before", "after"])(
+      "skips the Component when the route's middleware throws %s next()",
+      async (timing) => {
+        for (let url of [
+          `https://remix.run/middleware-error/${timing}`,
+          `https://remix.run/middleware-error/${timing}.rsc`,
+        ]) {
+          let { elements, skipped, loaderData } = await getPayload(url);
+          expect(elements["middleware-error"]).toBeNull();
+          expect(skipped).toEqual(["middleware-error"]);
+          expect(loaderData).not.toHaveProperty("middleware-error");
+          expect(elements.root).toBeTruthy();
+        }
+
+        // A `clientLoader` may recover from the error, so it keeps its element
+        let { elements, skipped } = await getPayload(
+          `https://remix.run/middleware-error-client-loader/${timing}`,
+        );
+        expect(elements["middleware-error-client-loader"]).toBeTruthy();
+        expect(skipped).toEqual([]);
+      },
+    );
+
+    test("skips the Component of a boundary that caught a descendant's error", async () => {
+      let { elements, skipped } = await getPayload(
+        "https://remix.run/parent/child",
+      );
+      expect(elements.parent).toBeNull();
+      expect(skipped).toEqual(["parent"]);
+      expect(elements.root).toBeTruthy();
     });
   });
 });

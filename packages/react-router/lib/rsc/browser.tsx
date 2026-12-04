@@ -239,7 +239,7 @@ export function createCallServer({
 
             React.startTransition(() => {
               let lastMatch: RSCRouteManifest | undefined;
-              for (const match of rerender.matches) {
+              for (let match of rerender.matches) {
                 globalVar.__reactRouterDataRouter.patchRoutes(
                   lastMatch?.id ?? null,
                   [createRouteFromServerManifest(match)],
@@ -248,15 +248,24 @@ export function createCallServer({
                 lastMatch = match;
               }
 
+              let loaderData = Object.assign(
+                {},
+                globalVar.__reactRouterDataRouter.state.loaderData,
+                rerender.loaderData,
+              );
+              // Keep the `loaderData` of a route whose server Component was
+              // skipped missing so it fetches the element on a later navigation
+              for (let match of rerender.matches) {
+                if (match._elementSkipped) {
+                  delete loaderData[match.id];
+                }
+              }
+
               (
                 window as WindowWithRouterGlobals
               ).__reactRouterDataRouter._internalSetStateDoNotUseOrYouWillBreakYourApp(
                 {
-                  loaderData: Object.assign(
-                    {},
-                    globalVar.__reactRouterDataRouter.state.loaderData,
-                    rerender.loaderData,
-                  ),
+                  loaderData,
                   errors: rerender.errors
                     ? Object.assign(
                         {},
@@ -346,7 +355,10 @@ function createRouterFromPayload({
         return {
           clientLoader: match.clientLoader,
           clientMiddleware: match.clientMiddleware,
-          hasLoader: match.hasLoader,
+          // Treat a route whose server Component was skipped as having a
+          // loader so hydration doesn't fill in `null` `loaderData` for it,
+          // and it fetches the element on a later navigation
+          hasLoader: match.hasLoader || match._elementSkipped === true,
           hasHydrateFallback: match.hydrateFallbackElement != null,
         };
       },
@@ -979,8 +991,6 @@ function createRouteFromServerManifest(
 ): DataRouteObjectWithManifestInfo {
   let hasInitialData = payload && match.id in payload.loaderData;
   let initialData = payload?.loaderData[match.id];
-  let hasInitialError = payload?.errors && match.id in payload.errors;
-  let initialError = payload?.errors?.[match.id];
   let isHydrationRequest =
     match.clientLoader?.hydrate === true ||
     !match.hasLoader ||
@@ -1014,14 +1024,11 @@ function createRouteFromServerManifest(
                 match.id,
                 match.hasLoader,
               );
-              // On the first call, resolve with the server result
-              if (_isHydrationRequest) {
-                if (hasInitialData) {
-                  return initialData;
-                }
-                if (hasInitialError) {
-                  throw initialError;
-                }
+              // On the first call, resolve with the server data.  A route that
+              // errored on the server doesn't load on hydration, so it calls the
+              // server instead of replaying the initial error on a later load
+              if (_isHydrationRequest && hasInitialData) {
+                return initialData;
               }
               return callSingleFetch(singleFetch);
             },

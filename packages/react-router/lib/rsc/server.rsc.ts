@@ -241,6 +241,13 @@ export type RSCRouteManifest = {
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
   element?: React.ReactElement | false | null;
+  /**
+   * Set when the server skipped this route's server Component because the
+   * route holds an error (`element` is `null`).  The client keeps the route's
+   * `loaderData` missing so it fetches the element on a later navigation.
+   * @private
+   */
+  _elementSkipped?: true;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -1360,33 +1367,32 @@ async function getRSCRouteMatch({
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
   let element: React.ReactElement | null | undefined = undefined;
+  let elementSkipped = false;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
   // `routeIdsToLoad`.  This is specifically important when a middleware
   // or loader throws and we don't have any `loaderData` to pass through as
   // props leading to render-time errors of the server component
-  let hasErrorWithoutLoaderData =
-    route.loader != null &&
-    route.clientLoader == null &&
-    staticContext.errors != null &&
-    route.id in staticContext.errors &&
-    !(route.id in staticContext.loaderData);
   if (
     Component &&
     shouldLoadRoute &&
-    hasErrorWithoutLoaderData &&
-    !isClientReference(Component)
+    !isClientReference(Component) &&
+    route.clientLoader == null &&
+    staticContext.errors != null &&
+    route.id in staticContext.errors &&
+    !(route.id in staticContext.loaderData)
   ) {
-    // A route with a loader and no `clientLoader` that holds an error but has
-    // no `loaderData` entry shows the applicable error boundary, so skip
-    // rendering its server Component without `loaderData`.  A client that has
-    // no `loaderData` for the route fetches its element on a later navigation
-    // that matches it.  Routes with a `clientLoader` keep their element since
-    // it may recover from the error, and client Components don't render here.
-    // `null` instead of `undefined` avoids the missing element warning for a
-    // leaf route initialized from this payload.
+    // A route that holds an error but has no `loaderData` entry (its loader or
+    // middleware threw, or it caught a descendant's error) shows the applicable
+    // error boundary, so skip rendering its server Component.  The client keeps
+    // the route's `loaderData` missing so it fetches its element on a later
+    // navigation that matches it.  Routes with a `clientLoader` keep their
+    // element since it may recover from the error, and client Components don't
+    // render here.  `null` instead of `undefined` avoids the missing element
+    // warning for a leaf route initialized from this payload.
     element = null;
+    elementSkipped = true;
   } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
@@ -1451,6 +1457,7 @@ async function getRSCRouteMatch({
     clientLoader: route.clientLoader,
     clientMiddleware: route.clientMiddleware,
     element,
+    ...(elementSkipped ? { _elementSkipped: true as const } : {}),
     errorElement,
     handle: route.handle,
     hasAction: !!route.action,
