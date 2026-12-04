@@ -953,6 +953,87 @@ describe("RSC server", () => {
       expect(consoleError).toHaveBeenCalledWith(error);
     });
 
+    test("does not render the server Component of an errored route without loader data", async () => {
+      let routes: RSCRouteConfigEntry[] = [
+        {
+          id: "parent",
+          path: "/",
+          loader: () => "PARENT",
+          Component: () => null,
+          ErrorBoundary: () => null,
+          children: [
+            {
+              id: "child",
+              path: "child",
+              loader() {
+                throw new Response("Not Found", { status: 404 });
+              },
+              Component: () => null,
+              ErrorBoundary: () => null,
+            },
+            {
+              id: "child-without-boundary",
+              path: "child-without-boundary",
+              loader() {
+                throw new Response("Not Found", { status: 404 });
+              },
+              Component: () => null,
+            },
+          ],
+        },
+        {
+          id: "parent-without-loader",
+          path: "/parent-without-loader",
+          Component: () => null,
+          ErrorBoundary: () => null,
+          children: [
+            {
+              id: "parent-without-loader.child",
+              path: "child",
+              loader() {
+                throw new Response("Not Found", { status: 404 });
+              },
+              Component: () => null,
+            },
+          ],
+        },
+      ];
+
+      async function getMatches(url: string) {
+        let payload: RSCMatch["payload"] | undefined;
+        await matchRSCServerRequest({
+          createTemporaryReferenceSet: () => ({}),
+          request: new Request(url),
+          routes,
+          generateResponse(match) {
+            payload = match.payload;
+            return new Response(null, { status: match.statusCode });
+          },
+        });
+        if (payload?.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        return Object.fromEntries(payload.matches.map((m) => [m.id, m]));
+      }
+
+      // Data requests keep a loader error on the route that threw
+      let matches = await getMatches("https://remix.run/child.rsc");
+      expect(matches.child.element).toBeNull();
+      expect(matches.child.errorElement).toBeDefined();
+
+      // A parent boundary keeps its element when its own loader succeeded
+      matches = await getMatches("https://remix.run/child-without-boundary");
+      expect(matches.parent.element).toBeTruthy();
+
+      // A parent boundary without a loader has no `loaderData`, so the client
+      // fetches its element on a later navigation instead
+      matches = await getMatches(
+        "https://remix.run/parent-without-loader/child",
+      );
+      expect(matches["parent-without-loader"].element).toBeNull();
+      expect(matches["parent-without-loader"]._elementSkipped).toBe(true);
+    });
+
     test("logs the underlying error for internal error responses", async () => {
       await match(new Request("https://remix.run/does-not-exist"));
       expect(consoleError).toHaveBeenCalledTimes(1);

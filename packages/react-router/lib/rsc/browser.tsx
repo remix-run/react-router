@@ -9,6 +9,7 @@ import { createBrowserHistory, createPath, invariant } from "../router/history";
 import type { Router as DataRouter, RouterInit } from "../router/router";
 import {
   createRouter,
+  findNearestBoundary,
   hasInvalidProtocol,
   isMutationMethod,
 } from "../router/router";
@@ -70,6 +71,7 @@ export type EncodeReplyFunction = (
 type WindowWithRouterGlobals = Window &
   typeof globalThis & {
     __reactRouterDataRouter: DataRouter;
+    __reactRouterClientVersion?: string;
     __routerInitialized: boolean;
     __routerActionID: number;
   };
@@ -179,6 +181,34 @@ export function createCallServer({
           }
 
           const rerender = await payload.rerender;
+          const clientVersion = globalVar.__reactRouterClientVersion;
+          // Even a superseded action can report a version mismatch.
+          if (rerender?.type === "render" && clientVersion !== undefined) {
+            const navigation =
+              globalVar.__reactRouterDataRouter.state.navigation;
+            try {
+              if (
+                await handleClientVersionMismatch(
+                  rerender.clientVersion !== clientVersion,
+                  clientVersion,
+                  navigation.location
+                    ? createPath(navigation.location)
+                    : window.location.href,
+                )
+              ) {
+                return;
+              }
+            } catch (error) {
+              // The reload failed, so show the mismatch instead of stale data.
+              const router = globalVar.__reactRouterDataRouter;
+              router._internalSetStateDoNotUseOrYouWillBreakYourApp({
+                errors: {
+                  [findNearestBoundary(router.state.matches).route.id]: error,
+                },
+              });
+              return;
+            }
+          }
           if (
             rerender &&
             landedActionId < actionId &&
@@ -286,6 +316,7 @@ function createRouterFromPayload({
   if (payload.type !== "render") throw new Error("Invalid payload type");
 
   let { clientVersion } = payload;
+  globalVar.__reactRouterClientVersion = clientVersion;
 
   globalVar.__reactRouterRouteModules =
     globalVar.__reactRouterRouteModules ?? {};

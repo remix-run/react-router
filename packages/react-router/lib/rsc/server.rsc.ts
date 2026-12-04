@@ -62,13 +62,15 @@ import {
 import type {
   Await as AwaitType,
   Outlet as OutletType,
-  WithComponentProps as WithComponentPropsType,
-  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
-  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
   RouteComponentProps,
   ErrorBoundaryProps,
   HydrateFallbackProps,
 } from "../components";
+import type {
+  WithComponentProps as WithComponentPropsType,
+  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
+  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
+} from "./with-props";
 
 import {
   createRedirectErrorDigest,
@@ -1376,18 +1378,19 @@ async function getRSCRouteMatch({
     Component &&
     shouldLoadRoute &&
     !isClientReference(Component) &&
-    route.loader == null &&
     route.clientLoader == null &&
     staticContext.errors != null &&
     route.id in staticContext.errors &&
     !(route.id in staticContext.loaderData)
   ) {
-    // A route without a loader that holds an error and has no `loaderData`
-    // (its middleware threw, or it caught a descendant's error) shows the
-    // applicable error boundary, so skip its server Component.  The client keeps the
-    // route's `loaderData` missing so it fetches the element on a later
-    // navigation that matches the route.  `null` instead of `undefined`
-    // avoids the missing element warning for a leaf route.
+    // A route that holds an error but has no `loaderData` entry (its loader or
+    // middleware threw, or it caught a descendant's error) shows the applicable
+    // error boundary, so skip rendering its server Component.  The client keeps
+    // the route's `loaderData` missing so it fetches its element on a later
+    // navigation that matches it.  Routes with a `clientLoader` keep their
+    // element since it may recover from the error, and client Components don't
+    // render here.  `null` instead of `undefined` avoids the missing element
+    // warning for a leaf route initialized from this payload.
     element = null;
     elementSkipped = true;
   } else if (Component && shouldLoadRoute) {
@@ -1396,9 +1399,7 @@ async function getRSCRouteMatch({
           Layout,
           null,
           isClientReference(Component)
-            ? React.createElement(WithComponentProps, {
-                children: React.createElement(Component),
-              })
+            ? React.createElement(WithComponentProps, { Component })
             : React.createElement(Component, {
                 loaderData,
                 actionData,
@@ -1421,7 +1422,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(ErrorBoundary)
           ? React.createElement(WithErrorBoundaryProps, {
-              children: React.createElement(ErrorBoundary),
+              Component: ErrorBoundary,
             })
           : React.createElement(ErrorBoundary, {
               loaderData,
@@ -1437,7 +1438,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(HydrateFallback)
           ? React.createElement(WithHydrateFallbackProps, {
-              children: React.createElement(HydrateFallback),
+              Component: HydrateFallback,
             })
           : React.createElement(HydrateFallback, {
               loaderData,
