@@ -2134,7 +2134,7 @@ export function renderMatches(
   return _renderMatches(matches);
 }
 
-function useRouteComponentProps() {
+export function useRouteComponentProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2146,15 +2146,6 @@ function useRouteComponentProps() {
 export type RouteComponentProps = ReturnType<typeof useRouteComponentProps>;
 type RouteComponentType = React.ComponentType<RouteComponentProps>;
 
-export function WithComponentProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useRouteComponentProps();
-  return React.cloneElement(children, props);
-}
-
 export function withComponentProps(Component: RouteComponentType) {
   return function WithComponentProps() {
     const props = useRouteComponentProps();
@@ -2162,7 +2153,7 @@ export function withComponentProps(Component: RouteComponentType) {
   };
 }
 
-function useHydrateFallbackProps() {
+export function useHydrateFallbackProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2173,15 +2164,6 @@ function useHydrateFallbackProps() {
 export type HydrateFallbackProps = ReturnType<typeof useHydrateFallbackProps>;
 type HydrateFallbackType = React.ComponentType<HydrateFallbackProps>;
 
-export function WithHydrateFallbackProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useHydrateFallbackProps();
-  return React.cloneElement(children, props);
-}
-
 export function withHydrateFallbackProps(HydrateFallback: HydrateFallbackType) {
   return function WithHydrateFallbackProps() {
     const props = useHydrateFallbackProps();
@@ -2189,7 +2171,7 @@ export function withHydrateFallbackProps(HydrateFallback: HydrateFallbackType) {
   };
 }
 
-function useErrorBoundaryProps() {
+export function useErrorBoundaryProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2200,15 +2182,6 @@ function useErrorBoundaryProps() {
 
 export type ErrorBoundaryProps = ReturnType<typeof useErrorBoundaryProps>;
 type ErrorBoundaryType = React.ComponentType<ErrorBoundaryProps>;
-
-export function WithErrorBoundaryProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useErrorBoundaryProps();
-  return React.cloneElement(children, props);
-}
 
 export function withErrorBoundaryProps(ErrorBoundary: ErrorBoundaryType) {
   return function WithErrorBoundaryProps() {
