@@ -226,7 +226,7 @@ export function createCallServer({
               // Keep the `loaderData` of a route whose server Component was
               // skipped missing so it fetches the element on a later navigation
               for (let match of rerender.matches) {
-                if (match.elementSkipped) {
+                if (match._elementSkipped) {
                   delete loaderData[match.id];
                 }
               }
@@ -327,7 +327,7 @@ function createRouterFromPayload({
           // Treat a route whose server Component was skipped as having a
           // loader so hydration doesn't fill in `null` `loaderData` for it,
           // and it fetches the element on a later navigation
-          hasLoader: match.hasLoader || match.elementSkipped === true,
+          hasLoader: match.hasLoader || match._elementSkipped === true,
           hasHydrateFallback: match.hydrateFallbackElement != null,
         };
       },

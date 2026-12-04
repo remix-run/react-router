@@ -1048,7 +1048,7 @@ describe("RSC server", () => {
           payload.matches.map((m) => [m.id, m.element]),
         ),
         skipped: payload.matches
-          .filter((m) => m.elementSkipped)
+          .filter((m) => m._elementSkipped)
           .map((m) => m.id),
         loaderData: payload.loaderData,
       };

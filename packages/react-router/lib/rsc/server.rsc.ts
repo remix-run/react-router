@@ -245,7 +245,7 @@ export type RSCRouteManifest = {
    * `loaderData` missing so it fetches the element on a later navigation.
    * @private
    */
-  elementSkipped?: true;
+  _elementSkipped?: true;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -1456,7 +1456,7 @@ async function getRSCRouteMatch({
     clientLoader: route.clientLoader,
     clientMiddleware: route.clientMiddleware,
     element,
-    ...(elementSkipped ? { elementSkipped: true as const } : {}),
+    ...(elementSkipped ? { _elementSkipped: true as const } : {}),
     errorElement,
     handle: route.handle,
     hasAction: !!route.action,
