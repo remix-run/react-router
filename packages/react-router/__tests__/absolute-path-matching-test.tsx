@@ -72,4 +72,44 @@ describe("absolute path matching", () => {
       );
     }).toThrow("absolute child route path must start");
   });
+
+  it("matches a nested legacy splat route with an absolute path", () => {
+    let warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    let routes = [{ path: "/files", children: [{ path: "/files*" }] }];
+
+    expect(pickPaths(routes, "/files/a")).toEqual(["/files", "/files*"]);
+    warn.mockRestore();
+  });
+
+  it("discards optional variants of a nested path that only share a prefix with its parent path", () => {
+    let routes = [
+      { path: "/team", children: [{ path: "/teams?/team/settings" }] },
+      { path: "/users", children: [{ path: "/:lang?/users/:id" }] },
+    ];
+
+    expect(pickPaths(routes, "/team/settings")).toEqual([
+      "/team",
+      "/teams?/team/settings",
+    ]);
+    expect(pickPaths(routes, "/team/s/team/settings")).toBeNull();
+    expect(pickPaths(routes, "/users/123")).toEqual([
+      "/users",
+      "/:lang?/users/:id",
+    ]);
+  });
+
+  it.each([
+    ["/users", "/not/users/:id?"],
+    ["/user", "/users/:id?"],
+  ])(
+    "throws when no optional variant of a nested path fits its parent path (%s, %s)",
+    (parentPath, childPath) => {
+      expect(() => {
+        matchRoutes(
+          [{ path: parentPath, children: [{ path: childPath }] }],
+          parentPath,
+        );
+      }).toThrow("absolute child route path must start");
+    },
+  );
 });

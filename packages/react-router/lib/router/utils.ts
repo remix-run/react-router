@@ -1244,12 +1244,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     };
 
     if (meta.relativePath.startsWith("/")) {
-      let startsWithParentPath =
-        meta.relativePath.startsWith(parentPath) &&
-        (parentPath.endsWith("/") ||
-          meta.relativePath.length === parentPath.length ||
-          meta.relativePath[parentPath.length] === "/");
-      if (!startsWithParentPath && hasParentOptionalSegments) {
+      let isValid = isAbsoluteChildPath(meta.relativePath, parentPath);
+      if (!isValid && hasParentOptionalSegments) {
         // If we're inside of a parent route that has optional segments, we don't
         // want to throw a hard error here because due to the route exploding
         // approach, some of the routes won't match by design and we can just
@@ -1258,7 +1254,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         return;
       }
       invariant(
-        startsWithParentPath,
+        isValid,
         `Absolute route path "${meta.relativePath}" nested under path ` +
           `"${parentPath}" is not valid. An absolute child route path ` +
           `must start with the combined path of all its parent routes.`,
@@ -1319,13 +1315,35 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
     } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, true, exploded);
+      let paths = explodeOptionalSegments(route.path);
+      // Invalid absolute variants are discarded. When the parent routes have no
+      // optional segments and no variant fits the parent path, the first one
+      // throws instead.
+      let discardInvalid =
+        _hasParentOptionalSegments ||
+        !route.path.startsWith("/") ||
+        paths.some((path) => isAbsoluteChildPath(path, parentPath));
+      for (let exploded of paths) {
+        flattenRoute(route, index, discardInvalid, exploded);
       }
     }
   });
 
   return branches;
+}
+
+// An absolute child path must start with its parent path at a segment
+// boundary, so `/users` is not a child of `/user`. `/files*` is the legacy
+// form of `/files/*`.
+function isAbsoluteChildPath(path: string, parentPath: string) {
+  let rest = path.slice(parentPath.length);
+  return (
+    path.startsWith(parentPath) &&
+    (parentPath.endsWith("/") ||
+      rest === "" ||
+      rest === "*" ||
+      rest.startsWith("/"))
+  );
 }
 
 /*
