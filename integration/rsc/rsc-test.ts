@@ -62,6 +62,60 @@ implementations.forEach((implementation) => {
                       lazy: () => import("./routes/client-error-boundary-props-server-loader/home"),
                     },
                     {
+                      id: "parent-boundary",
+                      path: "parent-boundary",
+                      lazy: () => import("./routes/parent-boundary/parent"),
+                      children: [
+                        {
+                          id: "parent-boundary.broken",
+                          path: "broken",
+                          lazy: () => import("./routes/parent-boundary/broken"),
+                        },
+                        {
+                          id: "parent-boundary.healthy",
+                          path: "healthy",
+                          lazy: () => import("./routes/parent-boundary/healthy"),
+                        },
+                      ],
+                    },
+                    {
+                      id: "parent-boundary-no-loader",
+                      path: "parent-boundary-no-loader",
+                      lazy: () => import("./routes/parent-boundary/parent-no-loader"),
+                      children: [
+                        {
+                          id: "parent-boundary-no-loader.broken",
+                          path: "broken",
+                          lazy: () => import("./routes/parent-boundary/broken"),
+                        },
+                        {
+                          id: "parent-boundary-no-loader.healthy",
+                          path: "healthy",
+                          lazy: () => import("./routes/parent-boundary/healthy"),
+                        },
+                      ],
+                    },
+                    {
+                      id: "client-loader-fallback",
+                      path: "client-loader-fallback",
+                      lazy: () => import("./routes/client-loader-fallback/home"),
+                    },
+                    {
+                      id: "client-loader-fallback.target",
+                      path: "client-loader-fallback/target",
+                      lazy: () => import("./routes/client-loader-fallback/target"),
+                    },
+                    {
+                      id: "client-loader-fallback.server-target",
+                      path: "client-loader-fallback/server-target",
+                      lazy: () => import("./routes/client-loader-fallback/server-target"),
+                    },
+                    {
+                      id: "server-component-client-loader",
+                      path: "server-component-client-loader/:id",
+                      lazy: () => import("./routes/server-component-client-loader/home"),
+                    },
+                    {
                       id: "deferred-route-elements",
                       path: "deferred-route-elements",
                       lazy: () => import("./routes/deferred-route-elements/root"),
@@ -280,6 +334,158 @@ implementations.forEach((implementation) => {
 
               export { ErrorBoundary } from "./home.client";
             `,
+            "src/routes/parent-boundary/parent.tsx": js`
+              import { Outlet } from "react-router";
+
+              export { shouldRevalidate, ErrorBoundary } from "./parent.client";
+
+              export function loader() {
+                return { message: "Parent loader data" };
+              }
+
+              export default function ParentRoute({ loaderData }) {
+                return (
+                  <div>
+                    <h1 data-parent>{loaderData.message}</h1>
+                    <Outlet />
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/parent-no-loader.tsx": js`
+              import { Outlet } from "react-router";
+
+              export { shouldRevalidate, ErrorBoundary } from "./parent.client";
+
+              export default function ParentRoute() {
+                return (
+                  <div>
+                    <h1 data-parent>Parent layout</h1>
+                    <Outlet />
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/parent.client.tsx": js`
+              "use client";
+              import { Link } from "react-router";
+
+              export function shouldRevalidate() {
+                return false;
+              }
+
+              export function ErrorBoundary() {
+                return (
+                  <div>
+                    <h1 data-parent-error>Parent ErrorBoundary</h1>
+                    <Link to="healthy" data-link-healthy>Healthy route</Link>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/broken.tsx": js`
+              export function loader() {
+                throw new Error("Child loader error");
+              }
+
+              export default function BrokenRoute() {
+                return <h2>This should not be rendered</h2>;
+              }
+            `,
+            "src/routes/parent-boundary/healthy.tsx": js`
+              export default function HealthyRoute() {
+                return <h2 data-healthy>Healthy route</h2>;
+              }
+            `,
+
+            "src/routes/client-loader-fallback/home.tsx": js`
+              import { Link } from "react-router";
+
+              export default function HomeRoute() {
+                return (
+                  <>
+                    <Link to="/client-loader-fallback/target">Target</Link>
+                    <Link to="/client-loader-fallback/server-target">
+                      Server target
+                    </Link>
+                  </>
+                );
+              }
+            `,
+            "src/routes/client-loader-fallback/server-target.tsx": js`
+              import { FallbackMessage } from "./target.client";
+
+              export function loader() {
+                throw new Error("Server loader error");
+              }
+
+              export default function ServerTargetRoute() {
+                return <FallbackMessage />;
+              }
+
+              export { clientLoader } from "./target.client";
+            `,
+            "src/routes/client-loader-fallback/target.tsx": js`
+              export function loader() {
+                throw new Error("Server loader error");
+              }
+
+              export { default, clientLoader } from "./target.client";
+            `,
+            "src/routes/client-loader-fallback/target.client.tsx": js`
+              "use client";
+              import { useLoaderData } from "react-router";
+
+              export async function clientLoader({ serverLoader }) {
+                try {
+                  return await serverLoader();
+                } catch {
+                  return { message: "Client loader fallback" };
+                }
+              }
+
+              export default function TargetRoute({ loaderData }) {
+                return <h2 data-fallback>{loaderData.message}</h2>;
+              }
+
+              export function FallbackMessage() {
+                let loaderData = useLoaderData();
+                return <h2 data-fallback>{loaderData.message}</h2>;
+              }
+            `,
+
+            "src/routes/server-component-client-loader/home.tsx": js`
+              export function loader({ params }) {
+                if (params.id === "1") {
+                  throw new Error("Server loader error for 1");
+                }
+                return { id: params.id };
+              }
+
+              export default function ItemRoute({ loaderData }) {
+                return <h2 data-id>Item {loaderData.id}</h2>;
+              }
+
+              export { clientLoader, ErrorBoundary } from "./home.client";
+            `,
+            "src/routes/server-component-client-loader/home.client.tsx": js`
+              "use client";
+              import { Link, useRouteError } from "react-router";
+
+              export function clientLoader({ serverLoader }) {
+                return serverLoader();
+              }
+
+              export function ErrorBoundary() {
+                let error = useRouteError();
+                return (
+                  <div>
+                    <h2 data-error-message>{error.message}</h2>
+                    <Link to="../2" relative="path" data-link-item-2>Item 2</Link>
+                  </div>
+                );
+              }
+            `,
             "src/routes/client-error-boundary-props-server-loader/home.client.tsx": js`
               "use client";
 
@@ -376,6 +582,57 @@ implementations.forEach((implementation) => {
 
           // Ensure this is using RSC
           validateRSCHtml(await page.content());
+        });
+
+        for (let [path, text] of [
+          ["parent-boundary", "Parent loader data"],
+          ["parent-boundary-no-loader", "Parent layout"],
+        ]) {
+          test(`Keeps a parent layout that caught a child error when navigating to a healthy sibling (${path})`, async ({
+            page,
+          }) => {
+            await page.goto(`http://localhost:${port}/${path}/broken`, {
+              waitUntil: "networkidle",
+            });
+            await page.waitForSelector("[data-parent-error]");
+
+            // The parent opts out of revalidation, so its element must come
+            // from the document payload
+            await page.click("[data-link-healthy]");
+            await page.waitForSelector("[data-healthy]");
+            expect(await page.locator("[data-parent]").textContent()).toBe(
+              text,
+            );
+          });
+        }
+
+        for (let target of ["target", "server-target"]) {
+          test(`Renders a route when its clientLoader recovers from a server loader error (${target})`, async ({
+            page,
+          }) => {
+            await page.goto(`http://localhost:${port}/client-loader-fallback`, {
+              waitUntil: "networkidle",
+            });
+            await page.click(`a[href='/client-loader-fallback/${target}']`);
+            await page.waitForSelector("[data-fallback]");
+            expect(await page.locator("[data-fallback]").textContent()).toBe(
+              "Client loader fallback",
+            );
+          });
+        }
+
+        test("Does not replay the initial server loader error in a later clientLoader call", async ({
+          page,
+        }) => {
+          await page.goto(
+            `http://localhost:${port}/server-component-client-loader/1`,
+            { waitUntil: "networkidle" },
+          );
+          await page.waitForSelector("[data-error-message]");
+
+          await page.click("[data-link-item-2]");
+          await page.waitForSelector("[data-id]");
+          expect(await page.locator("[data-id]").textContent()).toBe("Item 2");
         });
       });
 

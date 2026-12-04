@@ -240,7 +240,7 @@ export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
-  element?: React.ReactElement | false;
+  element?: React.ReactElement | false | null;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -1359,14 +1359,35 @@ async function getRSCRouteMatch({
   const actionData = staticContext.actionData?.[route.id];
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
-  let element: React.ReactElement | undefined = undefined;
+  let element: React.ReactElement | null | undefined = undefined;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
   // `routeIdsToLoad`.  This is specifically important when a middleware
   // or loader throws and we don't have any `loaderData` to pass through as
   // props leading to render-time errors of the server component
-  if (Component && shouldLoadRoute) {
+  let hasErrorWithoutLoaderData =
+    route.loader != null &&
+    route.clientLoader == null &&
+    staticContext.errors != null &&
+    route.id in staticContext.errors &&
+    !(route.id in staticContext.loaderData);
+  if (
+    Component &&
+    shouldLoadRoute &&
+    hasErrorWithoutLoaderData &&
+    !isClientReference(Component)
+  ) {
+    // A route with a loader and no `clientLoader` that holds an error but has
+    // no `loaderData` entry shows the applicable error boundary, so skip
+    // rendering its server Component without `loaderData`.  A client that has
+    // no `loaderData` for the route fetches its element on a later navigation
+    // that matches it.  Routes with a `clientLoader` keep their element since
+    // it may recover from the error, and client Components don't render here.
+    // `null` instead of `undefined` avoids the missing element warning for a
+    // leaf route initialized from this payload.
+    element = null;
+  } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
           Layout,
