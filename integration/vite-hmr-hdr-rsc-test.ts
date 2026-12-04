@@ -8,6 +8,84 @@ import { test, createEditor, viteConfig } from "./helpers/vite.js";
 const templateName = "rsc-vite-framework" as const satisfies TemplateName;
 
 test.describe("Vite HMR & HDR (RSC)", () => {
+  test("preserves client middleware during route HMR", async ({
+    page,
+    dev,
+  }) => {
+    let files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { route } from "@react-router/dev/routes";
+        export default [
+          route("parent", "routes/parent.tsx", [
+            route(":child", "routes/child.tsx"),
+          ]),
+        ];
+      `,
+      "app/context.ts": `
+        import { createContext } from "react-router";
+        export const testContext = createContext("unset");
+      `,
+      "app/middleware.ts": `
+        import { testContext } from "./context";
+        export const clientMiddleware = [
+          ({ context }) => {
+            context.set(testContext, "middleware: 0");
+          },
+        ];
+      `,
+      "app/routes/parent.tsx": `
+        import { Link, Outlet } from "react-router";
+        export { clientMiddleware } from "../middleware";
+
+        export default function Parent() {
+          return (
+            <>
+              <h1>Parent: 0</h1>
+              <Link to="/parent/a">A</Link>
+              <Link to="/parent/b">B</Link>
+              <Outlet />
+            </>
+          );
+        }
+      `,
+      "app/routes/child.tsx": `
+        import { useLoaderData } from "react-router";
+        import { testContext } from "../context";
+
+        export function clientLoader({ context, params }) {
+          return params.child + ": " + context.get(testContext);
+        }
+
+        export default function Child() {
+          return <p data-context>{useLoaderData()}</p>;
+        }
+      `,
+    });
+    let { cwd, port } = await dev(files, templateName);
+    let edit = createEditor(cwd);
+    let documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/parent/a`, {
+      waitUntil: "networkidle",
+    });
+    await expect(page.locator("[data-context]")).toHaveText("a: middleware: 0");
+
+    await edit("app/routes/parent.tsx", (contents) =>
+      contents.replace("Parent: 0", "Parent: 1"),
+    );
+    await expect(page.getByRole("heading")).toHaveText("Parent: 1");
+    expect(documentRequests).toHaveLength(1);
+    await page.getByRole("link", { name: "B", exact: true }).click();
+    await expect(page.locator("[data-context]")).toHaveText("b: middleware: 0");
+    expect(page.errors).toEqual([]);
+  });
+
   test("vite dev", async ({ page, dev }) => {
     let files: Files = async ({ port }) => ({
       "vite.config.js": await viteConfig.basic({ port, templateName }),
@@ -388,5 +466,130 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       "Mounted: yes",
     );
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
+  });
+
+  test("updates a route component without a loader or Fast Refresh", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      // No `@vitejs/plugin-react`, as in the RSC Framework Mode template
+      "vite.config.js": `
+        import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+        import rsc from "@vitejs/plugin-rsc";
+
+        export default {
+          ${await viteConfig.server({ port })}
+          plugins: [
+            reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
+            rsc(),
+          ],
+        };
+      `,
+      "app/routes.ts": `
+        import { index, layout, route } from "@react-router/dev/routes";
+
+        export default [
+          layout("./routes/layout.tsx", [
+            route("apps", "./routes/apps/layout.tsx", [
+              index("./routes/apps/index.tsx"),
+            ]),
+          ]),
+        ];
+      `,
+      "app/routes/layout.tsx": `
+        import { Outlet } from "react-router";
+
+        export function loader() {
+          return { ready: true };
+        }
+
+        export default function Layout() {
+          return <main><h1>Apps</h1><Outlet /></main>;
+        }
+      `,
+      "app/routes/apps/layout.tsx": `
+        import { Outlet } from "react-router";
+
+        export default function AppsLayout() {
+          return <Outlet />;
+        }
+      `,
+      "app/routes/apps/index.tsx": `
+        export default function AppsIndex() {
+          return (
+            <h2 data-hmr>Default route: before</h2>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/apps`, {
+      waitUntil: "networkidle",
+    });
+    const message = page.locator("[data-hmr]");
+    await expect(message).toHaveText("Default route: before");
+
+    await edit("app/routes/apps/index.tsx", (contents) =>
+      contents.replace("before", "after"),
+    );
+
+    await expect(message).toHaveText("Default route: after");
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
+
+  test("does not revalidate a component-only change with Fast Refresh", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index } from "@react-router/dev/routes";
+
+        export default [index("./routes/index.tsx")];
+      `,
+      "app/routes/index.tsx": `
+        export default function Index() {
+          return <h2 data-hmr>Index: before</h2>;
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const message = page.locator("[data-hmr]");
+    await expect(message).toHaveText("Index: before");
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.resourceType() === "document" ||
+        new URL(request.url()).pathname.endsWith(".rsc")
+      ) {
+        requests.push(request.url());
+      }
+    });
+
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace("before", "after"),
+    );
+
+    // A reload or revalidation would start in the same HMR update, before Fast
+    // Refresh renders the change
+    await expect(message).toHaveText("Index: after");
+    expect(requests).toEqual([]);
+    expect(page.errors).toEqual([]);
   });
 });
