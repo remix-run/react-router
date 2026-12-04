@@ -6,7 +6,11 @@ import {
   IDLE_FETCHER,
   IDLE_NAVIGATION,
 } from "../../lib/router/router";
-import { ErrorResponseImpl } from "../../lib/router/utils";
+import {
+  ErrorResponseImpl,
+  redirect,
+  RouterContextProvider,
+} from "../../lib/router/utils";
 
 import {
   cleanup,
@@ -4307,6 +4311,45 @@ describe("fetchers", () => {
       await AR.loaders.bar.resolve("BAR");
       expect(t.router.state.location.pathname).toBe("/bar");
       expect(t.router.getFetcher(key).state).toBe("idle");
+    });
+
+    it("still marks a fetcher done when its redirect lands after a call's getContext rejects", async () => {
+      let key = "key";
+      let dfd = createDeferred();
+      let contextError: Error | null = null;
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        routes: [
+          { id: "root", path: "/" },
+          { id: "foo", path: "/foo", action: () => redirect("/bar") },
+          { id: "bar", path: "/bar", loader: () => dfd.promise },
+          { id: "baz", path: "/baz", loader: () => "BAZ" },
+        ],
+        hydrationData: { loaderData: {} },
+        getContext: () =>
+          contextError
+            ? Promise.reject(contextError)
+            : new RouterContextProvider(),
+      });
+      router.initialize();
+
+      router.fetch(key, "root", "/foo", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await tick();
+      expect(router.state.navigation.state).toBe("loading");
+
+      contextError = new Error("No context");
+      await expect(router.fetch(key, "root", "/baz")).rejects.toThrow(
+        "No context",
+      );
+      expect(router.getFetcher(key).state).toBe("loading");
+
+      await dfd.resolve("BAR");
+      expect(router.state.location.pathname).toBe("/bar");
+      expect(router.getFetcher(key).state).toBe("idle");
+      router.dispose();
     });
 
     it("completes a navigation after a resubmitted fetcher went idle before its redirect landed", async () => {

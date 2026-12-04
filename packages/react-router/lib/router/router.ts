@@ -2872,12 +2872,9 @@ export function createRouter(init: RouterInit): Router {
       "reject",
     );
 
-    // This call now owns the fetcher. Abort the previous call and stop its
-    // redirect navigation from marking this call's fetcher done. Do it after
-    // validation, so a rejected call leaves the previous call to settle the
-    // fetcher, and before any await, so the previous call can't redirect.
+    // Abort the previous call after validation, so a rejected call leaves it
+    // to settle the fetcher, and before any await, so it can't redirect
     abortFetcher(key);
-    fetchRedirectIds.delete(key);
 
     let matches = dataRouteMatcher.match(normalizedPath);
 
@@ -2921,6 +2918,10 @@ export function createRouter(init: RouterInit): Router {
       ? await init.getContext()
       : new RouterContextProvider();
     let preventScrollReset = (opts && opts.preventScrollReset) === true;
+
+    // This call owns the fetcher now, so a redirect navigation started by the
+    // previous call must no longer skip revalidating it or mark it done
+    fetchRedirectIds.delete(key);
 
     if (submission && isMutationMethod(submission.formMethod)) {
       await handleFetcherAction(
