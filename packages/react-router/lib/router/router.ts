@@ -2731,6 +2731,8 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          // Keep sending fetcher submissions through for shouldRevalidate
+          fetcherSubmission,
           replace,
         },
       );
@@ -2749,6 +2751,7 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          fetcherSubmission,
           replace,
         },
       );
@@ -3634,14 +3637,16 @@ export function createRouter(init: RouterInit): Router {
       submission = getSubmissionFromNavigation(state.navigation);
     }
 
-    // If this was a 307/308 submission we want to preserve the HTTP method and
-    // re-submit the GET/POST/PUT/PATCH/DELETE as a submission navigation to the
-    // redirected location
+    // If a 307/308 redirected a submission request, we want to preserve the
+    // HTTP method and re-submit the POST/PUT/PATCH/DELETE as a submission
+    // navigation to the redirected location.  A 307/308 from a loader keeps
+    // its GET, even when a prior submission is still carried along for
+    // shouldRevalidate.
     let activeSubmission = submission || fetcherSubmission;
     if (
       redirectPreserveMethodStatusCodes.has(redirect.response.status) &&
-      activeSubmission &&
-      isMutationMethod(activeSubmission.formMethod)
+      isMutationMethod(request.method) &&
+      activeSubmission
     ) {
       await startNavigation(redirectNavigationType, redirectLocation, {
         submission: {
