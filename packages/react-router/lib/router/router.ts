@@ -2616,8 +2616,6 @@ export function createRouter(init: RouterInit): Router {
 
     pendingNavigationLoadId = ++incrementingLoadId;
 
-    let reusedLoaderData = getReusedLoaderData(state.loaderData, matches);
-
     // Short circuit if we have no loaders/middlewares to run, unless there's a
     // custom dataStrategy since they may have different revalidation rules
     // (i.e., single fetch)
@@ -2777,14 +2775,6 @@ export function createRouter(init: RouterInit): Router {
       errors = { ...state.errors, ...errors };
       clientErrors.set(errors, newClientErrors);
     }
-
-    restoreReusedLoaderData(
-      loaderData,
-      reusedLoaderData,
-      state.loaderData,
-      matches,
-      errors,
-    );
 
     let didUpdateFetcherRedirects = markFetchRedirectsDone(workingFetchers);
     let didAbortFetchLoads = abortStaleFetchLoads(
@@ -3177,7 +3167,6 @@ export function createRouter(init: RouterInit): Router {
       [match.route.id, actionResult],
       callSiteDefaultShouldRevalidate,
     );
-    let reusedLoaderData = getReusedLoaderData(state.loaderData, matches);
 
     // Build an updated fetchers map for the updateState call below without
     // mutating state.fetchers.  Set the submitting fetcher into loading state
@@ -3338,14 +3327,6 @@ export function createRouter(init: RouterInit): Router {
       // If the navigation came from a fetcher redirect, that fetcher is done
       // now that we're completing the navigation on its behalf
       markFetchRedirectsDone(finalFetchers);
-
-      restoreReusedLoaderData(
-        loaderData,
-        reusedLoaderData,
-        state.loaderData,
-        matches,
-        errors,
-      );
 
       completeNavigation(state.navigation.location, {
         matches,
@@ -7492,50 +7473,6 @@ function processLoaderData(
     });
 
   return { loaderData, errors };
-}
-
-// Capture the current data for the matched routes so we can still reuse it for
-// any loaders we skip (via `shouldRevalidate` or `dataStrategy`) if a concurrent
-// fetcher removes it from `state.loaderData` (i.e., via an ancestor error)
-// before this load completes the navigation
-function getReusedLoaderData(
-  loaderData: RouteData,
-  matches: DataRouteMatch[],
-): RouteData {
-  let reusedLoaderData: RouteData = {};
-  matches.forEach((m) => {
-    if (
-      m.route.loader &&
-      Object.prototype.hasOwnProperty.call(loaderData, m.route.id)
-    ) {
-      reusedLoaderData[m.route.id] = loaderData[m.route.id];
-    }
-  });
-  return reusedLoaderData;
-}
-
-// Restore reused data that was removed from `currentLoaderData` while our
-// loaders were running.  Routes below an error boundary don't keep their data.
-function restoreReusedLoaderData(
-  loaderData: RouteData,
-  reusedLoaderData: RouteData,
-  currentLoaderData: RouteData,
-  matches: DataRouteMatch[],
-  errors: RouteData | null | undefined,
-) {
-  for (let match of matches) {
-    let id = match.route.id;
-    if (
-      reusedLoaderData.hasOwnProperty(id) &&
-      !loaderData.hasOwnProperty(id) &&
-      !Object.prototype.hasOwnProperty.call(currentLoaderData, id)
-    ) {
-      loaderData[id] = reusedLoaderData[id];
-    }
-    if (errors && errors.hasOwnProperty(id)) {
-      break;
-    }
-  }
 }
 
 function mergeLoaderData(
