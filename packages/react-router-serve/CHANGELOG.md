@@ -1,5 +1,15 @@
 # `@react-router/serve`
 
+## v8.5.4
+
+### Patch Changes
+
+- Fix `react-router-serve` exiting at startup for an API-only build whose `routeDiscovery` config sets `mode: "lazy"` without a `manifestPath` ([#15841](https://github.com/remix-run/react-router/pull/15841))
+- Updated dependencies:
+  - [`react-router@8.5.4`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.4)
+  - [`@react-router/express@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/express@8.5.4)
+  - [`@react-router/node@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.4)
+
 ## v8.5.3
 
 ### Patch Changes
