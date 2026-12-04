@@ -6,11 +6,32 @@ import {
   Routes,
   Route,
   useSearchParams,
+  createSearchParams,
   createBrowserRouter,
   useBlocker,
   RouterProvider,
   useLocation,
 } from "../../index";
+
+describe("createSearchParams", () => {
+  it("copies URLSearchParams from another window", () => {
+    let iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+
+    try {
+      let iframeWindow = iframe.contentWindow as Window & typeof globalThis;
+      let searchParams = new iframeWindow.URLSearchParams("tag=red&tag=blue");
+
+      expect(searchParams).not.toBeInstanceOf(URLSearchParams);
+      expect(createSearchParams(searchParams).getAll("tag")).toEqual([
+        "red",
+        "blue",
+      ]);
+    } finally {
+      iframe.remove();
+    }
+  });
+});
 
 describe("useSearchParams", () => {
   let node: HTMLDivElement;
