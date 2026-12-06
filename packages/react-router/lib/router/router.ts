@@ -1762,24 +1762,7 @@ export function createRouter(init: RouterInit): Router {
     // If mask is provided, normalize and create a separate path for the router
     let maskPath: Path | undefined;
     if (opts?.mask) {
-      let partialPath =
-        typeof opts.mask === "string"
-          ? parsePath(opts.mask)
-          : {
-              ...state.location.mask,
-              ...opts.mask,
-            };
-      maskPath = {
-        pathname: partialPath.pathname ?? "",
-        search: partialPath.search ?? "",
-        hash: partialPath.hash ?? "",
-      };
-
-      if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
-        throw new Error("External navigation is not allowed");
-      } else if (maskPath.pathname.startsWith("\\")) {
-        maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
-      }
+      maskPath = normalizeMask(opts.mask, state.location.mask, basename);
 
       validateNavigationTarget(
         typeof opts.mask === "string" ? opts.mask : createPath(opts.mask),
@@ -5507,6 +5490,58 @@ function normalizeTo(
   }
 
   return createPath(path);
+}
+
+// Normalize a navigation mask the same way <Link mask> computes its href:
+// resolve relative masks from the root (not the current URL), then prepend the
+// basename so history.push/replace writes the same URL the link advertised.
+function normalizeMask(
+  mask: To,
+  currentMask: Path | undefined,
+  basename: string,
+): Path {
+  let currentMaskWithoutBasename = currentMask;
+  if (currentMask && basename !== "/") {
+    let stripped = stripBasename(currentMask.pathname, basename);
+    if (stripped != null) {
+      currentMaskWithoutBasename = { ...currentMask, pathname: stripped };
+    }
+  }
+
+  let partialPath =
+    typeof mask === "string"
+      ? parsePath(mask)
+      : {
+          ...currentMaskWithoutBasename,
+          ...mask,
+        };
+
+  let maskPath: Path = {
+    pathname: partialPath.pathname ?? "",
+    search: partialPath.search ?? "",
+    hash: partialPath.hash ?? "",
+  };
+
+  if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
+    throw new Error("External navigation is not allowed");
+  } else if (maskPath.pathname.startsWith("\\")) {
+    maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
+  }
+
+  if (!maskPath.pathname) {
+    maskPath.pathname = currentMaskWithoutBasename?.pathname || "/";
+  } else if (!maskPath.pathname.startsWith("/")) {
+    maskPath.pathname = resolvePath(maskPath, "/").pathname;
+  }
+
+  if (basename !== "/") {
+    maskPath.pathname = prependBasename({
+      basename,
+      pathname: maskPath.pathname,
+    });
+  }
+
+  return maskPath;
 }
 
 // Normalize navigation options by converting formMethod=GET formData objects to
