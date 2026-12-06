@@ -335,7 +335,23 @@ export interface Router {
    * HMR needs to pass in-flight route updates to React Router
    * TODO: Replace this with granular route update APIs (addRoute, updateRoute, deleteRoute)
    */
-  _internalSetRoutes(routes: RouteObject[]): void;
+  _internalSetRoutes(
+    routes:
+      | RouteObject[]
+      | ((currentRoutes: DataRouteObject[]) => RouteObject[]),
+  ): void;
+
+  /**
+   * @private
+   * PRIVATE - DO NOT USE
+   *
+   * Trigger an HMR revalidation that forces the specified route IDs (or all
+   * matched routes) to revalidate once, bypassing `shouldRevalidate`.
+   */
+  _internalRevalidateForHMR(opts?: {
+    routeIds?: Iterable<string> | "all";
+    optOutOtherRoutes?: boolean;
+  }): Promise<void>;
 
   /**
    * @private
@@ -987,6 +1003,16 @@ export function createDataRouteMatcher(
  * Encapsulates the stable and in-flight route trees together with their
  * pre-computed branch caches so the structures always stay in sync.
  */
+type HmrRevalidation =
+  | {
+      routeIds: Set<string>;
+      optOutOtherRoutes?: boolean;
+    }
+  | {
+      routeIds: "all";
+      optOutOtherRoutes?: false;
+    };
+
 class DataRoutes {
   #routes: DataRouteObject[];
   #hmrRoutes: DataRouteObject[] | undefined;
@@ -1321,6 +1347,11 @@ export function createRouter(init: RouterInit): Router {
   // Flag to ignore the next history update, so we can revert the URL change on
   // a POP navigation that was blocked by the user without touching router state
   let unblockBlockerHistoryUpdate: (() => void) | undefined = undefined;
+
+  // Track pending HMR revalidation overrides while an HMR revalidation is
+  // in-flight so overlapping HMR saves accumulate route IDs instead of losing
+  // an aborted save's routes. Cleared on any non-HMR navigation or completion.
+  let pendingHmrRevalidation: HmrRevalidation | null = null;
 
   // Revalidation deferred to be resolved next time we land through completeNavigation
   let pendingRevalidationDfd: ReturnType<typeof createDeferred<void>> | null =
@@ -1702,6 +1733,7 @@ export function createRouter(init: RouterInit): Router {
     pendingPreventScrollReset = false;
     pendingViewTransitionEnabled = false;
     isUninterruptedRevalidation = false;
+    pendingHmrRevalidation = null;
     // An older navigation must not clear a newer fetcher's revalidation.
     isRevalidationRequired = fetchReloadIds.size > 0;
   }
@@ -1900,8 +1932,43 @@ export function createRouter(init: RouterInit): Router {
   // is interrupted by a navigation, allow this to "succeed" by calling all
   // loaders during the next loader round
   function revalidate(): Promise<void> {
-    if (pendingDiscoveryCancellation)
-      return pendingDiscoveryCancellation.then(revalidate);
+    pendingHmrRevalidation = null;
+    return revalidateImpl();
+  }
+
+  function _internalRevalidateForHMR(opts?: {
+    routeIds?: Iterable<string> | "all";
+    optOutOtherRoutes?: boolean;
+  }): Promise<void> {
+    if (opts?.routeIds === "all") {
+      pendingHmrRevalidation = { routeIds: "all" };
+    } else if (pendingHmrRevalidation?.routeIds !== "all") {
+      let routeIds = new Set<string>(pendingHmrRevalidation?.routeIds);
+      if (opts?.routeIds) {
+        for (let id of opts.routeIds) {
+          routeIds.add(id);
+        }
+      }
+      let optOutOtherRoutes = pendingHmrRevalidation
+        ? Boolean(
+            pendingHmrRevalidation.optOutOtherRoutes && opts?.optOutOtherRoutes,
+          )
+        : Boolean(opts?.optOutOtherRoutes);
+      pendingHmrRevalidation = { routeIds, optOutOtherRoutes };
+    }
+    return revalidateImpl(pendingHmrRevalidation);
+  }
+
+  function revalidateImpl(hmrRevalidation?: HmrRevalidation): Promise<void> {
+    if (pendingDiscoveryCancellation) {
+      return pendingDiscoveryCancellation.then(() =>
+        revalidateImpl(
+          hmrRevalidation
+            ? (pendingHmrRevalidation ?? hmrRevalidation)
+            : undefined,
+        ),
+      );
+    }
     // We can't just return the promise from `startNavigation` because that
     // navigation may be interrupted and our revalidation wouldn't be finished
     // until the _next_ navigation completes.  Instead we just track via a
@@ -1935,6 +2002,7 @@ export function createRouter(init: RouterInit): Router {
       startNavigation(state.historyAction, state.location, {
         startUninterruptedRevalidation: true,
         dataStrategyInitiator: "revalidation",
+        hmrRevalidation,
       });
       return promise;
     }
@@ -1950,6 +2018,7 @@ export function createRouter(init: RouterInit): Router {
         dataStrategyInitiator: "revalidation",
         // Proxy through any rending view transition
         enableViewTransition: pendingViewTransitionEnabled === true,
+        hmrRevalidation,
       },
     );
     return promise;
@@ -1978,9 +2047,16 @@ export function createRouter(init: RouterInit): Router {
       callSiteDefaultShouldRevalidate?: boolean;
       instrumentationNavigateMetaReceiver?: InstrumentationMetaReceiver;
       dataStrategyInitiator?: DataStrategyInitiator;
+      hmrRevalidation?: HmrRevalidation;
     },
   ): Promise<void> {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
+    // Clear any pending HMR revalidation override when a non-HMR navigation
+    // interrupts an in-flight HMR revalidation so it never leaks into the
+    // interrupting navigation.
+    if (!opts?.hmrRevalidation) {
+      pendingHmrRevalidation = null;
+    }
     // Abort any in-progress navigations and start a new one. Unset any ongoing
     // uninterrupted revalidations unless told otherwise, since we want this
     // new navigation to update history normally
@@ -2192,6 +2268,7 @@ export function createRouter(init: RouterInit): Router {
       flushSync,
       pendingActionResult,
       opts && opts.callSiteDefaultShouldRevalidate,
+      opts && opts.hmrRevalidation,
     );
 
     if (shortCircuited) {
@@ -2485,6 +2562,7 @@ export function createRouter(init: RouterInit): Router {
     flushSync?: boolean,
     pendingActionResult?: PendingActionResult,
     callSiteDefaultShouldRevalidate?: boolean,
+    hmrRevalidation?: HmrRevalidation,
   ): Promise<HandleLoadersResult> {
     // Figure out the right navigation we want to use for data loading
     let loadingNavigation =
@@ -2612,6 +2690,7 @@ export function createRouter(init: RouterInit): Router {
       dataRouteMatcher,
       pendingActionResult,
       callSiteDefaultShouldRevalidate,
+      hmrRevalidation,
     );
 
     pendingNavigationLoadId = ++incrementingLoadId;
@@ -4266,11 +4345,19 @@ export function createRouter(init: RouterInit): Router {
     );
   }
 
-  function _internalSetRoutes(newRoutes: DataRouteObject[]) {
+  function _internalSetRoutes(
+    newRoutes:
+      | DataRouteObject[]
+      | ((currentRoutes: DataRouteObject[]) => DataRouteObject[]),
+  ) {
     manifest = {};
+    let resolvedRoutes =
+      typeof newRoutes === "function"
+        ? newRoutes(dataRoutes.activeRoutes)
+        : newRoutes;
     dataRoutes.setHmrRoutes(
       convertRoutesToDataRoutes(
-        newRoutes,
+        resolvedRoutes,
         mapRouteProperties,
         undefined,
         manifest,
@@ -4346,6 +4433,7 @@ export function createRouter(init: RouterInit): Router {
     // TODO: Remove setRoutes, it's temporary to avoid dealing with
     // updating the tree while validating the update algorithm.
     _internalSetRoutes,
+    _internalRevalidateForHMR,
     _internalSetStateDoNotUseOrYouWillBreakYourApp(newState) {
       updateState(newState);
     },
@@ -5675,6 +5763,7 @@ function getMatchesToLoad(
   dataRouteMatcher: DataRouteMatcher,
   pendingActionResult?: PendingActionResult,
   callSiteDefaultShouldRevalidate?: boolean,
+  hmrRevalidation?: HmrRevalidation,
 ): {
   dsMatches: DataStrategyMatch[];
   revalidatingFetchers: RevalidatingFetcher[];
@@ -5763,6 +5852,39 @@ function getMatchesToLoad(
         lazyRoutePropertiesToSkip,
         scopedContext,
         forceShouldLoad,
+      );
+    }
+
+    let hmrForcedShouldLoad: boolean | null = null;
+    if (hmrRevalidation) {
+      if (
+        hmrRevalidation.routeIds === "all" ||
+        hmrRevalidation.routeIds.has(route.id)
+      ) {
+        hmrForcedShouldLoad = true;
+      } else if (hmrRevalidation.optOutOtherRoutes) {
+        hmrForcedShouldLoad = false;
+      }
+    }
+
+    if (hmrForcedShouldLoad !== null) {
+      let shouldRevalidateArgs = {
+        ...baseShouldRevalidateArgs,
+        defaultShouldRevalidate: hmrForcedShouldLoad,
+      };
+      return getDataStrategyMatch(
+        mapRouteProperties,
+        manifest,
+        request,
+        location,
+        pattern,
+        match,
+        lazyRoutePropertiesToSkip,
+        scopedContext,
+        hmrForcedShouldLoad,
+        shouldRevalidateArgs,
+        callSiteDefaultShouldRevalidate,
+        true,
       );
     }
 
@@ -6740,6 +6862,7 @@ function getDataStrategyMatch(
   shouldLoad: boolean,
   shouldRevalidateArgs: DataStrategyMatch["shouldRevalidateArgs"] = null,
   callSiteDefaultShouldRevalidate?: boolean,
+  ignoreShouldRevalidate?: boolean,
 ): DataStrategyMatch {
   // The hope here is to avoid a breaking change to the resolve behavior.
   // Opt-ing into the `shouldCallHandler` API changes some nuanced behavior
@@ -6761,7 +6884,7 @@ function getDataStrategyMatch(
     shouldRevalidateArgs,
     shouldCallHandler(defaultShouldRevalidate) {
       isUsingNewApi = true;
-      if (!shouldRevalidateArgs) {
+      if (!shouldRevalidateArgs || ignoreShouldRevalidate) {
         return shouldLoad;
       }
 

@@ -12,6 +12,7 @@ function debounce(fn, delay) {
 /* eslint-disable no-undef */
 const enqueueUpdate = debounce(async () => {
   let manifest;
+  let needsRevalidation;
   if (routeUpdates.size > 0) {
     manifest = JSON.parse(JSON.stringify(__reactRouterManifest));
 
@@ -43,7 +44,7 @@ const enqueueUpdate = debounce(async () => {
       window.__reactRouterRouteModules[route.id] = routeModule;
     }
 
-    let needsRevalidation = new Set(
+    needsRevalidation = new Set(
       Array.from(routeUpdates.values())
         .filter(
           (route) =>
@@ -68,7 +69,14 @@ const enqueueUpdate = debounce(async () => {
 
   try {
     window.__reactRouterHdrActive = true;
-    await __reactRouterDataRouter.revalidate();
+    await (needsRevalidation
+      ? __reactRouterDataRouter._internalRevalidateForHMR({
+          routeIds: needsRevalidation,
+          optOutOtherRoutes: true,
+        })
+      : __reactRouterDataRouter._internalRevalidateForHMR({
+          routeIds: "all",
+        }));
   } finally {
     window.__reactRouterHdrActive = false;
   }
