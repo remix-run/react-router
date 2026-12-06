@@ -2999,6 +2999,407 @@ describe("a router", () => {
     });
   });
 
+  describe("router._internalRevalidateForHMR", () => {
+    it("forces specified routes to revalidate once while opting out other routes and preserving shouldRevalidate afterwards", async () => {
+      let rootCount = 0;
+      let indexCount = 0;
+      let indexShouldRevalidate = jest.fn(() => false);
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            index: "INDEX-0",
+          },
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => `ROOT-${++rootCount}`,
+            children: [
+              {
+                id: "index",
+                index: true,
+                loader: () => `INDEX-${++indexCount}`,
+                shouldRevalidate: indexShouldRevalidate,
+              },
+            ],
+          },
+        ],
+      }).initialize();
+
+      // Normal revalidation respects shouldRevalidate() => false
+      await router.revalidate();
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-0",
+      });
+      expect(indexShouldRevalidate).toHaveBeenCalledTimes(1);
+
+      // HMR revalidation forces "index" and opts out "root"
+      await router._internalRevalidateForHMR({
+        routeIds: new Set(["index"]),
+        optOutOtherRoutes: true,
+      });
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-1",
+      });
+      expect(indexShouldRevalidate).toHaveBeenCalledTimes(1);
+
+      // Subsequent normal revalidation still respects shouldRevalidate() => false
+      await router.revalidate();
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-2",
+        index: "INDEX-1",
+      });
+      expect(indexShouldRevalidate).toHaveBeenCalledTimes(2);
+
+      cleanup(router);
+    });
+
+    it("works with custom dataStrategy calling shouldCallHandler (single-fetch double evaluation)", async () => {
+      let rootCount = 0;
+      let indexCount = 0;
+      let observed: Record<
+        string,
+        { shouldCall: boolean; hasShouldRevalidateArgs: boolean }
+      > = {};
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            index: "INDEX-0",
+          },
+        },
+        async dataStrategy({ matches }) {
+          let results: Record<string, any> = {};
+          for (let m of matches) {
+            let shouldCall = m.shouldCallHandler(true);
+            observed[m.route.id] = {
+              shouldCall,
+              hasShouldRevalidateArgs: m.shouldRevalidateArgs != null,
+            };
+            if (shouldCall) {
+              results[m.route.id] = await m.resolve();
+            }
+          }
+          return results;
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => `ROOT-${++rootCount}`,
+            children: [
+              {
+                id: "index",
+                index: true,
+                loader: () => `INDEX-${++indexCount}`,
+                shouldRevalidate: () => false,
+              },
+            ],
+          },
+        ],
+      }).initialize();
+
+      await router._internalRevalidateForHMR({
+        routeIds: new Set(["index"]),
+        optOutOtherRoutes: true,
+      });
+
+      expect(observed).toEqual({
+        root: { shouldCall: false, hasShouldRevalidateArgs: true },
+        index: { shouldCall: true, hasShouldRevalidateArgs: true },
+      });
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-0",
+        index: "INDEX-1",
+      });
+
+      // Normal revalidation via shouldCallHandler still respects shouldRevalidate() => false
+      await router.revalidate();
+      expect(observed).toEqual({
+        root: { shouldCall: true, hasShouldRevalidateArgs: true },
+        index: { shouldCall: false, hasShouldRevalidateArgs: true },
+      });
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-1",
+      });
+
+      cleanup(router);
+    });
+
+    it("does not leak forced revalidation to an interrupting navigation", async () => {
+      let indexDfd = createDeferred<string>();
+      let indexCalls = 0;
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            index: "INDEX-0",
+          },
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => "ROOT-1",
+            children: [
+              {
+                id: "index",
+                index: true,
+                loader: () => {
+                  indexCalls++;
+                  return indexDfd.promise;
+                },
+                shouldRevalidate: () => false,
+              },
+            ],
+          },
+        ],
+      }).initialize();
+
+      // Start an HMR revalidation that stays in-flight
+      let hmrPromise = router._internalRevalidateForHMR({
+        routeIds: new Set(["index"]),
+        optOutOtherRoutes: true,
+      });
+      expect(indexCalls).toBe(1);
+
+      // Interrupt with a regular navigation to the same route with new search params
+      let navPromise = router.navigate("/?tab=2");
+      await navPromise;
+      await hmrPromise;
+
+      // The interrupting navigation must respect index's shouldRevalidate() => false
+      expect(indexCalls).toBe(1);
+      expect(router.state.location.search).toBe("?tab=2");
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-0",
+      });
+
+      cleanup(router);
+    });
+
+    it("does not leak forced revalidation to fetchers on the same route", async () => {
+      let pageCalls = 0;
+      let fetcherRouteCalls = 0;
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/foo"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            foo: "FOO-0",
+          },
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => "ROOT-1",
+            children: [
+              {
+                id: "foo",
+                path: "foo",
+                loader: ({ request }) => {
+                  if (new URL(request.url).searchParams.get("fetcher")) {
+                    return `FETCHER-${++fetcherRouteCalls}`;
+                  }
+                  return `FOO-${++pageCalls}`;
+                },
+                shouldRevalidate: () => false,
+              },
+            ],
+          },
+        ],
+      });
+      let fetcherData = getFetcherData(router);
+      router.initialize();
+
+      // Load a fetcher targeting the same route ("foo")
+      await router.fetch("key", "root", "/foo?fetcher=1");
+      expect(fetcherRouteCalls).toBe(1);
+      expect(fetcherData.get("key")).toBe("FETCHER-1");
+
+      // HMR forces the page match "foo" to revalidate, but must not force the fetcher
+      await router._internalRevalidateForHMR({
+        routeIds: new Set(["foo"]),
+        optOutOtherRoutes: true,
+      });
+      expect(pageCalls).toBe(1);
+      expect(fetcherRouteCalls).toBe(1);
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-0",
+        foo: "FOO-1",
+      });
+      expect(fetcherData.get("key")).toBe("FETCHER-1");
+
+      cleanup(router);
+    });
+
+    it("preserves both route objects and forced route IDs across overlapping HMR saves", async () => {
+      let parentDfd1 = createDeferred<string>();
+      let parentCalls = 0;
+      let childCalls = 0;
+      let rootCalls = 0;
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/parent/child"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            parent: "PARENT-0",
+            child: "CHILD-0",
+          },
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => `ROOT-${++rootCalls}`,
+            children: [
+              {
+                id: "parent",
+                path: "parent",
+                loader: () => "PARENT-OLD",
+                shouldRevalidate: () => false,
+                children: [
+                  {
+                    id: "child",
+                    path: "child",
+                    loader: () => "CHILD-OLD",
+                    shouldRevalidate: () => false,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }).initialize();
+
+      // Save 1: update parent route while keeping it in-flight
+      router._internalSetRoutes((currentRoutes) =>
+        currentRoutes.map((rootRoute) => ({
+          ...rootRoute,
+          children: rootRoute.children?.map((r) =>
+            r.id === "parent"
+              ? {
+                  ...r,
+                  loader: () => {
+                    parentCalls++;
+                    return parentCalls === 1
+                      ? parentDfd1.promise
+                      : "PARENT-NEW";
+                  },
+                }
+              : r,
+          ),
+        })),
+      );
+      let save1 = router._internalRevalidateForHMR({
+        routeIds: new Set(["parent"]),
+        optOutOtherRoutes: true,
+      });
+      expect(parentCalls).toBe(1);
+      expect(childCalls).toBe(0);
+
+      // Save 2 arrives before Save 1 finishes: update child on top of in-flight routes
+      router._internalSetRoutes((currentRoutes) =>
+        currentRoutes.map((rootRoute) => ({
+          ...rootRoute,
+          children: rootRoute.children?.map((p) => ({
+            ...p,
+            children: p.children?.map((c) =>
+              c.id === "child"
+                ? {
+                    ...c,
+                    loader: () => {
+                      childCalls++;
+                      return "CHILD-NEW";
+                    },
+                  }
+                : c,
+            ),
+          })),
+        })),
+      );
+      let save2 = router._internalRevalidateForHMR({
+        routeIds: new Set(["child"]),
+        optOutOtherRoutes: true,
+      });
+
+      await save2;
+      await save1;
+
+      expect(rootCalls).toBe(0);
+      expect(parentCalls).toBe(2);
+      expect(childCalls).toBe(1);
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-0",
+        parent: "PARENT-NEW",
+        child: "CHILD-NEW",
+      });
+
+      cleanup(router);
+    });
+
+    it('supports routeIds: "all" for RSC server updates without leaking afterwards', async () => {
+      let rootCalls = 0;
+      let indexCalls = 0;
+
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        hydrationData: {
+          loaderData: {
+            root: "ROOT-0",
+            index: "INDEX-0",
+          },
+        },
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => `ROOT-${++rootCalls}`,
+            shouldRevalidate: () => false,
+            children: [
+              {
+                id: "index",
+                index: true,
+                loader: () => `INDEX-${++indexCalls}`,
+                shouldRevalidate: () => false,
+              },
+            ],
+          },
+        ],
+      }).initialize();
+
+      await router._internalRevalidateForHMR({ routeIds: "all" });
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-1",
+      });
+
+      // Normal revalidate respects shouldRevalidate() => false again
+      await router.revalidate();
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-1",
+      });
+
+      cleanup(router);
+    });
+  });
+
   describe("router.dispose", () => {
     it("should cancel pending navigations", async () => {
       let t = setup({

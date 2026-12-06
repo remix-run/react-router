@@ -6,7 +6,6 @@ import type {
   DataRouteObject,
   LoaderFunctionArgs,
   RouteManifest,
-  ShouldRevalidateFunction,
   ShouldRevalidateFunctionArgs,
 } from "../../router/utils";
 import { ErrorResponseImpl, compilePath } from "../../router/utils";
@@ -321,7 +320,6 @@ export function createClientRoutes(
           routeModule,
           route,
           ssr,
-          needsRevalidation,
         ),
       });
 
@@ -528,7 +526,6 @@ export function createClientRoutes(
             lazyRoute,
             route,
             ssr,
-            needsRevalidation,
           );
         },
         handle: async () => (await getLazyRoute()).handle,
@@ -562,17 +559,7 @@ function getShouldRevalidateFunction(
   route: Partial<DataRouteObject>,
   manifestRoute: Omit<EntryRoute, "children">,
   ssr: boolean,
-  needsRevalidation: Set<string> | undefined,
 ) {
-  // During HDR we force revalidation for updated routes
-  if (needsRevalidation) {
-    return wrapShouldRevalidateForHdr(
-      manifestRoute.id,
-      route.shouldRevalidate,
-      needsRevalidation,
-    );
-  }
-
   // When prerendering is enabled with `ssr:false`, any `loader` data is
   // statically generated at build time so if we have a `loader` but not a
   // `clientLoader`, we only revalidate if the route's params changed since we
@@ -602,26 +589,6 @@ function getShouldRevalidateFunction(
   }
 
   return route.shouldRevalidate;
-}
-
-// When an HMR / HDR update happens we opt out of all user-defined
-// revalidation logic and force a revalidation on the first call
-function wrapShouldRevalidateForHdr(
-  routeId: string,
-  routeShouldRevalidate: ShouldRevalidateFunction | undefined,
-  needsRevalidation: Set<string>,
-): ShouldRevalidateFunction {
-  let handledRevalidation = false;
-  return (arg) => {
-    if (!handledRevalidation) {
-      handledRevalidation = true;
-      return needsRevalidation.has(routeId);
-    }
-
-    return routeShouldRevalidate
-      ? routeShouldRevalidate(arg)
-      : arg.defaultShouldRevalidate;
-  };
 }
 
 async function loadRouteModuleWithBlockingLinks(
