@@ -7,6 +7,8 @@ export interface DataRouteMatcher {
     locationArg: Partial<Location> | string,
     allowPartial?: boolean,
   ): DataRouteMatch[] | null;
+  // Every distinct route chain that partially matches, best match first
+  matchAllPartial?(locationArg: Partial<Location> | string): DataRouteMatch[][];
 }
 
 export class V6RegExMatcher implements DataRouteMatcher {

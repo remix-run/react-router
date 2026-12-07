@@ -159,6 +159,62 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       });
     });
 
+    it("treats a trailing `*` after text as a splat", () => {
+      let routes: DataRouteObject[] = [{ path: "/files*", id: "files" }];
+
+      assertSameBehavior(routes, "/files/a/b", {
+        routeIds: ["files"],
+        params: { "*": "a/b" },
+      });
+    });
+
+    it("fills an optional parent before a dynamic child", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [{ path: ":slug", id: "page" }],
+        },
+      ];
+
+      assertSameBehavior(routes, "/about", {
+        routeIds: ["language"],
+        params: { lang: "about" },
+      });
+      assertSameBehavior(routes, "/en/about", {
+        routeIds: ["language", "page"],
+        params: { lang: "en", slug: "about" },
+      });
+    });
+
+    it("matches a later optional segment without an earlier one", () => {
+      let routes: DataRouteObject[] = [{ path: "/x/a?/:p?", id: "x" }];
+
+      assertSameBehavior(routes, "/x/b", {
+        routeIds: ["x"],
+        params: { p: "b" },
+      });
+      assertSameBehavior(routes, "/x/a", { routeIds: ["x"], params: {} });
+      assertSameBehavior(routes, "/x/a/b", {
+        routeIds: ["x"],
+        params: { p: "b" },
+      });
+    });
+
+    it("drops absolute child variants that don't extend an optional parent", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/a?/b",
+          id: "parent",
+          children: [
+            { id: "layout", children: [{ path: "/a?/b", id: "child" }] },
+          ],
+        },
+      ];
+
+      assertSameBehavior(routes, "/b", { routeIds: ["parent"], params: {} });
+    });
+
     it("preserves absolute children under optional parents", () => {
       let routes: DataRouteObject[] = [
         {
@@ -274,13 +330,9 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       });
     });
 
-    it("prefers a dynamic child over filling an optional parent", () => {
+    it("ranks optional segment variants by positional specificity", () => {
       let routes: DataRouteObject[] = [
-        {
-          path: "/:lang?",
-          id: "language",
-          children: [{ path: ":slug", id: "page" }],
-        },
+        { path: "/:lang?/docs?/:page?", id: "docs" },
       ];
 
       let v6Regex = new V6RegExMatcher("/");
@@ -289,13 +341,13 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       v6Regex.update(routes);
       routePattern.update(routes);
 
-      expect(summarizeMatches(v6Regex.match("/about"))).toEqual({
-        routeIds: ["language"],
-        params: { lang: "about" },
+      expect(summarizeMatches(v6Regex.match("/docs/docs"))).toEqual({
+        routeIds: ["docs"],
+        params: { lang: "docs" },
       });
-      expect(summarizeMatches(routePattern.match("/about"))).toEqual({
-        routeIds: ["language", "page"],
-        params: { slug: "about" },
+      expect(summarizeMatches(routePattern.match("/docs/docs"))).toEqual({
+        routeIds: ["docs"],
+        params: { page: "docs" },
       });
     });
   });

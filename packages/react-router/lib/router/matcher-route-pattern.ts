@@ -89,12 +89,41 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     locationArg: Partial<Location> | string,
     allowPartial = false,
   ): RouteMatch<string, DataRouteObject>[] | null {
+    for (let matches of this.#matchAll(locationArg, allowPartial)) {
+      return matches;
+    }
+    return null;
+  }
+
+  matchAllPartial(
+    locationArg: Partial<Location> | string,
+  ): RouteMatch<string, DataRouteObject>[][] {
+    let result: RouteMatch<string, DataRouteObject>[][] = [];
+    for (let matches of this.#matchAll(locationArg, true)) {
+      if (
+        !result.some(
+          (other) =>
+            other.length === matches.length &&
+            other.every((m, i) => m.route.id === matches[i].route.id),
+        )
+      ) {
+        result.push(matches);
+      }
+    }
+    return result;
+  }
+
+  // Every route chain matching the location, best match first
+  *#matchAll(
+    locationArg: Partial<Location> | string,
+    allowPartial: boolean,
+  ): Generator<RouteMatch<string, DataRouteObject>[]> {
     let location =
       typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
     let pathname = stripBasename(location.pathname || "/", this.#basename);
 
     if (pathname == null) {
-      return null;
+      return;
     }
 
     let decoded = decodePath(pathname);
@@ -124,12 +153,10 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     for (let match of prioritizeValidatedMatches(matches)) {
       let routeMatches = convertRoutePatternMatchToRouteMatches(match, decoded);
 
-      if (routeMatches && validateRouteMatchParams(routeMatches)) {
-        return routeMatches;
+      if (validateRouteMatchParams(routeMatches)) {
+        yield routeMatches;
       }
     }
-
-    return null;
   }
 }
 
@@ -365,7 +392,11 @@ function convertRoutePatternMatchToRouteMatches<
       matchedPathname === "/"
         ? pathname
         : pathname.slice(matchedPathname.length) || "/";
-    let segments = meta.relativePath.split("/").filter(Boolean);
+    // `files*` is the legacy form of `files/*`
+    let segments = meta.relativePath
+      .replace(/([^/])\*$/, "$1/*")
+      .split("/")
+      .filter(Boolean);
     let isSplat = segments[segments.length - 1] === "*";
     if (isSplat) segments.pop();
     let prefix = remaining

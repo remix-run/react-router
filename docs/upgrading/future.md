@@ -154,33 +154,28 @@ The legacy matcher selects `segments` based on its aggregate segment score. The
 new matcher selects `products` because its static `products` segment is more
 specific than the dynamic `:first` segment in the same position.
 
-The same applies to an optional parent segment with a dynamic child and no index
-route, a common setup for an optional language prefix. Both routes match `/about`:
+Optional segments follow the same rule. Each combination of present and omitted
+optional segments is ranked like a separate path, and leaving out an optional
+segment moves the segments after it to an earlier position. Both of these
+combinations of `/:lang?/docs?/:page?` match `/docs/docs`:
 
 ```ts
 const routes = [
-  {
-    path: "/:lang?",
-    id: "language",
-    children: [{ path: ":slug", id: "page" }],
-  },
+  { path: "/:lang?/docs?/:page?", id: "docs" },
 ];
 ```
 
-The legacy matcher stops at `language` with `{ lang: "about" }`. The new matcher
-selects `page` with `{ slug: "about" }`. If you want `/about` to fill `:lang` with
-both matchers, add an index route under `language`, before `:slug`:
+The legacy matcher scores `/:lang/docs` and `/docs/:page` the same and fills
+the earlier segment, `{ lang: "docs" }`. The new matcher selects `/docs/:page`
+because its static `docs` segment comes first, `{ page: "docs" }`. When two
+matches are equally specific, the new matcher fills earlier optional segments
+first.
 
-```ts
-children: [
-  { index: true, id: "home" },
-  { path: ":slug", id: "page" },
-],
-```
-
-An optional static segment followed by an optional param does not yet match
-when only the param is present: `/x/a?/:p?` matches `/x/b` with the legacy
-matcher, but not with the new one.
+If you use `patchRoutesOnNavigation`, the most specific partial match may be in
+a different branch than the route you're looking for, such as `/acme` for
+`/acme/projects/website/issues` alongside `/:org/projects/:project`. When the
+routes you patch for one partial match don't match the URL, the router calls
+`patchRoutesOnNavigation` again with the next partially matching branch.
 
 Once you enable this flag, use the `router.match()` when you need to match a
 location (this is currently marked private and will become stable at the same

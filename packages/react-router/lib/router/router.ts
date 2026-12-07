@@ -4157,6 +4157,7 @@ export function createRouter(init: RouterInit): Router {
     }
 
     let partialMatches: DataRouteMatch[] | null = matches;
+    let patchedMatches = [matches];
     while (true) {
       let localManifest = manifest;
       try {
@@ -4228,9 +4229,22 @@ export function createRouter(init: RouterInit): Router {
         !newPartialMatches ||
         compareMatches(partialMatches, newPartialMatches)
       ) {
-        return { type: "success", matches: null };
+        // The best partial match can be in a different branch than the route
+        // we're looking for (`/acme` instead of `/:org/projects/:project` for
+        // `/acme/projects/web/issues`), so try the next partially matching
+        // branch when the matcher can list them
+        newPartialMatches =
+          dataRouteMatcher
+            .matchAllPartial?.(pathname)
+            .find((m) => !patchedMatches.some((p) => compareMatches(p, m))) ??
+          null;
+
+        if (!newPartialMatches) {
+          return { type: "success", matches: null };
+        }
       }
 
+      patchedMatches.push(newPartialMatches);
       partialMatches = newPartialMatches;
     }
   }
