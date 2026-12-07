@@ -135,7 +135,12 @@ function getExportDependencies(
         // perform more fine-grained filtering on import statements.
         let importedIdentifierNames = new Set<string>();
         for (let identifier of identifiers) {
-          if (identifier.parentPath.parentPath?.isImportDeclaration()) {
+          // Record only the local name, e.g. `getMeta` and not `meta` within
+          // `import { meta as getMeta }`.
+          if (
+            identifier.parentPath.parentPath?.isImportDeclaration() &&
+            identifier.parentKey === "local"
+          ) {
             importedIdentifierNames.add(identifier.node.name);
           }
         }
@@ -321,7 +326,19 @@ function getDependentIdentifiersForPath(
 
       let binding = path.scope.getBinding(path.node.name);
 
-      if (!binding) {
+      // Only follow identifiers that declare, reference or reassign the
+      // binding. Other names can match it without using it, e.g. `{ meta: ... }`,
+      // `data.meta`, `import { meta as getMeta }`, `#meta` or a `meta:` label.
+      if (
+        !binding ||
+        !(
+          binding.identifier === path.node ||
+          binding.referencePaths.some((ref) => ref.node === path.node) ||
+          binding.constantViolations.some((violation) =>
+            path.findParent((parent) => parent.node === violation.node),
+          )
+        )
+      ) {
         return;
       }
 
@@ -375,14 +392,19 @@ function getDependentIdentifiersForPath(
     (t.isPattern(path.parentPath.node) || // [foo]
       t.isPattern(path.parentPath.parentPath?.node)) // {nested: foo}
   ) {
-    // Find the root `const foo = ...` within `export const foo = ...`.
+    // Find the root `const foo = ...` within `export const foo = ...`, but
+    // skip patterns within an export's value or body, e.g.
+    // `const { foo = bar } = ...` within `export function`.
     let variableDeclarator = path.findParent((p) => p.isVariableDeclarator());
-    assertNodePath(variableDeclarator);
-
-    getDependentIdentifiersForPath(variableDeclarator, {
-      visited,
-      identifiers,
-    });
+    if (
+      variableDeclarator?.parentPath?.parentPath?.isExportNamedDeclaration() &&
+      variableDeclarator.get("id").isAncestor(path)
+    ) {
+      getDependentIdentifiersForPath(variableDeclarator, {
+        visited,
+        identifiers,
+      });
+    }
   }
 
   return identifiers;
@@ -754,10 +776,9 @@ export function omitChunkedExports(
         );
 
         // Now that we know the export is chunkable, add all of its top level
-        // non-module statements to the set of statements to be omitted from the
-        // main chunk. Note that we don't include top level module statements in
-        // this step because we perform more fine-grained filtering of module
-        // statements below.
+        // non-module statements and exported function/class declarations to
+        // the set of statements to be omitted from the main chunk. Other
+        // module statements are filtered in a more fine-grained way below.
         for (let statement of dependencies.topLevelNonModuleStatements) {
           omittedStatements.add(statement);
         }
@@ -871,15 +892,12 @@ export function omitChunkedExports(
 
           // export function foo() {}
           // export class foo {}
+          // Omitted declarations were already removed with their statements.
           if (
             t.isFunctionDeclaration(node.declaration) ||
             t.isClassDeclaration(node.declaration)
           ) {
-            invariant(
-              node.declaration.id,
-              "Expected exported function or class declaration to have a name when not the default export",
-            );
-            return isOmitted(node.declaration.id.name) ? null : node;
+            return node;
           }
 
           // export { foo, bar }
