@@ -235,6 +235,7 @@ export function createClientRoutes(
     Omit<EntryRoute, "children">[]
   > = groupRoutesByParentId(manifest),
   needsRevalidation?: Set<string>,
+  isApiOnly: boolean = false,
 ): DataRouteObject[] {
   return (routesByParentId[parentId] || []).map((route) => {
     let routeModule = routeModulesCache[route.id];
@@ -302,6 +303,7 @@ export function createClientRoutes(
     }
 
     let dataRoute: DataRouteObject = {
+      caseSensitive: route.caseSensitive,
       id: route.id,
       index: route.index,
       path: route.path,
@@ -329,11 +331,6 @@ export function createClientRoutes(
         route.id in initialState.loaderData;
       let initialData = hasInitialData
         ? initialState?.loaderData?.[route.id]
-        : undefined;
-      let hasInitialError =
-        initialState && initialState.errors && route.id in initialState.errors;
-      let initialError = hasInitialError
-        ? initialState?.errors?.[route.id]
         : undefined;
       let isHydrationRequest =
         needsRevalidation == null &&
@@ -367,14 +364,11 @@ export function createClientRoutes(
             async serverLoader() {
               preventInvalidServerHandlerCall("loader", route);
 
-              // On the first call, resolve with the server result
-              if (_isHydrationRequest) {
-                if (hasInitialData) {
-                  return initialData;
-                }
-                if (hasInitialError) {
-                  throw initialError;
-                }
+              // On the first call, resolve with the server data.  A route that
+              // errored on the server doesn't load on hydration, so it calls the
+              // server instead of replaying the initial error on a later load
+              if (_isHydrationRequest && hasInitialData) {
+                return initialData;
               }
 
               // Call the server loader for client-side navigations
@@ -391,6 +385,7 @@ export function createClientRoutes(
         routeModule.clientLoader,
         route.hasLoader,
         isSpaMode,
+        isApiOnly,
       );
 
       dataRoute.action = (
@@ -403,7 +398,7 @@ export function createClientRoutes(
             "No `routeModule` available for critical-route action",
           );
           if (!routeModule.clientAction) {
-            if (isSpaMode) {
+            if (isSpaMode && !isApiOnly) {
               throw noActionDefinedError("clientAction", route.id);
             }
             return fetchServerAction(singleFetch);
@@ -435,7 +430,7 @@ export function createClientRoutes(
       if (!route.hasClientAction) {
         dataRoute.action = (_: ActionFunctionArgs, singleFetch?: unknown) =>
           prefetchStylesAndCallHandler(() => {
-            if (isSpaMode) {
+            if (isSpaMode && !isApiOnly) {
               throw noActionDefinedError("clientAction", route.id);
             }
             return fetchServerAction(singleFetch);
@@ -555,6 +550,7 @@ export function createClientRoutes(
       route.id,
       routesByParentId,
       needsRevalidation,
+      isApiOnly,
     );
     if (children.length > 0) dataRoute.children = children;
     return dataRoute;
@@ -677,9 +673,11 @@ export function shouldHydrateRouteLoader(
   clientLoader: ClientLoaderFunction | undefined,
   hasLoader: boolean,
   isSpaMode: boolean,
+  isApiOnly: boolean = false,
 ) {
   return (
     (isSpaMode && routeId !== "root") ||
+    (isApiOnly && isSpaMode && hasLoader) ||
     (clientLoader != null &&
       (clientLoader.hydrate === true || hasLoader !== true))
   );

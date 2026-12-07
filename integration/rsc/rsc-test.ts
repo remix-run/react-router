@@ -1,6 +1,7 @@
 import {
   test,
   expect,
+  type Page,
   type Response as PlaywrightResponse,
 } from "@playwright/test";
 import getPort from "get-port";
@@ -60,9 +61,165 @@ implementations.forEach((implementation) => {
                       path: "client-error-boundary-props-server-loader",
                       lazy: () => import("./routes/client-error-boundary-props-server-loader/home"),
                     },
+                    {
+                      id: "parent-boundary",
+                      path: "parent-boundary",
+                      lazy: () => import("./routes/parent-boundary/parent"),
+                      children: [
+                        {
+                          id: "parent-boundary.broken",
+                          path: "broken",
+                          lazy: () => import("./routes/parent-boundary/broken"),
+                        },
+                        {
+                          id: "parent-boundary.healthy",
+                          path: "healthy",
+                          lazy: () => import("./routes/parent-boundary/healthy"),
+                        },
+                      ],
+                    },
+                    {
+                      id: "parent-boundary-no-loader",
+                      path: "parent-boundary-no-loader",
+                      lazy: () => import("./routes/parent-boundary/parent-no-loader"),
+                      children: [
+                        {
+                          id: "parent-boundary-no-loader.broken",
+                          path: "broken",
+                          lazy: () => import("./routes/parent-boundary/broken"),
+                        },
+                        {
+                          id: "parent-boundary-no-loader.healthy",
+                          path: "healthy",
+                          lazy: () => import("./routes/parent-boundary/healthy"),
+                        },
+                      ],
+                    },
+                    {
+                      id: "client-loader-fallback",
+                      path: "client-loader-fallback",
+                      lazy: () => import("./routes/client-loader-fallback/home"),
+                    },
+                    {
+                      id: "client-loader-fallback.target",
+                      path: "client-loader-fallback/target",
+                      lazy: () => import("./routes/client-loader-fallback/target"),
+                    },
+                    {
+                      id: "client-loader-fallback.server-target",
+                      path: "client-loader-fallback/server-target",
+                      lazy: () => import("./routes/client-loader-fallback/server-target"),
+                    },
+                    {
+                      id: "server-component-client-loader",
+                      path: "server-component-client-loader/:id",
+                      lazy: () => import("./routes/server-component-client-loader/home"),
+                    },
+                    {
+                      id: "deferred-route-elements",
+                      path: "deferred-route-elements",
+                      lazy: () => import("./routes/deferred-route-elements/root"),
+                      children: [
+                        {
+                          id: "deferred-route-elements.index",
+                          index: true,
+                          lazy: () => import("./routes/deferred-route-elements/index"),
+                        },
+                        {
+                          id: "deferred-route-elements.error",
+                          path: "error",
+                          lazy: () => import("./routes/deferred-route-elements/error"),
+                        },
+                        {
+                          id: "deferred-route-elements.hydrate-fallback",
+                          path: "hydrate-fallback",
+                          lazy: () => import("./routes/deferred-route-elements/hydrate-fallback"),
+                        },
+                      ],
+                    },
                   ],
                 },
               ] satisfies RSCRouteConfig;
+            `,
+
+            "src/routes/deferred-route-elements/root.tsx": js`
+              import { Outlet } from "react-router";
+
+              export function loader({ request }) {
+                // Short strings count toward React Flight's row size limit
+                let size = Number(new URL(request.url).searchParams.get("size"));
+                return { padding: Array.from({ length: size }, () => "x") };
+              }
+
+              export default function DeferredRouteElementsRoute() {
+                return <Outlet />;
+              }
+            `,
+            "src/routes/deferred-route-elements/index.tsx": js`
+              export function loader() {
+                return { message: "Hello from server loader!" };
+              }
+
+              export { default } from "./index.client";
+            `,
+            "src/routes/deferred-route-elements/index.client.tsx": js`
+              "use client";
+
+              import { useEffect, useState } from "react";
+
+              export default function IndexRoute({ loaderData }) {
+                const [hydrated, setHydrated] = useState(false);
+                useEffect(() => setHydrated(true), []);
+                return (
+                  <div data-hydrated={hydrated}>
+                    <p data-loader-data>{loaderData.message}</p>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/deferred-route-elements/error.tsx": js`
+              export function loader() {
+                throw new Error("Intentional error from server loader");
+              }
+
+              export default function ErrorRoute() {
+                return <h2>This should not be rendered</h2>;
+              }
+
+              export { ErrorBoundary } from "./error.client";
+            `,
+            "src/routes/deferred-route-elements/error.client.tsx": js`
+              "use client";
+
+              import { useEffect, useState } from "react";
+
+              export function ErrorBoundary({ error }) {
+                const [hydrated, setHydrated] = useState(false);
+                useEffect(() => setHydrated(true), []);
+                return (
+                  <div data-hydrated={hydrated}>
+                    <p data-error-message>{error.message}</p>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/deferred-route-elements/hydrate-fallback.tsx": js`
+              export { default, clientLoader, HydrateFallback } from "./hydrate-fallback.client";
+            `,
+            "src/routes/deferred-route-elements/hydrate-fallback.client.tsx": js`
+              "use client";
+
+              export async function clientLoader() {
+                return { message: "Hello from client loader!" };
+              }
+
+              export function HydrateFallback({ params }) {
+                return <p data-hydrate-fallback>{"params: " + typeof params}</p>;
+              }
+
+              export default function HydrateFallbackRoute({ loaderData }) {
+                return <p data-loader-data>{loaderData.message}</p>;
+              }
             `,
 
             "src/routes/loader-error-server-boundary/home.tsx": js`
@@ -177,6 +334,158 @@ implementations.forEach((implementation) => {
 
               export { ErrorBoundary } from "./home.client";
             `,
+            "src/routes/parent-boundary/parent.tsx": js`
+              import { Outlet } from "react-router";
+
+              export { shouldRevalidate, ErrorBoundary } from "./parent.client";
+
+              export function loader() {
+                return { message: "Parent loader data" };
+              }
+
+              export default function ParentRoute({ loaderData }) {
+                return (
+                  <div>
+                    <h1 data-parent>{loaderData.message}</h1>
+                    <Outlet />
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/parent-no-loader.tsx": js`
+              import { Outlet } from "react-router";
+
+              export { shouldRevalidate, ErrorBoundary } from "./parent.client";
+
+              export default function ParentRoute() {
+                return (
+                  <div>
+                    <h1 data-parent>Parent layout</h1>
+                    <Outlet />
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/parent.client.tsx": js`
+              "use client";
+              import { Link } from "react-router";
+
+              export function shouldRevalidate() {
+                return false;
+              }
+
+              export function ErrorBoundary() {
+                return (
+                  <div>
+                    <h1 data-parent-error>Parent ErrorBoundary</h1>
+                    <Link to="healthy" data-link-healthy>Healthy route</Link>
+                  </div>
+                );
+              }
+            `,
+            "src/routes/parent-boundary/broken.tsx": js`
+              export function loader() {
+                throw new Error("Child loader error");
+              }
+
+              export default function BrokenRoute() {
+                return <h2>This should not be rendered</h2>;
+              }
+            `,
+            "src/routes/parent-boundary/healthy.tsx": js`
+              export default function HealthyRoute() {
+                return <h2 data-healthy>Healthy route</h2>;
+              }
+            `,
+
+            "src/routes/client-loader-fallback/home.tsx": js`
+              import { Link } from "react-router";
+
+              export default function HomeRoute() {
+                return (
+                  <>
+                    <Link to="/client-loader-fallback/target">Target</Link>
+                    <Link to="/client-loader-fallback/server-target">
+                      Server target
+                    </Link>
+                  </>
+                );
+              }
+            `,
+            "src/routes/client-loader-fallback/server-target.tsx": js`
+              import { FallbackMessage } from "./target.client";
+
+              export function loader() {
+                throw new Error("Server loader error");
+              }
+
+              export default function ServerTargetRoute() {
+                return <FallbackMessage />;
+              }
+
+              export { clientLoader } from "./target.client";
+            `,
+            "src/routes/client-loader-fallback/target.tsx": js`
+              export function loader() {
+                throw new Error("Server loader error");
+              }
+
+              export { default, clientLoader } from "./target.client";
+            `,
+            "src/routes/client-loader-fallback/target.client.tsx": js`
+              "use client";
+              import { useLoaderData } from "react-router";
+
+              export async function clientLoader({ serverLoader }) {
+                try {
+                  return await serverLoader();
+                } catch {
+                  return { message: "Client loader fallback" };
+                }
+              }
+
+              export default function TargetRoute({ loaderData }) {
+                return <h2 data-fallback>{loaderData.message}</h2>;
+              }
+
+              export function FallbackMessage() {
+                let loaderData = useLoaderData();
+                return <h2 data-fallback>{loaderData.message}</h2>;
+              }
+            `,
+
+            "src/routes/server-component-client-loader/home.tsx": js`
+              export function loader({ params }) {
+                if (params.id === "1") {
+                  throw new Error("Server loader error for 1");
+                }
+                return { id: params.id };
+              }
+
+              export default function ItemRoute({ loaderData }) {
+                return <h2 data-id>Item {loaderData.id}</h2>;
+              }
+
+              export { clientLoader, ErrorBoundary } from "./home.client";
+            `,
+            "src/routes/server-component-client-loader/home.client.tsx": js`
+              "use client";
+              import { Link, useRouteError } from "react-router";
+
+              export function clientLoader({ serverLoader }) {
+                return serverLoader();
+              }
+
+              export function ErrorBoundary() {
+                let error = useRouteError();
+                return (
+                  <div>
+                    <h2 data-error-message>{error.message}</h2>
+                    <Link to="../2" relative="path" data-link-item-2>Item 2</Link>
+                  </div>
+                );
+              }
+            `,
             "src/routes/client-error-boundary-props-server-loader/home.client.tsx": js`
               "use client";
 
@@ -273,6 +582,144 @@ implementations.forEach((implementation) => {
 
           // Ensure this is using RSC
           validateRSCHtml(await page.content());
+        });
+
+        for (let [path, text] of [
+          ["parent-boundary", "Parent loader data"],
+          ["parent-boundary-no-loader", "Parent layout"],
+        ]) {
+          test(`Keeps a parent layout that caught a child error when navigating to a healthy sibling (${path})`, async ({
+            page,
+          }) => {
+            await page.goto(`http://localhost:${port}/${path}/broken`, {
+              waitUntil: "networkidle",
+            });
+            await page.waitForSelector("[data-parent-error]");
+
+            // The parent opts out of revalidation, so its element must come
+            // from the document payload
+            await page.click("[data-link-healthy]");
+            await page.waitForSelector("[data-healthy]");
+            expect(await page.locator("[data-parent]").textContent()).toBe(
+              text,
+            );
+          });
+        }
+
+        for (let target of ["target", "server-target"]) {
+          test(`Renders a route when its clientLoader recovers from a server loader error (${target})`, async ({
+            page,
+          }) => {
+            await page.goto(`http://localhost:${port}/client-loader-fallback`, {
+              waitUntil: "networkidle",
+            });
+            await page.click(`a[href='/client-loader-fallback/${target}']`);
+            await page.waitForSelector("[data-fallback]");
+            expect(await page.locator("[data-fallback]").textContent()).toBe(
+              "Client loader fallback",
+            );
+          });
+        }
+
+        test("Does not replay the initial server loader error in a later clientLoader call", async ({
+          page,
+        }) => {
+          await page.goto(
+            `http://localhost:${port}/server-component-client-loader/1`,
+            { waitUntil: "networkidle" },
+          );
+          await page.waitForSelector("[data-error-message]");
+
+          await page.click("[data-link-item-2]");
+          await page.waitForSelector("[data-id]");
+          expect(await page.locator("[data-id]").textContent()).toBe("Item 2");
+        });
+      });
+
+      test.describe("Deferred route elements", () => {
+        // React Flight defers every element it reaches once a payload row
+        // passes 3200 characters. Just below the padding that defers a whole
+        // route element, only the route export inside its `With*Props`
+        // wrapper is past the limit.
+        async function getSizesBelowRowLimit(
+          page: Page,
+          path: string,
+          key: "element" | "errorElement" | "hydrateFallbackElement",
+        ) {
+          let low = 0;
+          let high = 1000;
+          while (low < high) {
+            let size = Math.floor((low + high) / 2);
+            let rsc = await (
+              await page.request.get(
+                `http://localhost:${port}${path}.rsc?size=${size}`,
+              )
+            ).text();
+            let row = rsc.split("\n").find((line) => line.startsWith("0:"))!;
+            let match = JSON.parse(row.slice(2)).matches.at(-1);
+            let element = match[key];
+            if (typeof element === "string" && element.startsWith("$L")) {
+              high = size;
+            } else {
+              low = size + 1;
+            }
+          }
+          expect(low).toBeGreaterThan(5);
+          expect(low).toBeLessThan(1000);
+          return Array.from({ length: 5 }, (_, i) => low - 5 + i);
+        }
+
+        test("Passes props to a client Component", async ({ page }) => {
+          let path = "/deferred-route-elements";
+          for (let size of await getSizesBelowRowLimit(page, path, "element")) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(
+              ">Hello from server loader!</p>",
+            );
+            await page.waitForSelector("[data-hydrated=true]");
+            await expect(page.locator("[data-loader-data]")).toHaveText(
+              "Hello from server loader!",
+            );
+          }
+        });
+
+        test("Passes props to a client ErrorBoundary", async ({ page }) => {
+          let path = "/deferred-route-elements/error";
+          for (let size of await getSizesBelowRowLimit(
+            page,
+            path,
+            "errorElement",
+          )) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(
+              ">Intentional error from server loader</p>",
+            );
+            await page.waitForSelector("[data-hydrated=true]");
+            await expect(page.locator("[data-error-message]")).toHaveText(
+              "Intentional error from server loader",
+            );
+          }
+        });
+
+        test("Passes props to a client HydrateFallback", async ({ page }) => {
+          let path = "/deferred-route-elements/hydrate-fallback";
+          for (let size of await getSizesBelowRowLimit(
+            page,
+            path,
+            "hydrateFallbackElement",
+          )) {
+            let response = await page.goto(
+              `http://localhost:${port}${path}?size=${size}`,
+            );
+            expect(await response!.text()).toContain(">params: object</p>");
+            await expect(page.locator("[data-loader-data]")).toHaveText(
+              "Hello from client loader!",
+            );
+          }
         });
       });
     });
@@ -790,13 +1237,13 @@ implementations.forEach((implementation) => {
             "src/routes/get-context/root.tsx": js`
               "use client";
 
-              import { Outlet } from "react-router";
+              import { Link, Outlet } from "react-router";
               import type { ClientMiddlewareFunction } from "react-router";
               import { testContext } from "../../config/get-context";
 
               export const clientMiddleware = [
                 async ({ context }, next) => {
-                  context.set(testContext, "client-context-value");
+                  context.set(testContext, "middleware-context-value");
                   return await next();
                 },
               ];
@@ -809,6 +1256,7 @@ implementations.forEach((implementation) => {
                 return (
                   <div>
                     <h1>Root Route</h1>
+                    <Link to="/">Home</Link>
                     <Outlet />
                   </div>
                 );
@@ -1405,7 +1853,7 @@ implementations.forEach((implementation) => {
             `,
             "src/routes/await-component/home.tsx": js`
               import { Suspense } from "react";
-              import { Await } from "react-router";
+              import { Await, unstable_getRequest } from "react-router";
 
               import { ClientValue } from "./client";
               import { events } from "./events";
@@ -1416,11 +1864,14 @@ implementations.forEach((implementation) => {
                     resolve("Async Data");
                   });
                 });
+                const props = new URL(unstable_getRequest().url).searchParams.get("prop") === "unstable_promise"
+                  ? { unstable_promise: promise }
+                  : { resolve: promise };
 
                 return (
                   <>
                     <Suspense fallback={<p data-fallback>Loading...</p>}>
-                      <Await resolve={promise}>
+                      <Await {...props}>
                         <ClientValue />
                       </Await>
                     </Suspense>
@@ -1433,7 +1884,7 @@ implementations.forEach((implementation) => {
             `,
             "src/routes/await-component/reject.tsx": js`
               import { Suspense } from "react";
-              import { Await } from "react-router";
+              import { Await, unstable_getRequest } from "react-router";
 
               import { ClientError } from "./client";
               import { events } from "./events";
@@ -1444,11 +1895,14 @@ implementations.forEach((implementation) => {
                     reject(new Error("Async Error"));
                   });
                 });
+                const props = new URL(unstable_getRequest().url).searchParams.get("prop") === "unstable_promise"
+                  ? { unstable_promise: promise }
+                  : { resolve: promise };
 
                 return (
                   <>
                     <Suspense fallback={<p data-fallback>Loading...</p>}>
-                      <Await resolve={promise} errorElement={<ClientError />}>
+                      <Await {...props} errorElement={<ClientError />}>
                         {(data) => (<p data-resolved>{data}</p>)}
                       </Await>
                     </Suspense>
@@ -1781,7 +2235,16 @@ implementations.forEach((implementation) => {
           await page.waitForSelector("[data-client-context]");
           expect(
             await page.locator("[data-client-context]").textContent(),
-          ).toBe("Client context value: client-context-value");
+          ).toBe("Client context value: middleware-context-value");
+
+          // Verify clientMiddleware also runs during client navigations.
+          await page.click('a[href="/"]');
+          await page.waitForURL(`http://localhost:${port}/`);
+          await page.goBack();
+          await page.waitForSelector("[data-client-context]");
+          expect(
+            await page.locator("[data-client-context]").textContent(),
+          ).toBe("Client context value: middleware-context-value");
 
           // Ensure this is using RSC
           validateRSCHtml(await page.content());
@@ -1866,34 +2329,48 @@ implementations.forEach((implementation) => {
           validateRSCHtml(await page.content());
         });
 
-        test("Supports Await component resolve", async ({ page }) => {
-          await page.goto(`http://localhost:${port}/await-component`, {
-            waitUntil: "commit",
+        ["resolve", "unstable_promise"].forEach((prop) => {
+          test(`Supports Await component ${prop} fulfillment`, async ({
+            page,
+          }) => {
+            await page.goto(
+              `http://localhost:${port}/await-component?prop=${prop}`,
+              {
+                waitUntil: "commit",
+              },
+            );
+            await page.waitForSelector("[data-fallback]");
+            await fetch(`http://localhost:${port}/await-component/api`, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain" },
+              body: "resolve",
+            });
+            const resolved = await page.waitForSelector("[data-resolved]");
+            expect(await resolved.innerText()).toContain("Async Data");
+            validateRSCHtml(await page.content());
           });
-          await page.waitForSelector("[data-fallback]");
-          await fetch(`http://localhost:${port}/await-component/api`, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: "resolve",
-          });
-          const resolved = await page.waitForSelector("[data-resolved]");
-          expect(await resolved.innerText()).toContain("Async Data");
-        });
 
-        test("Supports Await component rejection", async ({ page }) => {
-          await page.goto(`http://localhost:${port}/await-component/reject`, {
-            waitUntil: "commit",
+          test(`Supports Await component ${prop} rejection`, async ({
+            page,
+          }) => {
+            await page.goto(
+              `http://localhost:${port}/await-component/reject?prop=${prop}`,
+              {
+                waitUntil: "commit",
+              },
+            );
+            await page.waitForSelector("[data-fallback]");
+            await fetch(`http://localhost:${port}/await-component/api`, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain" },
+              body: "reject",
+            });
+            const rejected = await page.waitForSelector("[data-rejected]");
+            expect(await rejected.innerText()).toContain(
+              "An error occurred in the Server Components render.",
+            );
+            validateRSCHtml(await page.content());
           });
-          await page.waitForSelector("[data-fallback]");
-          await fetch(`http://localhost:${port}/await-component/api`, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: "reject",
-          });
-          const rejected = await page.waitForSelector("[data-rejected]");
-          expect(await rejected.innerText()).toContain(
-            "An error occurred in the Server Components render.",
-          );
         });
 
         test("Suppport throwing redirect Response from render", async ({
@@ -1919,8 +2396,7 @@ implementations.forEach((implementation) => {
           await page.goto(`http://localhost:${port}/render-redirect`);
           await expect(page.getByText("home")).toBeAttached();
           await page.getByText("External").click();
-          await page.waitForURL(`https://example.com/`);
-          await expect(page.getByText("Example Domain")).toBeAttached();
+          await expect(page).toHaveURL(`https://example.com/`);
         });
 
         test("Handles unsupported protocol redirect Responses from render", async ({
@@ -1958,8 +2434,7 @@ implementations.forEach((implementation) => {
           await page.goto(`http://localhost:${port}/render-redirect/lazy`);
           await expect(page.getByText("home")).toBeAttached();
           await page.getByText("External").click();
-          await page.waitForURL(`https://example.com/`);
-          await expect(page.getByText("Example Domain")).toBeAttached();
+          await expect(page).toHaveURL(`https://example.com/`);
         });
 
         test("Handles unsupported protocol redirect Responses from suspended render", async ({

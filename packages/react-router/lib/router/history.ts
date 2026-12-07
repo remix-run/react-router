@@ -311,7 +311,7 @@ export function createMemoryHistory(
     },
     createHref,
     createURL(to) {
-      return new URL(createHref(to), "http://localhost");
+      return createURLImpl(to);
     },
     encodeLocation(to: To) {
       let path = typeof to === "string" ? parsePath(to) : to;
@@ -342,9 +342,10 @@ export function createMemoryHistory(
       action = Action.Pop;
       let nextIndex = clampIndex(index + delta);
       let nextLocation = entries[nextIndex];
+      let actualDelta = nextIndex - index;
       index = nextIndex;
       if (listener) {
-        listener({ action, location: nextLocation, delta });
+        listener({ action, location: nextLocation, delta: actualDelta });
       }
     },
     listen(fn: Listener) {
@@ -394,7 +395,7 @@ export function createBrowserHistory(
       "",
       { pathname, search, hash },
       // state defaults to `null` because `window.history.state` does
-      (globalHistory.state && globalHistory.state.usr) || null,
+      globalHistory.state?.usr ?? null,
       (globalHistory.state && globalHistory.state.key) || "default",
       maskedLocation
         ? {
@@ -469,12 +470,14 @@ export function createHashHistory(
       pathname = "/" + pathname;
     }
 
+    let maskedLocation = (globalHistory.state as HistoryState)?.masked;
     return createLocation(
       "",
-      { pathname, search, hash },
+      maskedLocation || { pathname, search, hash },
       // state defaults to `null` because `window.history.state` does
-      (globalHistory.state && globalHistory.state.usr) || null,
+      globalHistory.state?.usr ?? null,
       (globalHistory.state && globalHistory.state.key) || "default",
+      maskedLocation ? { pathname, search, hash } : undefined,
     );
   }
 
@@ -538,10 +541,7 @@ export function warning(cond: any, message: string) {
       // find the source for a warning that appears in the console by
       // enabling "pause on exceptions" in your JavaScript debugger.
       throw new Error(message);
-    } catch (
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      e
-    ) {}
+    } catch {}
   }
 }
 
@@ -737,7 +737,7 @@ function getUrlBasedHistory(
   }
 
   function createURL(to: To): URL {
-    return createBrowserURLImpl(window, to);
+    return createURLImpl(to, window);
   }
 
   let history: History = {
@@ -782,9 +782,9 @@ function getUrlBasedHistory(
   return history;
 }
 
-export function createBrowserURLImpl(
-  windowImpl: Window,
+export function createURLImpl(
   to: To,
+  windowImpl?: Window,
   isAbsolute = false,
 ): URL {
   let base = "http://localhost";

@@ -152,7 +152,7 @@ test.describe("Client Data", () => {
                       splitRouteModules,
                     }),
                     "app/root.tsx": js`
-                      import { Form, Outlet, Scripts } from "react-router"
+                      import { Form, Outlet, ${templateName === "rsc-vite-framework" ? "" : "Scripts"} } from "react-router"
 
                       export const middleware = [
                         async ({ request }, next) => {
@@ -181,7 +181,7 @@ test.describe("Client Data", () => {
                               <main>
                                 <Outlet />
                               </main>
-                              <Scripts />
+                              ${templateName === "rsc-vite-framework" ? "" : "<Scripts />"}
                             </body>
                           </html>
                         );
@@ -550,7 +550,7 @@ test.describe("Client Data", () => {
                     `,
 
                     ...getFiles(
-                      "client-loader-critical.server-loader-errors-are-re-thrown-from-serverloader",
+                      "client-loader-critical.server-loader-errors-stay-rendered-through-hydration",
                       {
                         parentClientLoader: false,
                         parentClientLoaderHydrate: false,
@@ -558,7 +558,7 @@ test.describe("Client Data", () => {
                         childClientLoaderHydrate: false,
                       },
                     ),
-                    "app/routes/client-loader-critical.server-loader-errors-are-re-thrown-from-serverloader.parent.child.tsx": js`
+                    "app/routes/client-loader-critical.server-loader-errors-stay-rendered-through-hydration.parent.child.tsx": js`
                       import { useRouteError } from "react-router";
 
                       export function loader() {
@@ -580,6 +580,39 @@ test.describe("Client Data", () => {
                       }
                     `,
 
+                    "app/routes/client-loader-critical.server-loader-errors-are-not-replayed.$id.tsx": js`
+                      import { Link, useLoaderData, useRouteError } from "react-router";
+
+                      export function loader({ params }) {
+                        if (params.id === "1") {
+                          throw new Error("Broken 1!");
+                        }
+                        return { message: "Item " + params.id };
+                      }
+
+                      export async function clientLoader({ serverLoader }) {
+                        return await serverLoader();
+                      }
+                      clientLoader.hydrate = true;
+
+                      export default function Item() {
+                        let data = useLoaderData();
+                        return <h1 id="item">{data.message}</h1>;
+                      }
+
+                      export function ErrorBoundary() {
+                        let error = useRouteError();
+                        return (
+                          <>
+                            <p id="item-error">{error.message}</p>
+                            <Link to="/client-loader-critical/server-loader-errors-are-not-replayed/2">
+                              Item 2
+                            </Link>
+                          </>
+                        );
+                      }
+                    `,
+
                     ...getFiles(
                       "client-loader-critical.bubbled-server-loader-errors-are-persisted-for-hydrating-routes",
                       {
@@ -596,9 +629,10 @@ test.describe("Client Data", () => {
                       }
                       export async function clientLoader({ serverLoader }) {
                         console.log('running parent client loader')
-                        // Need a small delay to ensure we capture the server-rendered
-                        // fallbacks for assertions
-                        await new Promise(r => setTimeout(r, 100));
+                        // Let the test inspect the server-rendered error before hydration finishes.
+                        await new Promise(resolve => {
+                          window.__resolveParentClientLoader = resolve;
+                        });
                         let data = await serverLoader();
                         return { message: data.message + " (mutated by client)" };
                       }
@@ -951,6 +985,9 @@ test.describe("Client Data", () => {
                         return redirect('/client-loader-critical/hydrating-clientloader-redirects-trigger-new-data-requests-to-the-server/parent/b');
                       }
                       clientLoader.hydrate = true;
+                      export function HydrateFallback() {
+                        return null;
+                      }
                       export default function Component({ loaderData }) {
                         return <p>Should not see me</p>;
                       }
@@ -1273,7 +1310,7 @@ test.describe("Client Data", () => {
               );
             });
 
-            test("server loader errors are re-thrown from serverLoader()", async ({
+            test("server loader errors stay rendered through hydration", async ({
               page,
             }) => {
               let _consoleError = console.error;
@@ -1281,7 +1318,7 @@ test.describe("Client Data", () => {
               let app = new PlaywrightFixture(appFixture, page);
 
               await app.goto(
-                "/client-loader-critical/server-loader-errors-are-re-thrown-from-serverloader/parent/child",
+                "/client-loader-critical/server-loader-errors-stay-rendered-through-hydration/parent/child",
               );
               let html = await app.getHtml("main");
               expect(html).toMatch("Broken!");
@@ -1293,10 +1330,29 @@ test.describe("Client Data", () => {
               console.error = _consoleError;
             });
 
+            test("server loader errors are not replayed from a later serverLoader() call", async ({
+              page,
+            }) => {
+              let _consoleError = console.error;
+              console.error = () => {};
+              let app = new PlaywrightFixture(appFixture, page);
+
+              await app.goto(
+                "/client-loader-critical/server-loader-errors-are-not-replayed/1",
+                true,
+              );
+              await page.waitForSelector("#item-error");
+              await app.clickLink(
+                "/client-loader-critical/server-loader-errors-are-not-replayed/2",
+              );
+              await page.waitForSelector("#item");
+              expect(await app.getHtml("#item")).toMatch("Item 2");
+              console.error = _consoleError;
+            });
+
             test("bubbled server loader errors are persisted for hydrating routes", async ({
               page,
             }) => {
-              // test.skip(browserName === "firefox", "this test fails there due to extra debug logs.")
               let _consoleError = console.error;
               console.error = () => {};
               let app = new PlaywrightFixture(appFixture, page);
@@ -1319,6 +1375,14 @@ test.describe("Client Data", () => {
               expect(html).toMatch("Child Server Error");
               expect(html).not.toMatch("Should not see me");
               // Ensure we hydrate and remain on the boundary
+              await page.waitForFunction(
+                () =>
+                  typeof (window as any).__resolveParentClientLoader ===
+                  "function",
+              );
+              await page.evaluate(() =>
+                (window as any).__resolveParentClientLoader(),
+              );
               await page.waitForSelector(
                 ":has-text('Parent Server Loader (mutated by client)')",
               );
