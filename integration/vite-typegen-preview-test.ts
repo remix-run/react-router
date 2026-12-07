@@ -17,6 +17,7 @@ const js = dedent;
 const templateNames = [
   "vite-7-template",
   "vite-8-template",
+  "rsc-vite-framework",
 ] as const satisfies TemplateName[];
 
 // Typegen in the Vite plugin clears the types directory before writing it and
@@ -62,7 +63,6 @@ test.describe("Vite typegen", () => {
           {
             ...files,
             "react-router.config.ts": reactRouterConfig({
-              ssr: false,
               prerender: ["/", "/about"],
             }),
           },

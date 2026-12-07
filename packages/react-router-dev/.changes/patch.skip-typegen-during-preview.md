@@ -1,1 +1,1 @@
-Don't run typegen in the `reactRouter` Vite plugin during `vite preview` and prerendering, which previously regenerated `.react-router/types` and started a file watcher over the app directory on every prerendered build
+Skip type generation during `vite preview` in Framework and RSC Framework modes, and during prerendering in Framework Mode
