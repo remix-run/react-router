@@ -1762,24 +1762,7 @@ export function createRouter(init: RouterInit): Router {
     // If mask is provided, normalize and create a separate path for the router
     let maskPath: Path | undefined;
     if (opts?.mask) {
-      let partialPath =
-        typeof opts.mask === "string"
-          ? parsePath(opts.mask)
-          : {
-              ...state.location.mask,
-              ...opts.mask,
-            };
-      maskPath = {
-        pathname: partialPath.pathname ?? "",
-        search: partialPath.search ?? "",
-        hash: partialPath.hash ?? "",
-      };
-
-      if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
-        throw new Error("External navigation is not allowed");
-      } else if (maskPath.pathname.startsWith("\\")) {
-        maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
-      }
+      maskPath = normalizeMask(opts.mask, state.location.mask, basename);
 
       validateNavigationTarget(
         typeof opts.mask === "string" ? opts.mask : createPath(opts.mask),
@@ -5488,6 +5471,39 @@ function normalizeTo(
   }
 
   return createPath(path);
+}
+
+// Resolve a navigation mask the same way <Link mask> computes its href: from
+// the current mask (without the basename) rather than the current location,
+// then prepend the basename so history writes the URL the link advertised.
+function normalizeMask(
+  mask: To,
+  currentMask: Path | undefined,
+  basename: string,
+): Path {
+  let maskPathname =
+    typeof mask === "string" ? parsePath(mask).pathname : mask.pathname;
+  if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
+    throw new Error("External navigation is not allowed");
+  }
+
+  let maskPath = resolveTo(
+    typeof mask === "string"
+      ? mask
+      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
+    [],
+    currentMask
+      ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
+      : "/",
+    true,
+  );
+  if (basename !== "/") {
+    maskPath.pathname = prependBasename({
+      basename,
+      pathname: maskPath.pathname,
+    });
+  }
+  return maskPath;
 }
 
 // Normalize navigation options by converting formMethod=GET formData objects to
