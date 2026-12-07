@@ -4157,7 +4157,8 @@ export function createRouter(init: RouterInit): Router {
     }
 
     let partialMatches: DataRouteMatch[] | null = matches;
-    let patchedMatches = [matches];
+    // A route's ID identifies its whole chain
+    let patchedLeafIds = new Set([matches[matches.length - 1]?.route.id]);
     while (true) {
       let localManifest = manifest;
       try {
@@ -4229,7 +4230,7 @@ export function createRouter(init: RouterInit): Router {
       // than the route we're looking for (`/acme` instead of
       // `/:org/projects/:project` for `/acme/projects/web/issues`)
       let isPatched = (m: DataRouteMatch[]) =>
-        patchedMatches.some((p) => compareMatches(p, m));
+        patchedLeafIds.has(m[m.length - 1].route.id);
       if (dataRouteMatcher.matchAllPartial) {
         if (!newPartialMatches || isPatched(newPartialMatches)) {
           newPartialMatches =
@@ -4249,7 +4250,9 @@ export function createRouter(init: RouterInit): Router {
         return { type: "success", matches: null };
       }
 
-      patchedMatches.push(newPartialMatches);
+      patchedLeafIds.add(
+        newPartialMatches[newPartialMatches.length - 1].route.id,
+      );
       partialMatches = newPartialMatches;
     }
   }

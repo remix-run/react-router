@@ -54,8 +54,10 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       v6Regex.update(routes);
       routePattern.update(routes);
 
-      expect(summarizeMatches(v6Regex.match(pathname))).toEqual(expected);
-      expect(summarizeMatches(routePattern.match(pathname))).toEqual(expected);
+      expect(summarizeMatches(v6Regex.match(pathname))).toStrictEqual(expected);
+      expect(summarizeMatches(routePattern.match(pathname))).toStrictEqual(
+        expected,
+      );
     }
 
     it("static segments rank above dynamic segments", () => {
@@ -236,6 +238,19 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         routeIds: ["files"],
         params: { p: "x", "*": "y" },
       });
+      assertSameBehavior(routes, "/x//", {
+        routeIds: ["files", "index"],
+        params: { p: "x", "*": "/" },
+      });
+      // The splat still ranks below a route without one
+      assertSameBehavior(
+        [
+          ...routes,
+          { path: ":q", id: "q", children: [{ index: true, id: "q-index" }] },
+        ],
+        "/x",
+        { routeIds: ["q", "q-index"], params: { q: "x" } },
+      );
     });
 
     it("matches an optional param before a suffix", () => {
@@ -249,8 +264,13 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       });
       assertSameBehavior(routes, "/sitemap/.xml", {
         routeIds: ["sitemap"],
-        params: {},
+        params: { lang: undefined },
       });
+      assertSameBehavior(
+        [...routes, { path: "/sitemap/.xml", id: "literal" }],
+        "/sitemap/.xml",
+        { routeIds: ["literal"], params: {} },
+      );
     });
 
     it("keeps param names route-pattern can't express", () => {
@@ -282,12 +302,38 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       });
     });
 
-    it("doesn't resolve encoded dot segments", () => {
+    it("matches encoded dot segments and backslashes as written", () => {
+      assertSameBehavior([{ path: "/:name?", id: "name" }], "/%2e", {
+        routeIds: ["name"],
+        params: { name: "." },
+      });
       assertSameBehavior(
         [{ path: "/:name?", id: "name" }],
         "/a/%2e%2e/b",
         null,
       );
+      assertSameBehavior([{ path: "/:name?/*", id: "name" }], "/a/%2e%2e/b", {
+        routeIds: ["name"],
+        params: { name: "a", "*": "../b" },
+      });
+      assertSameBehavior(
+        [
+          {
+            path: "/:name?",
+            id: "name",
+            children: [{ path: "child", id: "child" }],
+          },
+        ],
+        "/%5Cx/child",
+        null,
+      );
+    });
+
+    it("keeps empty segments within a route path", () => {
+      let routes: DataRouteObject[] = [{ path: "/a//b?", id: "a" }];
+
+      assertSameBehavior(routes, "/a//b", { routeIds: ["a"], params: {} });
+      assertSameBehavior(routes, "/a/b", null);
     });
 
     it("preserves absolute children under optional parents", () => {
@@ -309,6 +355,10 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       let routes: DataRouteObject[] = [{ path: "/users/:id", id: "user" }];
 
       assertSameBehavior(routes, "/USERS/123/", {
+        routeIds: ["user"],
+        params: { id: "123" },
+      });
+      assertSameBehavior(routes, "/users/123//", {
         routeIds: ["user"],
         params: { id: "123" },
       });

@@ -24,8 +24,14 @@ import type { DataRouteMatcher } from "./matcher";
 type OrderedBranch<RouteObjectType extends RouteObject = RouteObject> = {
   branch: RouteBranch<RouteObjectType>;
   order: number;
-  // Route param names by position: patterns name them `rr0`, `rr1`, …
-  paramNames: string[];
+  // Route params by position: patterns name them `rr0`, `rr1`, …
+  params: RouteParam[];
+};
+
+type RouteParam = {
+  name: string;
+  // An optional param before a suffix (`:lang?.xml`)
+  optional: boolean;
 };
 
 type RoutePatternBranchMatcher<
@@ -61,18 +67,21 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     let partialPatterns: [string, OrderedBranch<DataRouteObject>][] = [];
 
     branches.forEach((branch, order) => {
-      let lastMeta = branch.routesMeta[branch.routesMeta.length - 1];
-      let route = lastMeta.route;
-      // An index or other empty path under a splat only matches an empty splat
-      let path =
-        lastMeta.relativePath === ""
-          ? branch.path.replace(/\/?\*\/*$/, "")
-          : branch.path;
-      let { pattern, paramNames } = convertReactRouterPathToRoutePattern(path);
+      let route = branch.routesMeta[branch.routesMeta.length - 1].route;
+      // Join the route paths without collapsing empty segments within one
+      // (`/a//b`), like the default matcher matches each route's own path
+      let path = branch.routesMeta.reduce(
+        (parentPath, { relativePath }) =>
+          relativePath
+            ? `${parentPath.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`
+            : parentPath,
+        "",
+      );
+      let { pattern, params } = convertReactRouterPathToRoutePattern(path);
       validateRoutePatternSplat(path, pattern);
 
       let routePattern = addOptionalTrailingSlash(pattern);
-      let data = { branch, order, paramNames };
+      let data = { branch, order, params };
 
       // A layout with an index child only matches partially, since its index
       // branch matches the same paths (unless the layout ends in a splat)
@@ -110,19 +119,15 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
   matchAllPartial(
     locationArg: Partial<Location> | string,
   ): RouteMatch<string, DataRouteObject>[][] {
-    let result: RouteMatch<string, DataRouteObject>[][] = [];
+    // A route's ID identifies its whole chain
+    let result = new Map<string, RouteMatch<string, DataRouteObject>[]>();
     for (let matches of this.#matchAll(locationArg, true)) {
-      if (
-        !result.some(
-          (other) =>
-            other.length === matches.length &&
-            other.every((m, i) => m.route.id === matches[i].route.id),
-        )
-      ) {
-        result.push(matches);
+      let leafId = matches[matches.length - 1].route.id;
+      if (!result.has(leafId)) {
+        result.set(leafId, matches);
       }
     }
-    return result;
+    return [...result.values()];
   }
 
   // Every route chain matching the location, best match first
@@ -140,18 +145,15 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
 
     let decoded = decodePath(pathname);
     let url = new URL("http://reactrouter.local");
-    // Every route pattern accepts a trailing slash. Include one for trie lookup
-    // so a terminal splat can match an empty segment (e.g. /files for files/*).
+    // Every route pattern accepts one trailing slash. Look up the pathname with
+    // exactly one, so a terminal splat can match an empty segment (/files for
+    // files/*) and extra trailing slashes match like the default matcher.
     // Reconstruct matches below using the original pathname and params.
-    let urlPathname = (
-      pathname.endsWith("/") ? pathname : `${pathname}/`
-    ).replace(/\\/g, "%5C");
-    url.pathname = urlPathname;
-    // `URL` resolves dot segments (`/a/%2e%2e/b` -> `/b`), which would match
-    // different segments than the ones we split the pathname into below
-    if (url.pathname.split("/").length !== urlPathname.split("/").length) {
-      return;
-    }
+    // Setting `url.pathname` would resolve dot segments (`/a/%2e%2e/b` -> `/b`)
+    // and turn `\` into `/`, so the trie reads the pathname as given instead.
+    Object.defineProperty(url, "pathname", {
+      value: pathname.replace(/\/*$/, "/"),
+    });
     invariant(
       this.#state,
       "Route pattern routes must be initialized before matching.",
@@ -173,7 +175,7 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     for (let match of prioritizeValidatedMatches(matches)) {
       let routeMatches = convertRoutePatternMatchToRouteMatches(match, decoded);
 
-      if (validateRouteMatchParams(routeMatches)) {
+      if (routeMatches && validateRouteMatchParams(routeMatches)) {
         yield routeMatches;
       }
     }
@@ -315,7 +317,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
 
 function convertReactRouterPathToRoutePattern(path: string): {
   pattern: string;
-  paramNames: string[];
+  params: RouteParam[];
 } {
   warning(
     path === "*" || !path.endsWith("*") || path.endsWith("/*"),
@@ -331,7 +333,7 @@ function convertReactRouterPathToRoutePattern(path: string): {
 
   // React Router param names can contain characters route-pattern names can't
   // (`:user-id`), so patterns use positional names
-  let paramNames: string[] = [];
+  let params: RouteParam[] = [];
   let pattern = path
     .replace(/^\/*/, "/")
     .split("/")
@@ -346,14 +348,14 @@ function convertReactRouterPathToRoutePattern(path: string): {
       }
 
       let [, paramName, optional, suffix] = paramMatch;
-      let param = `:rr${paramNames.push(paramName) - 1}`;
+      let param = `:rr${params.push({ name: paramName, optional: !!optional }) - 1}`;
       // A whole optional segment is expanded into variants, but an optional
       // param before a suffix (`:lang?.xml`) stays optional within the segment
       return `${optional ? `(${param})` : param}${escapeRoutePatternLiteral(suffix)}`;
     })
     .join("/");
 
-  return { pattern, paramNames };
+  return { pattern, params };
 }
 
 function escapeRoutePatternLiteral(value: string): string {
@@ -384,9 +386,19 @@ function prioritizeValidatedMatches<
     (a, b) =>
       descending(a, b) ||
       Number(hasParamValidators(b)) - Number(hasParamValidators(a)) ||
+      // A literal `.xml` ranks above `:lang?.xml` without its param
+      countMissingOptionalParams(a) - countMissingOptionalParams(b) ||
       Number(isIndexMatch(b)) - Number(isIndexMatch(a)) ||
       a.data.order - b.data.order,
   );
+}
+
+function countMissingOptionalParams<
+  RouteObjectType extends RouteObject = RouteObject,
+>(match: Match<string, OrderedBranch<RouteObjectType>>): number {
+  return match.data.params.filter(
+    (param, i) => param.optional && match.params[`rr${i}`] === undefined,
+  ).length;
 }
 
 function isIndexMatch<RouteObjectType extends RouteObject = RouteObject>(
@@ -415,30 +427,32 @@ function convertRoutePatternMatchToRouteMatches<
 >(
   match: Match<string, OrderedBranch<RouteObjectType>>,
   pathname: string,
-): RouteMatch<string, RouteObjectType>[] {
-  let { branch, paramNames } = match.data;
-  let { routesMeta } = branch;
+): RouteMatch<string, RouteObjectType>[] | null {
+  let { routesMeta } = match.data.branch;
   let isPartial = Boolean(match.params.__rr_partial);
-  let params: Record<string, string> = {};
-  paramNames.forEach((name, i) => {
+  let params: Record<string, string | undefined> = {};
+  match.data.params.forEach(({ name, optional }, i) => {
     let value = match.params[`rr${i}`];
-    if (value !== undefined) {
-      params[name] = decodeEncodedSlashes(value);
+    // Like the default matcher, a missing `:lang?.xml` param is still a key
+    if (value !== undefined || optional) {
+      params[name] = value === undefined ? value : decodeEncodedSlashes(value);
     }
   });
 
   let matches: RouteMatch<string, RouteObjectType>[] = [];
   let matchedPathname = "/";
-  routesMeta.forEach((meta, i) => {
+  for (let i = 0; i < routesMeta.length; i++) {
+    let meta = routesMeta[i];
+    let isLast = i === routesMeta.length - 1;
     let remaining =
       matchedPathname === "/"
         ? pathname
         : pathname.slice(matchedPathname.length) || "/";
     // `files*` is the legacy form of `files/*`
-    let segments = meta.relativePath
+    let path = meta.relativePath
       .replace(/([^/])\*$/, "$1/*")
-      .split("/")
-      .filter(Boolean);
+      .replace(/^\/+|\/+$/g, "");
+    let segments = path ? path.split("/") : [];
     let isSplat = segments[segments.length - 1] === "*";
     if (isSplat) segments.pop();
     let prefix = remaining
@@ -450,9 +464,14 @@ function convertRoutePatternMatchToRouteMatches<
 
     if (isSplat) {
       let rest = remaining.slice(prefix.length);
+      // Routes below a splat have no path, so they only match when nothing
+      // but slashes is left
+      if (!isLast && /[^/]/.test(rest)) {
+        return null;
+      }
       params["*"] = decodeEncodedSlashes(rest.length > 1 ? rest.slice(1) : "");
       local = remaining;
-    } else if (i === routesMeta.length - 1 && !isPartial) {
+    } else if (isLast && !isPartial) {
       local = remaining;
     }
 
@@ -463,10 +482,16 @@ function convertRoutePatternMatchToRouteMatches<
       route: meta.route,
     });
 
-    if (base !== "/") {
+    if (!isLast && base !== "/") {
       matchedPathname = joinPaths([matchedPathname, base]);
+      // `joinPaths` collapses `//` and `\\`, so a child can't continue from
+      // where this route's matched path ends (the default matcher doesn't
+      // match either)
+      if (!pathname.startsWith(matchedPathname)) {
+        return null;
+      }
     }
-  });
+  }
 
   return matches;
 }
