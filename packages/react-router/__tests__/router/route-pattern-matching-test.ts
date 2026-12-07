@@ -561,6 +561,31 @@ describe("unstable route-pattern matching", () => {
     }
   });
 
+  it("patches each partially matching branch once during route discovery", async () => {
+    let calls: string[][] = [];
+    let router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/acme", id: "acme" },
+        { path: "/:org/projects/:project", id: "project" },
+      ],
+      future: routePatternFuture,
+      patchRoutesOnNavigation({ matches }) {
+        calls.push(matches.map((m) => m.route.id));
+      },
+    });
+
+    try {
+      await router.navigate("/acme/projects/website/issues");
+      expect(calls).toEqual([["acme"], ["project"]]);
+      expect(Object.values(router.state.errors ?? {})).toEqual([
+        expect.objectContaining({ status: 404 }),
+      ]);
+    } finally {
+      router.dispose();
+    }
+  });
+
   it("uses unstable_validateParams to continue to the next matching route", () => {
     let router = createMemoryRouter(
       [

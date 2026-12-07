@@ -24,6 +24,8 @@ import type { DataRouteMatcher } from "./matcher";
 type OrderedBranch<RouteObjectType extends RouteObject = RouteObject> = {
   branch: RouteBranch<RouteObjectType>;
   order: number;
+  // Route param names by position: patterns name them `rr0`, `rr1`, …
+  paramNames: string[];
 };
 
 type RoutePatternBranchMatcher<
@@ -59,16 +61,26 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     let partialPatterns: [string, OrderedBranch<DataRouteObject>][] = [];
 
     branches.forEach((branch, order) => {
-      let routePattern = convertReactRouterPathToRoutePattern(branch.path);
-      validateRoutePatternSplat(branch.path, routePattern);
+      let lastMeta = branch.routesMeta[branch.routesMeta.length - 1];
+      let route = lastMeta.route;
+      // An index or other empty path under a splat only matches an empty splat
+      let path =
+        lastMeta.relativePath === ""
+          ? branch.path.replace(/\/?\*\/*$/, "")
+          : branch.path;
+      let { pattern, paramNames } = convertReactRouterPathToRoutePattern(path);
+      validateRoutePatternSplat(path, pattern);
 
-      routePattern = addOptionalTrailingSlash(routePattern);
-      let route = branch.routesMeta[branch.routesMeta.length - 1].route;
+      let routePattern = addOptionalTrailingSlash(pattern);
+      let data = { branch, order, paramNames };
 
       // A layout with an index child only matches partially, since its index
-      // branch matches the same paths
-      if (!route.children?.some((child) => child.index)) {
-        matcher.add(routePattern, { branch, order });
+      // branch matches the same paths (unless the layout ends in a splat)
+      if (
+        !route.children?.some((child) => child.index) ||
+        pattern.endsWith("*__rr_splat")
+      ) {
+        matcher.add(routePattern, data);
       }
 
       if (!route.index) {
@@ -76,7 +88,7 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
           routePattern === "/"
             ? `/*__rr_partial`
             : `${routePattern}(/*__rr_partial)`,
-          { branch, order },
+          data,
         ]);
       }
     });
@@ -131,7 +143,15 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     // Every route pattern accepts a trailing slash. Include one for trie lookup
     // so a terminal splat can match an empty segment (e.g. /files for files/*).
     // Reconstruct matches below using the original pathname and params.
-    url.pathname = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    let urlPathname = (
+      pathname.endsWith("/") ? pathname : `${pathname}/`
+    ).replace(/\\/g, "%5C");
+    url.pathname = urlPathname;
+    // `URL` resolves dot segments (`/a/%2e%2e/b` -> `/b`), which would match
+    // different segments than the ones we split the pathname into below
+    if (url.pathname.split("/").length !== urlPathname.split("/").length) {
+      return;
+    }
     invariant(
       this.#state,
       "Route pattern routes must be initialized before matching.",
@@ -230,10 +250,13 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         "`future.unstable_routePatternMatching`.",
     );
 
-    let variants = explodeOptionalSegments(route.path || "");
-    let hasOptionalSegments = variants.length > 1;
+    let hasOptionalSegments = route.path?.includes("?") === true;
+    let variants = hasOptionalSegments
+      ? explodeOptionalSegments(route.path!)
+      : [route.path || ""];
     // An absolute variant that doesn't extend the parent path is dropped when
-    // another variant (or the parent's) can still match, and throws otherwise
+    // another variant (or the parent's) can still match, and throws otherwise.
+    // Like the default matcher, children inherit this.
     let discardInvalid =
       hasParentOptionalSegments ||
       (hasOptionalSegments &&
@@ -277,7 +300,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
           branches,
           routesMeta,
           path,
-          hasParentOptionalSegments || hasOptionalSegments,
+          discardInvalid,
         );
       }
 
@@ -290,7 +313,10 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   return branches;
 }
 
-function convertReactRouterPathToRoutePattern(path: string): string {
+function convertReactRouterPathToRoutePattern(path: string): {
+  pattern: string;
+  paramNames: string[];
+} {
   warning(
     path === "*" || !path.endsWith("*") || path.endsWith("/*"),
     `Route path "${path}" will be treated as if it were ` +
@@ -303,25 +329,31 @@ function convertReactRouterPathToRoutePattern(path: string): string {
     path = path.replace(/\*$/, "/*");
   }
 
-  return path
+  // React Router param names can contain characters route-pattern names can't
+  // (`:user-id`), so patterns use positional names
+  let paramNames: string[] = [];
+  let pattern = path
     .replace(/^\/*/, "/")
     .split("/")
-    .map(convertRouteSegment)
+    .map((segment) => {
+      if (segment === "*") {
+        return "*__rr_splat";
+      }
+
+      let paramMatch = segment.match(/^:([\w-]+)(\?)?(.*)$/);
+      if (!paramMatch) {
+        return escapeRoutePatternLiteral(segment);
+      }
+
+      let [, paramName, optional, suffix] = paramMatch;
+      let param = `:rr${paramNames.push(paramName) - 1}`;
+      // A whole optional segment is expanded into variants, but an optional
+      // param before a suffix (`:lang?.xml`) stays optional within the segment
+      return `${optional ? `(${param})` : param}${escapeRoutePatternLiteral(suffix)}`;
+    })
     .join("/");
-}
 
-function convertRouteSegment(segment: string): string {
-  if (segment === "*") {
-    return "*__rr_splat";
-  }
-
-  let paramMatch = segment.match(/^:([\w-]+)(.*)$/);
-  if (paramMatch) {
-    let [, paramName, suffix] = paramMatch;
-    return `:${paramName}${escapeRoutePatternLiteral(suffix)}`;
-  }
-
-  return escapeRoutePatternLiteral(segment);
+  return { pattern, paramNames };
 }
 
 function escapeRoutePatternLiteral(value: string): string {
@@ -352,8 +384,16 @@ function prioritizeValidatedMatches<
     (a, b) =>
       descending(a, b) ||
       Number(hasParamValidators(b)) - Number(hasParamValidators(a)) ||
+      Number(isIndexMatch(b)) - Number(isIndexMatch(a)) ||
       a.data.order - b.data.order,
   );
+}
+
+function isIndexMatch<RouteObjectType extends RouteObject = RouteObject>(
+  match: Match<string, OrderedBranch<RouteObjectType>>,
+): boolean {
+  let { routesMeta } = match.data.branch;
+  return routesMeta[routesMeta.length - 1].route.index === true;
 }
 
 function hasParamValidators<RouteObjectType extends RouteObject = RouteObject>(
@@ -376,14 +416,16 @@ function convertRoutePatternMatchToRouteMatches<
   match: Match<string, OrderedBranch<RouteObjectType>>,
   pathname: string,
 ): RouteMatch<string, RouteObjectType>[] {
-  let { routesMeta } = match.data.branch;
+  let { branch, paramNames } = match.data;
+  let { routesMeta } = branch;
   let isPartial = Boolean(match.params.__rr_partial);
   let params: Record<string, string> = {};
-  for (let [key, value] of Object.entries(match.params)) {
-    if (value !== undefined && key !== "__rr_splat" && key !== "__rr_partial") {
-      params[key] = value;
+  paramNames.forEach((name, i) => {
+    let value = match.params[`rr${i}`];
+    if (value !== undefined) {
+      params[name] = decodeEncodedSlashes(value);
     }
-  }
+  });
 
   let matches: RouteMatch<string, RouteObjectType>[] = [];
   let matchedPathname = "/";
@@ -408,7 +450,7 @@ function convertRoutePatternMatchToRouteMatches<
 
     if (isSplat) {
       let rest = remaining.slice(prefix.length);
-      params["*"] = rest.length > 1 ? rest.slice(1) : "";
+      params["*"] = decodeEncodedSlashes(rest.length > 1 ? rest.slice(1) : "");
       local = remaining;
     } else if (i === routesMeta.length - 1 && !isPartial) {
       local = remaining;
@@ -427,4 +469,10 @@ function convertRoutePatternMatchToRouteMatches<
   });
 
   return matches;
+}
+
+// `decodePath` keeps encoded slashes as `%2F` so they don't split segments;
+// param values get them back as `/`, like the default matcher's
+function decodeEncodedSlashes(value: string): string {
+  return value.replace(/%2F/g, "/");
 }

@@ -4224,24 +4224,29 @@ export function createRouter(init: RouterInit): Router {
         newPartialMatches = dataRouteMatcher.match(pathname, true);
       }
 
-      // Avoid loops if the second pass results in the same partial matches
-      if (
-        !newPartialMatches ||
+      // When the matcher can list every partially matching branch, patch each
+      // one at most once: the best partial match can be in a different branch
+      // than the route we're looking for (`/acme` instead of
+      // `/:org/projects/:project` for `/acme/projects/web/issues`)
+      let isPatched = (m: DataRouteMatch[]) =>
+        patchedMatches.some((p) => compareMatches(p, m));
+      if (dataRouteMatcher.matchAllPartial) {
+        if (!newPartialMatches || isPatched(newPartialMatches)) {
+          newPartialMatches =
+            dataRouteMatcher
+              .matchAllPartial(pathname)
+              .find((m) => !isPatched(m)) ?? null;
+        }
+      } else if (
+        newPartialMatches &&
         compareMatches(partialMatches, newPartialMatches)
       ) {
-        // The best partial match can be in a different branch than the route
-        // we're looking for (`/acme` instead of `/:org/projects/:project` for
-        // `/acme/projects/web/issues`), so try the next partially matching
-        // branch when the matcher can list them
-        newPartialMatches =
-          dataRouteMatcher
-            .matchAllPartial?.(pathname)
-            .find((m) => !patchedMatches.some((p) => compareMatches(p, m))) ??
-          null;
+        newPartialMatches = null;
+      }
 
-        if (!newPartialMatches) {
-          return { type: "success", matches: null };
-        }
+      // Avoid loops if the second pass results in the same partial matches
+      if (!newPartialMatches) {
+        return { type: "success", matches: null };
       }
 
       patchedMatches.push(newPartialMatches);

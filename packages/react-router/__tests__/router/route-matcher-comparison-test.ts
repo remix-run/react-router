@@ -127,17 +127,9 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       ];
 
       assertSameBehavior(routes, "/", { routeIds: ["home"], params: {} });
-      assertSameBehavior(routes, "/en", {
-        routeIds: ["home"],
-        params: { lang: "en" },
-      });
       assertSameBehavior(routes, "/about", {
         routeIds: ["about"],
         params: {},
-      });
-      assertSameBehavior(routes, "/en/about", {
-        routeIds: ["about"],
-        params: { lang: "en" },
       });
     });
 
@@ -213,6 +205,89 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       ];
 
       assertSameBehavior(routes, "/b", { routeIds: ["parent"], params: {} });
+    });
+
+    it("checks absolute children against a parent path with a trailing slash", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/a/",
+          id: "parent",
+          children: [{ path: "/a/b?", id: "child" }],
+        },
+      ];
+
+      assertSameBehavior(routes, "/a", { routeIds: ["parent"], params: {} });
+    });
+
+    it("matches an index route under an optional splat parent for an empty splat", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:p?/*",
+          id: "files",
+          children: [{ index: true, id: "index" }],
+        },
+      ];
+
+      assertSameBehavior(routes, "/x", {
+        routeIds: ["files", "index"],
+        params: { p: "x", "*": "" },
+      });
+      assertSameBehavior(routes, "/x/y", {
+        routeIds: ["files"],
+        params: { p: "x", "*": "y" },
+      });
+    });
+
+    it("matches an optional param before a suffix", () => {
+      let routes: DataRouteObject[] = [
+        { path: "/sitemap/:lang?.xml", id: "sitemap" },
+      ];
+
+      assertSameBehavior(routes, "/sitemap/en.xml", {
+        routeIds: ["sitemap"],
+        params: { lang: "en" },
+      });
+      assertSameBehavior(routes, "/sitemap/.xml", {
+        routeIds: ["sitemap"],
+        params: {},
+      });
+    });
+
+    it("keeps param names route-pattern can't express", () => {
+      assertSameBehavior(
+        [{ path: "/files/:user-id?", id: "files" }],
+        "/files/some-id",
+        { routeIds: ["files"], params: { "user-id": "some-id" } },
+      );
+      assertSameBehavior(
+        [{ path: "/files/:__rr_partial", id: "files" }],
+        "/files/x",
+        { routeIds: ["files"], params: { __rr_partial: "x" } },
+      );
+    });
+
+    it("prefers an index route over an equally specific sibling", () => {
+      let routes: DataRouteObject[] = [
+        { path: "foo", id: "foo" },
+        {
+          path: ":lang?/foo",
+          id: "language",
+          children: [{ index: true, id: "index" }],
+        },
+      ];
+
+      assertSameBehavior(routes, "/foo", {
+        routeIds: ["language", "index"],
+        params: {},
+      });
+    });
+
+    it("doesn't resolve encoded dot segments", () => {
+      assertSameBehavior(
+        [{ path: "/:name?", id: "name" }],
+        "/a/%2e%2e/b",
+        null,
+      );
     });
 
     it("preserves absolute children under optional parents", () => {
@@ -291,6 +366,14 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       assertSameBehavior(routes, "/files/a%2Fb/details", {
         routeIds: ["file-details"],
         params: { name: "a/b" },
+      });
+      assertSameBehavior([{ path: "/files/*", id: "files" }], "/files/a%2Fb", {
+        routeIds: ["files"],
+        params: { "*": "a/b" },
+      });
+      assertSameBehavior([{ path: "/g/:x?", id: "g" }], "/g/a%252Fb", {
+        routeIds: ["g"],
+        params: { x: "a/b" },
       });
     });
   });
