@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "../../lib/router/history";
 import { IDLE_NAVIGATION, createRouter } from "../../lib/router/router";
-import { ErrorResponseImpl, redirect } from "../../lib/router/utils";
+import { ErrorResponseImpl, data, redirect } from "../../lib/router/utils";
 import type { ShouldRevalidateFunctionArgs } from "../../lib/router/utils";
 import { urlMatch } from "./utils/custom-matchers";
 import { cleanup, getFetcherData, setup } from "./utils/data-router-setup";
@@ -783,6 +783,68 @@ describe("shouldRevalidate", () => {
     router.dispose();
   });
 
+  it.each(["loader", "fetcher"])(
+    "includes fetcher submissions through consecutive %s redirects",
+    async (redirectFrom) => {
+      let count = 0;
+      let shouldRevalidate = jest.fn(
+        ({
+          formMethod,
+          defaultShouldRevalidate,
+        }: ShouldRevalidateFunctionArgs) =>
+          !formMethod || formMethod === "GET" ? false : defaultShouldRevalidate,
+      );
+      let fetcherLoads = 0;
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/foo"] }),
+        routes: [
+          {
+            id: "layout",
+            loader: () => ++count,
+            shouldRevalidate,
+            children: [
+              { path: "/foo", id: "foo", action: () => redirect("/bar") },
+              {
+                path: "/bar",
+                id: "bar",
+                loader: () =>
+                  redirectFrom === "loader" ? redirect("/baz") : "BAR",
+              },
+              { path: "/baz", id: "baz" },
+              {
+                path: "/fetch",
+                id: "fetch",
+                loader: () => (++fetcherLoads > 1 ? redirect("/baz") : "FETCH"),
+              },
+            ],
+          },
+        ],
+      });
+      router.initialize();
+      await tick();
+      expect(router.state.loaderData.layout).toBe(1);
+
+      if (redirectFrom === "fetcher") {
+        router.fetch("load", "layout", "/fetch");
+        await tick();
+      }
+
+      router.fetch("submit", "layout", "/foo", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await tick();
+
+      expect(router.state.location.pathname).toBe("/baz");
+      expect(
+        shouldRevalidate.mock.calls.map(([arg]) => arg.formMethod),
+      ).toEqual(["POST", "POST"]);
+      expect(router.state.loaderData.layout).toBe(3);
+
+      router.dispose();
+    },
+  );
+
   it("preserves non-revalidated loaderData on navigations", async () => {
     let count = 0;
     let history = createMemoryHistory();
@@ -1167,6 +1229,80 @@ describe("shouldRevalidate", () => {
       actionData: null,
       errors: { index: new ErrorResponseImpl(500, "", "ERROR 500") },
     });
+
+    router.dispose();
+  });
+
+  it("does not revalidate after actions throwing 4xx/5xx data() with flag", async () => {
+    let count = -1;
+    let statuses = [400, 500];
+    let rootLoader = jest.fn(() => "ROOT " + count);
+    let actionStatuses: Array<number | undefined> = [];
+
+    let history = createMemoryHistory();
+    let router = createRouter({
+      history,
+      routes: [
+        {
+          id: "root",
+          path: "/",
+          loader: async () => rootLoader(),
+          shouldRevalidate: ({ actionStatus, defaultShouldRevalidate }) => {
+            actionStatuses.push(actionStatus);
+            return defaultShouldRevalidate;
+          },
+          children: [
+            {
+              id: "index",
+              index: true,
+              ErrorBoundary: () => null,
+              action: () => {
+                throw data("ERROR", { status: statuses[++count] });
+              },
+            },
+          ],
+        },
+      ],
+      hydrationData: {
+        loaderData: {
+          root: "ROOT",
+        },
+      },
+    });
+    router.initialize();
+
+    router.navigate("/?index", {
+      formMethod: "post",
+      formData: createFormData({ gosh: "dang" }),
+    });
+    await tick();
+    expect(rootLoader.mock.calls.length).toBe(0);
+    expect(router.state).toMatchObject({
+      location: { pathname: "/" },
+      navigation: { state: "idle" },
+      loaderData: { root: "ROOT" },
+      actionData: null,
+      errors: {
+        index: expect.objectContaining({ status: 400, data: "ERROR" }),
+      },
+    });
+
+    router.navigate("/?index", {
+      formMethod: "post",
+      formData: createFormData({ gosh: "dang" }),
+    });
+    await tick();
+    expect(rootLoader.mock.calls.length).toBe(0);
+    expect(router.state).toMatchObject({
+      location: { pathname: "/" },
+      navigation: { state: "idle" },
+      loaderData: { root: "ROOT" },
+      actionData: null,
+      errors: {
+        index: expect.objectContaining({ status: 500, data: "ERROR" }),
+      },
+    });
+    expect(actionStatuses).toEqual([400, 500]);
 
     router.dispose();
   });

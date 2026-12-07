@@ -2,6 +2,7 @@ import * as React from "react";
 import type { Equal, Expect } from "../types/utils";
 import type { Action as NavigationType, Location, Path, To } from "./history";
 import { invariant, parsePath, warning } from "./history";
+import { validateDocumentNavigationTarget } from "./navigation";
 import {
   ABSOLUTE_URL_REGEX,
   normalizeProtocolRelativeUrl,
@@ -717,7 +718,7 @@ export type BaseRouteObject = {
   action?: ActionFunction | boolean;
   /**
    * The route shouldRevalidate function.
-   * See [`shouldRevalidate`](../../start/data/route-object#shouldRevalidate).
+   * See [`shouldRevalidate`](../../start/data/route-object#shouldrevalidate).
    */
   shouldRevalidate?: ShouldRevalidateFunction;
   /**
@@ -1243,10 +1244,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     };
 
     if (meta.relativePath.startsWith("/")) {
-      if (
-        !meta.relativePath.startsWith(parentPath) &&
-        hasParentOptionalSegments
-      ) {
+      let isValid = isAbsoluteChildPath(meta.relativePath, parentPath);
+      if (!isValid && hasParentOptionalSegments) {
         // If we're inside of a parent route that has optional segments, we don't
         // want to throw a hard error here because due to the route exploding
         // approach, some of the routes won't match by design and we can just
@@ -1255,7 +1254,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         return;
       }
       invariant(
-        meta.relativePath.startsWith(parentPath),
+        isValid,
         `Absolute route path "${meta.relativePath}" nested under path ` +
           `"${parentPath}" is not valid. An absolute child route path ` +
           `must start with the combined path of all its parent routes.`,
@@ -1316,13 +1315,35 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
     } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, true, exploded);
+      let paths = explodeOptionalSegments(route.path);
+      // Invalid absolute variants are discarded. When the parent routes have no
+      // optional segments and no variant fits the parent path, the first one
+      // throws instead.
+      let discardInvalid =
+        _hasParentOptionalSegments ||
+        !route.path.startsWith("/") ||
+        paths.some((path) => isAbsoluteChildPath(path, parentPath));
+      for (let exploded of paths) {
+        flattenRoute(route, index, discardInvalid, exploded);
       }
     }
   });
 
   return branches;
+}
+
+// An absolute child path must start with its parent path at a segment
+// boundary, so `/users` is not a child of `/user`. `/files*` is the legacy
+// form of `/files/*`.
+function isAbsoluteChildPath(path: string, parentPath: string) {
+  let rest = path.slice(parentPath.length);
+  return (
+    path.startsWith(parentPath) &&
+    (parentPath.endsWith("/") ||
+      rest === "" ||
+      rest === "*" ||
+      rest.startsWith("/"))
+  );
 }
 
 /*
@@ -1574,13 +1595,14 @@ export function encodePathParam(value: string): string {
 /**
  * Returns a path with params interpolated.
  *
- * Param values are percent-encoded for use in a path segment: characters that
- * would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
+ * Named param values are percent-encoded for use in a path segment: characters
+ * that would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
  * are escaped, while characters that RFC 3986 allows literally in a path
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
- * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators.
+ * delimiters and must be escaped. Splat (`*`) values are interpolated without
+ * per-segment encoding. Leading URL separators and schemes are handled so
+ * interpolated values remain paths.
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -1644,7 +1666,14 @@ export function generatePath<Path extends string>(
     // Remove empty segments
     .filter((segment) => !!segment);
 
-  return prefix + segments.join("/");
+  // Leading separators must not produce a protocol-relative URL.
+  let result = (prefix + segments.join("/")).replace(/^[\\/]{2,}/, "/");
+  if (!prefix && (path.startsWith(":") || path === "*")) {
+    // Escape a leading URL scheme introduced by a relative pattern's params.
+    result = result.replace(/^([a-z][a-z0-9+.-]*):/i, "$1%3A");
+  }
+  validateDocumentNavigationTarget(result);
+  return result;
 }
 
 /**
@@ -1694,9 +1723,13 @@ export type Mutable<T> = {
   -readonly [P in keyof T]: T[P];
 };
 
+const MAX_OPTIONAL_PATH_SEGMENTS = 12;
+
 /**
  * Performs pattern matching on a URL pathname and returns information about
  * the match.
+ *
+ * Throws if the pattern contains more than 12 optional (`?`) markers.
  *
  * @public
  * @category Utils
@@ -1716,8 +1749,22 @@ export function matchPath<Path extends string>(
     pattern = { path: pattern, caseSensitive: false, end: true };
   }
 
+  let { path } = pattern;
+  let optionalSegments = 0;
+  for (
+    let index = path.indexOf("?");
+    index !== -1;
+    index = path.indexOf("?", index + 1)
+  ) {
+    if (++optionalSegments > MAX_OPTIONAL_PATH_SEGMENTS) {
+      throw new Error(
+        `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
+      );
+    }
+  }
+
   let [matcher, compiledParams] = compilePath(
-    pattern.path,
+    path,
     pattern.caseSensitive,
     pattern.end,
   );
@@ -2212,15 +2259,18 @@ export type RedirectFunction = (
  * header.
  */
 export const redirect: RedirectFunction = (url, init = 302) => {
+  validateDocumentNavigationTarget(url);
   let responseInit = init;
   if (typeof responseInit === "number") {
     responseInit = { status: responseInit };
-  } else if (typeof responseInit.status === "undefined") {
-    responseInit.status = 302;
   }
 
   let headers = new Headers(responseInit.headers);
   headers.set("Location", url);
+
+  if (typeof responseInit.status === "undefined") {
+    responseInit = { ...responseInit, status: 302 };
+  }
 
   return new Response(null, { ...responseInit, headers });
 };

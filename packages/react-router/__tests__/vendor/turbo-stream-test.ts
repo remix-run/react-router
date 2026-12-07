@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
 import { decode, encode } from "../../vendor/turbo-stream-v2/turbo-stream";
 import {
   Deferred,
@@ -705,6 +709,50 @@ test("should allow many nested promises without a memory leak", async () => {
   await decoded.done;
 });
 
+test.each(["immediately", "after the first chunk"])(
+  "should handle nested deferred rejections when cancelled %s",
+  async (when) => {
+    const outer = new Deferred();
+    const inner = new Deferred();
+    const onComplete = jest.fn();
+    const stream = encode({ outer: outer.promise }, { onComplete });
+
+    if (when === "after the first chunk") {
+      const reader = stream.getReader();
+      await reader.read();
+      reader.releaseLock();
+    }
+    await stream.cancel();
+
+    outer.resolve({ inner: inner.promise });
+    // Let the encoder discover the nested promise before it rejects.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    inner.reject(new Error("Nested deferred rejection"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("should finish cancelled deferred encoding when aborted", async () => {
+  const abortController = new AbortController();
+  const onComplete = jest.fn();
+  const stream = encode(new Deferred().promise, {
+    signal: abortController.signal,
+    onComplete,
+  });
+  const reader = stream.getReader();
+  await reader.read();
+  await reader.cancel();
+  reader.releaseLock();
+
+  expect(onComplete).not.toHaveBeenCalled();
+  abortController.abort(new Error("Server Timeout"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(onComplete).toHaveBeenCalledTimes(1);
+});
+
 test("should encode large payload", async () => {
   const input = createDeeplyNestedObject();
   await readStreamToString(encode(input));
@@ -733,6 +781,54 @@ test("should encode and decode large payload and yield the event loop", async ()
   expect(currentDecoded).toBeNull();
 
   await decoded.done;
+});
+
+describe("decoder completion errors", () => {
+  const failures = [
+    ["TypeError", { name: "TypeError", message: "network error" }],
+    ["AbortError", { name: "AbortError", message: "stream aborted" }],
+    [
+      "unknown",
+      { name: "Error", message: "Deferred ID 999 not found in stream" },
+    ],
+    ["parse", { name: "SyntaxError", message: "" }],
+  ] as const;
+
+  test.each(failures)(
+    "handles ignored completion after %s",
+    async (failure) => {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL("./turbo-stream-rejection.cjs", import.meta.url)),
+        failure,
+        "ignored",
+      ]);
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toEqual({
+        hasDeferred: true,
+        done: "ignored",
+        deferred: "ignored",
+        unhandled: [],
+      });
+    },
+  );
+
+  test.each(failures)(
+    "rejects observed completion and deferred value after %s",
+    async (failure, error) => {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL("./turbo-stream-rejection.cjs", import.meta.url)),
+        failure,
+        "observed",
+      ]);
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toEqual({
+        hasDeferred: true,
+        done: error,
+        deferred: error,
+        unhandled: [],
+      });
+    },
+  );
 });
 
 type Nested = { value: number; next: Nested | null };
