@@ -3294,6 +3294,319 @@ function testDomRouter(
       );
     });
 
+    describe("mask", () => {
+      it("writes an absolute mask including the basename to the address bar", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let location = useLocation();
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <pre data-testid="mask">
+                      {location.mask ? location.mask.pathname : "none"}
+                    </pre>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        let link = screen.getByText("Open");
+        expect(link.getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app/images/1" : "/app/images/1",
+        );
+
+        fireEvent.click(link);
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(router.state.location.pathname).toBe("/app/gallery");
+        expect(router.state.location.search).toBe("?image=1");
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        expect(screen.getByTestId("mask").textContent).toBe("/images/1");
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("resolves a relative mask the same way as the Link href", async () => {
+        let testWindow = getWindow("/app/gallery/all");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery/all?image=1" mask="images/1">
+                      Open
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery/all", Component: () => <h1>Gallery All</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        let link = screen.getByText("Open");
+        expect(link.getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app/images/1" : "/app/images/1",
+        );
+
+        fireEvent.click(link);
+        await waitFor(() =>
+          expect(screen.getByText("Gallery All")).toBeDefined(),
+        );
+        expect(router.state.location.pathname).toBe("/app/gallery/all");
+        expect(router.state.location.search).toBe("?image=1");
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("applies basename and relative resolution for useNavigate masks", async () => {
+        let testWindow = getWindow("/app/gallery/all");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let navigate = useNavigate();
+                return (
+                  <div>
+                    <button
+                      onClick={() =>
+                        navigate("/gallery/all?image=1", {
+                          mask: "images/1",
+                        })
+                      }
+                    >
+                      Open
+                    </button>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery/all", Component: () => <h1>Gallery All</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(screen.getByText("Gallery All")).toBeDefined(),
+        );
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("strips the basename from a mask restored by a back/forward navigation", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let location = useLocation();
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <Link to="/gallery?image=2" mask="?image=2">
+                      Next
+                    </Link>
+                    <pre data-testid="mask">
+                      {location.mask ? location.mask.pathname : "none"}
+                    </pre>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+                { path: "about", Component: () => <h1>About</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(screen.getByTestId("mask").textContent).toBe("/images/1"),
+        );
+        await act(() => router.navigate("/about"));
+        await waitFor(() => expect(screen.getByText("About")).toBeDefined());
+        expect(screen.getByTestId("mask").textContent).toBe("none");
+
+        // POP restores the mask from window.location, which includes the basename
+        await act(() => router.navigate(-1));
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(router.state.location.mask?.pathname).toBe("/app/images/1");
+        expect(screen.getByTestId("mask").textContent).toBe("/images/1");
+        expect(screen.getByText("Next").getAttribute("href")).toBe(
+          name === "<DataHashRouter>"
+            ? "#/app/images/1?image=2"
+            : "/app/images/1?image=2",
+        );
+
+        fireEvent.click(screen.getByText("Next"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=2"),
+        );
+        assertLocation(testWindow, "/app/images/1", "?image=2");
+      });
+
+      it("resolves from a restored mask outside the basename like the Link href", async () => {
+        // A history entry whose mask was written without the basename
+        let testWindow = getWindow("/images/1");
+        testWindow.history.replaceState(
+          {
+            usr: null,
+            key: "masked",
+            idx: 0,
+            masked: { pathname: "/app/gallery", search: "", hash: "" },
+          },
+          "",
+          name === "<DataHashRouter>" ? "#/images/1" : "/images/1",
+        );
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery?image=2" mask="?image=2">
+                      Next
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(screen.getByText("Next").getAttribute("href")).toBe(
+          name === "<DataHashRouter>"
+            ? "#/app/images/1?image=2"
+            : "/app/images/1?image=2",
+        );
+
+        fireEvent.click(screen.getByText("Next"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=2"),
+        );
+        assertLocation(testWindow, "/app/images/1", "?image=2");
+      });
+
+      it("resolves an empty mask pathname to the root like the Link href", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <Link
+                      to="/gallery?page=2"
+                      mask={{ pathname: "", search: "?page=2" }}
+                    >
+                      Page
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(router.state.location.mask?.pathname).toBe("/app/images/1"),
+        );
+        expect(screen.getByText("Page").getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app?page=2" : "/app?page=2",
+        );
+
+        fireEvent.click(screen.getByText("Page"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?page=2"),
+        );
+        assertLocation(testWindow, "/app", "?page=2");
+      });
+    });
+
     describe("call-site revalidation opt-out", () => {
       it("accepts defaultShouldRevalidate on <Link> navigations", async () => {
         let loaderDefer = createDeferred();

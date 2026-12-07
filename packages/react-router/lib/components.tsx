@@ -1477,6 +1477,14 @@ export function Router({
       return null;
     }
 
+    let trailingMask = mask;
+    if (mask && basename !== "/") {
+      let trailingMaskPathname = stripBasename(mask.pathname, basename);
+      if (trailingMaskPathname != null) {
+        trailingMask = { ...mask, pathname: trailingMaskPathname };
+      }
+    }
+
     return {
       location: {
         pathname: trailingPathname,
@@ -1484,7 +1492,7 @@ export function Router({
         hash,
         state,
         key,
-        mask,
+        mask: trailingMask,
       },
       navigationType,
     };
