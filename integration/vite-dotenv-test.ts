@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
 import { expect } from "@playwright/test";
 import tsx from "dedent";
 import getPort from "get-port";
@@ -110,6 +113,45 @@ test.describe("Vite .env", () => {
 
           expect(page.errors).toEqual([]);
         });
+      });
+    });
+  });
+});
+
+test.describe("Vite .env when prerendering", () => {
+  templates.forEach((template) => {
+    test.describe(`template: ${template.displayName}`, () => {
+      test.use({ template: template.name });
+
+      test("uses the build mode's .env files", async ({ edit, $, cwd }) => {
+        await edit({
+          "react-router.config.ts": `export default { prerender: ["/"] };`,
+          ".env.production": "RR_PRERENDER_TEST_LABEL=production\n",
+          ".env.staging":
+            "RR_PRERENDER_TEST_LABEL=staging\nRR_PRERENDER_TEST_STAGING_ONLY=yes\n",
+          "app/routes.ts": tsx`
+            import { type RouteConfig, index } from "@react-router/dev/routes";
+
+            export default [index("routes/_index.tsx")] satisfies RouteConfig;
+          `,
+          "app/routes/_index.tsx": tsx`
+            export const loader = () =>
+              process.env.RR_PRERENDER_TEST_LABEL +
+              "/" +
+              process.env.RR_PRERENDER_TEST_STAGING_ONLY;
+
+            export default function Index({ loaderData }) {
+              return <div id="env">{loaderData}</div>;
+            }
+          `,
+        });
+        await $("pnpm build --mode staging");
+
+        let html = await fs.readFile(
+          path.join(cwd, "build/client/index.html"),
+          "utf8",
+        );
+        expect(html).toContain(`<div id="env">staging/yes</div>`);
       });
     });
   });
