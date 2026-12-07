@@ -2650,6 +2650,43 @@ describe("context/middleware", () => {
         });
       });
 
+      it("removes the loader data of a route whose middleware throws after next()", async () => {
+        let handler = createStaticHandler([
+          {
+            id: "parent",
+            path: "/parent",
+            loader: () => undefined,
+            children: [
+              {
+                id: "child",
+                path: "child",
+                middleware: [
+                  async (_, next) => {
+                    await next();
+                    throw new Error("CHILD UP");
+                  },
+                ],
+                loader: () => "CHILD",
+              },
+            ],
+          },
+        ]);
+
+        let request = new Request("http://localhost/parent/child");
+        let staticContext: StaticHandlerContext | undefined;
+        await handler.query(request, {
+          generateMiddlewareResponse: async (q) => {
+            staticContext = (await q(request)) as StaticHandlerContext;
+            return new Response();
+          },
+        });
+
+        expect(staticContext!.loaderData).toStrictEqual({ parent: undefined });
+        expect(staticContext!.errors).toEqual({
+          parent: new Error("CHILD UP"),
+        });
+      });
+
       it("throwing from a middleware short circuits immediately (going down - action w/boundary)", async () => {
         let handler = createStaticHandler([
           {

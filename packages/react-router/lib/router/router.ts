@@ -2729,6 +2729,8 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          // Keep sending fetcher submissions through for shouldRevalidate
+          fetcherSubmission,
           replace,
         },
       );
@@ -2747,6 +2749,7 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          fetcherSubmission,
           replace,
         },
       );
@@ -3615,14 +3618,16 @@ export function createRouter(init: RouterInit): Router {
       submission = getSubmissionFromNavigation(state.navigation);
     }
 
-    // If this was a 307/308 submission we want to preserve the HTTP method and
-    // re-submit the GET/POST/PUT/PATCH/DELETE as a submission navigation to the
-    // redirected location
+    // If a 307/308 redirected a submission request, we want to preserve the
+    // HTTP method and re-submit the POST/PUT/PATCH/DELETE as a submission
+    // navigation to the redirected location.  A 307/308 from a loader keeps
+    // its GET, even when a prior submission is still carried along for
+    // shouldRevalidate.
     let activeSubmission = submission || fetcherSubmission;
     if (
       redirectPreserveMethodStatusCodes.has(redirect.response.status) &&
-      activeSubmission &&
-      isMutationMethod(activeSubmission.formMethod)
+      isMutationMethod(request.method) &&
+      activeSubmission
     ) {
       await startNavigation(redirectNavigationType, redirectLocation, {
         submission: {
@@ -4636,10 +4641,9 @@ export function createStaticHandler(
               // If we had loaderData for the route that threw, clear it out
               // to align server/client behavior.  Client side middleware uses
               // dataStrategy and a given route can only have one result, so the
-              // error overwrites any prior loader data.
-              if (routeId in renderedStaticContext.loaderData) {
-                renderedStaticContext.loaderData[routeId] = undefined;
-              }
+              // error overwrites any prior loader data.  Remove the key, as for
+              // a loader error, so the route reloads on the next navigation.
+              delete renderedStaticContext.loaderData[routeId];
 
               let staticContext = getStaticContextFromError(
                 dataRoutes,
@@ -7538,7 +7542,7 @@ function getActionDataForCommit(
 // Find the nearest error boundary, looking upwards from the leaf route (or the
 // route specified by routeId) for the closest ancestor error boundary,
 // defaulting to the root match
-function findNearestBoundary(
+export function findNearestBoundary(
   matches: DataRouteMatch[],
   routeId?: string,
 ): DataRouteMatch {

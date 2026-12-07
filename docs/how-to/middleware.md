@@ -247,7 +247,7 @@ There may be _some_ cases where you want to do some post-processing based on the
 Here's an example of the [CMS Redirect on 404][cms-redirect] use case implemented as a client side middleware:
 
 ```tsx
-async function cmsFallbackMiddleware({ request }, next) {
+async function cmsFallbackMiddleware({ url }, next) {
   const results = await next();
 
   // Check if we got a 404 from any of our routes and if so, look for a
@@ -258,9 +258,7 @@ async function cmsFallbackMiddleware({ request }, next) {
       r.result.status === 404,
   );
   if (found404) {
-    const cmsRedirect = await checkCMSRedirects(
-      request.url,
-    );
+    const cmsRedirect = await checkCMSRedirects(url.href);
     if (cmsRedirect) {
       throw redirect(cmsRedirect, 302);
     }
@@ -545,7 +543,7 @@ export const loggingMiddleware = async (
 
 ```tsx filename=app/middleware/cms-fallback.ts
 export const cmsFallbackMiddleware = async (
-  { request },
+  { url },
   next,
 ) => {
   const response = await next();
@@ -553,9 +551,7 @@ export const cmsFallbackMiddleware = async (
   // Check if we got a 404
   if (response.status === 404) {
     // Check CMS for a redirect
-    const cmsRedirect = await checkCMSRedirects(
-      request.url,
-    );
+    const cmsRedirect = await checkCMSRedirects(url.href);
     if (cmsRedirect) {
       throw redirect(cmsRedirect, 302);
     }
