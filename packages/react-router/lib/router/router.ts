@@ -5473,55 +5473,36 @@ function normalizeTo(
   return createPath(path);
 }
 
-// Normalize a navigation mask the same way <Link mask> computes its href:
-// resolve relative masks from the root (not the current URL), then prepend the
-// basename so history.push/replace writes the same URL the link advertised.
+// Resolve a navigation mask the same way <Link mask> computes its href: from
+// the current mask (without the basename) rather than the current location,
+// then prepend the basename so history writes the URL the link advertised.
 function normalizeMask(
   mask: To,
   currentMask: Path | undefined,
   basename: string,
 ): Path {
-  let currentMaskWithoutBasename = currentMask;
-  if (currentMask && basename !== "/") {
-    let stripped = stripBasename(currentMask.pathname, basename);
-    if (stripped != null) {
-      currentMaskWithoutBasename = { ...currentMask, pathname: stripped };
-    }
-  }
-
-  let partialPath =
-    typeof mask === "string"
-      ? parsePath(mask)
-      : {
-          ...currentMaskWithoutBasename,
-          ...mask,
-        };
-
-  let maskPath: Path = {
-    pathname: partialPath.pathname ?? "",
-    search: partialPath.search ?? "",
-    hash: partialPath.hash ?? "",
-  };
-
-  if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
+  let maskPathname =
+    typeof mask === "string" ? parsePath(mask).pathname : mask.pathname;
+  if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
     throw new Error("External navigation is not allowed");
-  } else if (maskPath.pathname.startsWith("\\")) {
-    maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
   }
 
-  if (!maskPath.pathname) {
-    maskPath.pathname = currentMaskWithoutBasename?.pathname || "/";
-  } else if (!maskPath.pathname.startsWith("/")) {
-    maskPath.pathname = resolvePath(maskPath, "/").pathname;
-  }
-
+  let maskPath = resolveTo(
+    typeof mask === "string"
+      ? mask
+      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
+    [],
+    currentMask
+      ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
+      : "/",
+    true,
+  );
   if (basename !== "/") {
     maskPath.pathname = prependBasename({
       basename,
       pathname: maskPath.pathname,
     });
   }
-
   return maskPath;
 }
 
