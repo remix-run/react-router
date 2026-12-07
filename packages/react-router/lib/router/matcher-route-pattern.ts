@@ -5,7 +5,6 @@ import { descending } from "@remix-run/route-pattern/specificity";
 import type { Location } from "./history";
 import type {
   DataRouteObject,
-  Params,
   RouteBranch,
   RouteMatch,
   RouteMeta,
@@ -14,24 +13,30 @@ import type {
 import {
   decodePath,
   explodeOptionalSegments,
+  isAbsoluteChildPath,
   joinPaths,
-  matchPath,
   normalizePathname,
   stripBasename,
 } from "./utils";
 import { invariant, parsePath, warning } from "./history";
 import type { DataRouteMatcher } from "./matcher";
 
+type OrderedBranch<RouteObjectType extends RouteObject = RouteObject> = {
+  branch: RouteBranch<RouteObjectType>;
+  order: number;
+};
+
 type RoutePatternBranchMatcher<
   RouteObjectType extends RouteObject = RouteObject,
-> = MultiMatcher<RouteBranch<RouteObjectType>>;
+> = MultiMatcher<OrderedBranch<RouteObjectType>>;
 
 type RoutePatternMatcherState<
   RouteObjectType extends RouteObject = RouteObject,
 > = {
   branches: RouteBranch<RouteObjectType>[];
   matcher: RoutePatternBranchMatcher<RouteObjectType>;
-  partialMatcher: RoutePatternBranchMatcher<RouteObjectType>;
+  partialPatterns: [string, OrderedBranch<RouteObjectType>][];
+  partialMatcher?: RoutePatternBranchMatcher<RouteObjectType>;
 };
 
 export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
@@ -43,32 +48,40 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
   }
 
   update(routes: DataRouteObject[]): RouteBranch<DataRouteObject>[] {
+    // Each branch is one variant of a route chain with every optional segment
+    // either required or removed, in the order the variants are enumerated:
+    // earlier optional segments present first, children before parents. That
+    // order breaks ties between equally specific matches.
     let branches = flattenRoutes(routes);
-    let matcher = createMultiMatcher<RouteBranch<DataRouteObject>>({
+    let matcher = createMultiMatcher<OrderedBranch<DataRouteObject>>({
       ignoreCase: true,
     });
-    let partialMatcher = createMultiMatcher<RouteBranch<DataRouteObject>>({
-      ignoreCase: true,
-    });
+    let partialPatterns: [string, OrderedBranch<DataRouteObject>][] = [];
 
-    for (let branch of branches) {
+    branches.forEach((branch, order) => {
       let routePattern = convertReactRouterPathToRoutePattern(branch.path);
       validateRoutePatternSplat(branch.path, routePattern);
 
       routePattern = addOptionalTrailingSlash(routePattern);
-      matcher.add(routePattern, branch);
+      let route = branch.routesMeta[branch.routesMeta.length - 1].route;
 
-      if (!branch.routesMeta[branch.routesMeta.length - 1].route.index) {
-        partialMatcher.add(
+      // A layout with an index child only matches partially, since its index
+      // branch matches the same paths
+      if (!route.children?.some((child) => child.index)) {
+        matcher.add(routePattern, { branch, order });
+      }
+
+      if (!route.index) {
+        partialPatterns.push([
           routePattern === "/"
             ? `/*__rr_partial`
             : `${routePattern}(/*__rr_partial)`,
-          branch,
-        );
+          { branch, order },
+        ]);
       }
-    }
+    });
 
-    this.#state = { branches, matcher, partialMatcher };
+    this.#state = { branches, matcher, partialPatterns };
     return branches;
   }
 
@@ -98,15 +111,18 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     let matches = this.#state.matcher.matchAll(url);
 
     if (allowPartial) {
+      // Only route discovery matches partially, so build this matcher lazily
+      if (!this.#state.partialMatcher) {
+        this.#state.partialMatcher = createMultiMatcher({ ignoreCase: true });
+        for (let [pattern, data] of this.#state.partialPatterns) {
+          this.#state.partialMatcher.add(pattern, data);
+        }
+      }
       matches.push(...this.#state.partialMatcher.matchAll(url));
     }
 
     for (let match of prioritizeValidatedMatches(matches)) {
-      let routeMatches = convertRoutePatternMatchToRouteMatches(
-        match,
-        decoded,
-        allowPartial,
-      );
+      let routeMatches = convertRoutePatternMatchToRouteMatches(match, decoded);
 
       if (routeMatches && validateRouteMatchParams(routeMatches)) {
         return routeMatches;
@@ -178,6 +194,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   branches: RouteBranch<RouteObjectType>[] = [],
   parentsMeta: RouteMeta<RouteObjectType>[] = [],
   parentPath = "",
+  hasParentOptionalSegments = false,
 ): RouteBranch<RouteObjectType>[] {
   routes.forEach((route, index) => {
     invariant(
@@ -186,60 +203,60 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         "`future.unstable_routePatternMatching`.",
     );
 
-    let meta: RouteMeta<RouteObjectType> = {
-      relativePath: route.path || "",
-      caseSensitive: false,
-      childrenIndex: index,
-      route,
-    };
-    let absolutePath: string | undefined;
+    let variants = explodeOptionalSegments(route.path || "");
+    let hasOptionalSegments = variants.length > 1;
+    // An absolute variant that doesn't extend the parent path is dropped when
+    // another variant (or the parent's) can still match, and throws otherwise
+    let discardInvalid =
+      hasParentOptionalSegments ||
+      (hasOptionalSegments &&
+        (!route.path!.startsWith("/") ||
+          variants.some((path) => isAbsoluteChildPath(path, parentPath))));
 
-    if (meta.relativePath.startsWith("/")) {
-      absolutePath = meta.relativePath;
-      let parentPathMatch = explodeOptionalSegments(parentPath).find((path) =>
-        meta.relativePath.startsWith(path),
-      );
-
-      invariant(
-        parentPathMatch != null,
-        `Absolute route path "${meta.relativePath}" nested under path ` +
-          `"${parentPath}" is not valid. An absolute child route path ` +
-          `must start with the combined path of all its parent routes.`,
-      );
-
-      meta.relativePath = meta.relativePath.slice(parentPathMatch.length);
-    }
-
-    let routesMeta = parentsMeta.concat(meta);
-    let path =
-      absolutePath ??
-      (meta.relativePath
-        ? joinPaths([parentPath, meta.relativePath])
-        : parentPath);
-
-    if (route.children && route.children.length > 0) {
-      invariant(
-        // Our types know better, but runtime JS may not!
-        // @ts-expect-error
-        route.index !== true,
-        `Index routes must not have child routes. Please remove ` +
-          `all child routes from route path "${path}".`,
-      );
-
-      flattenRoutes(route.children, branches, routesMeta, path);
-
-      // Don't add layout route branch if an index child exists because it will never match.
-      if (route.children?.some((child) => child.index)) {
-        return;
+    for (let relativePath of variants) {
+      if (relativePath.startsWith("/")) {
+        let isValid = isAbsoluteChildPath(relativePath, parentPath);
+        if (!isValid && discardInvalid) {
+          continue;
+        }
+        invariant(
+          isValid,
+          `Absolute route path "${relativePath}" nested under path ` +
+            `"${parentPath}" is not valid. An absolute child route path ` +
+            `must start with the combined path of all its parent routes.`,
+        );
+        relativePath = relativePath.slice(parentPath.length);
       }
-    }
 
-    if (route.path != null || route.index) {
-      branches.push({
-        path,
-        score: 0,
-        routesMeta,
+      let routesMeta = parentsMeta.concat({
+        relativePath,
+        caseSensitive: false,
+        childrenIndex: index,
+        route,
       });
+      let path = joinPaths([parentPath, relativePath]);
+
+      if (route.children && route.children.length > 0) {
+        invariant(
+          // Our types know better, but runtime JS may not!
+          // @ts-expect-error
+          route.index !== true,
+          `Index routes must not have child routes. Please remove ` +
+            `all child routes from route path "${path}".`,
+        );
+
+        flattenRoutes(
+          route.children,
+          branches,
+          routesMeta,
+          path,
+          hasParentOptionalSegments || hasOptionalSegments,
+        );
+      }
+
+      if (route.path != null || route.index) {
+        branches.push({ path, score: 0, routesMeta });
+      }
     }
   });
 
@@ -259,38 +276,11 @@ function convertReactRouterPathToRoutePattern(path: string): string {
     path = path.replace(/\*$/, "/*");
   }
 
-  path = path.replace(/^\/*/, "/");
-  if (path === "") {
-    return "/";
-  }
-
-  let segments = path.split("/");
-  let pattern = segments.shift() || "";
-  for (let i = 0; i < segments.length; ) {
-    let optionalRun: string[] = [];
-    while (i < segments.length && isOptionalRouteSegment(segments[i])) {
-      optionalRun.push(convertRouteSegment(segments[i].slice(0, -1)));
-      i++;
-    }
-
-    if (optionalRun.length > 0) {
-      let nested = optionalRun.reduceRight(
-        (child, segment) => `/${segment}${child ? `(${child})` : ""}`,
-        "",
-      );
-      pattern += `(${nested})`;
-      continue;
-    }
-
-    pattern += `/${convertRouteSegment(segments[i])}`;
-    i++;
-  }
-
-  return pattern || "/";
-}
-
-function isOptionalRouteSegment(segment: string): boolean {
-  return segment.endsWith("?");
+  return path
+    .replace(/^\/*/, "/")
+    .split("/")
+    .map(convertRouteSegment)
+    .join("/");
 }
 
 function convertRouteSegment(segment: string): string {
@@ -298,13 +288,10 @@ function convertRouteSegment(segment: string): string {
     return "*__rr_splat";
   }
 
-  let paramMatch = segment.match(/^:([\w-]+)(\?)?(.*)$/);
+  let paramMatch = segment.match(/^:([\w-]+)(.*)$/);
   if (paramMatch) {
-    let [, paramName, optional, suffix] = paramMatch;
-    let converted = `:${paramName}${escapeRoutePatternLiteral(suffix)}`;
-    return optional
-      ? `(:${paramName})${escapeRoutePatternLiteral(suffix)}`
-      : converted;
+    let [, paramName, suffix] = paramMatch;
+    return `:${paramName}${escapeRoutePatternLiteral(suffix)}`;
   }
 
   return escapeRoutePatternLiteral(segment);
@@ -332,125 +319,81 @@ function validateRouteMatchParams<
 function prioritizeValidatedMatches<
   RouteObjectType extends RouteObject = RouteObject,
 >(
-  matches: Match<string, RouteBranch<RouteObjectType>>[],
-): Match<string, RouteBranch<RouteObjectType>>[] {
-  return matches.sort((a, b) => {
-    let specificity = descending(a, b);
-    if (specificity !== 0) {
-      return specificity;
-    }
-
-    return Number(hasParamValidators(b)) - Number(hasParamValidators(a));
-  });
+  matches: Match<string, OrderedBranch<RouteObjectType>>[],
+): Match<string, OrderedBranch<RouteObjectType>>[] {
+  return matches.sort(
+    (a, b) =>
+      descending(a, b) ||
+      Number(hasParamValidators(b)) - Number(hasParamValidators(a)) ||
+      a.data.order - b.data.order,
+  );
 }
 
 function hasParamValidators<RouteObjectType extends RouteObject = RouteObject>(
-  match: Match<string, RouteBranch<RouteObjectType>>,
+  match: Match<string, OrderedBranch<RouteObjectType>>,
 ): boolean {
-  return match.data.routesMeta.some(
+  return match.data.branch.routesMeta.some(
     (meta) =>
       meta.route.unstable_validateParams != null &&
       Object.keys(meta.route.unstable_validateParams).length > 0,
   );
 }
 
+// Split a route-pattern match across the routes of its branch. Every segment
+// of a branch is required, so each route consumes a known number of pathname
+// segments; a splat takes the rest. A partial match stops after the last
+// route's own segments.
 function convertRoutePatternMatchToRouteMatches<
   RouteObjectType extends RouteObject = RouteObject,
 >(
-  match: Match<string, RouteBranch<RouteObjectType>>,
+  match: Match<string, OrderedBranch<RouteObjectType>>,
   pathname: string,
-  allowPartial: boolean,
-): RouteMatch<string, RouteObjectType>[] | null {
-  let result = matchRoutePatternBranch(
-    match.data,
-    pathname,
-    allowPartial,
-    0,
-    "/",
-    {},
-  );
-
-  if (result == null) {
-    return null;
+): RouteMatch<string, RouteObjectType>[] {
+  let { routesMeta } = match.data.branch;
+  let isPartial = Boolean(match.params.__rr_partial);
+  let params: Record<string, string> = {};
+  for (let [key, value] of Object.entries(match.params)) {
+    if (value !== undefined && key !== "__rr_splat" && key !== "__rr_partial") {
+      params[key] = value;
+    }
   }
 
-  for (let routeMatch of result.matches) {
-    routeMatch.params = result.params;
-  }
+  let matches: RouteMatch<string, RouteObjectType>[] = [];
+  let matchedPathname = "/";
+  routesMeta.forEach((meta, i) => {
+    let remaining =
+      matchedPathname === "/"
+        ? pathname
+        : pathname.slice(matchedPathname.length) || "/";
+    let segments = meta.relativePath.split("/").filter(Boolean);
+    let isSplat = segments[segments.length - 1] === "*";
+    if (isSplat) segments.pop();
+    let prefix = remaining
+      .split("/")
+      .slice(0, segments.length + 1)
+      .join("/");
+    let base = prefix || "/";
+    let local = base;
 
-  return result.matches;
-}
-
-function matchRoutePatternBranch<
-  RouteObjectType extends RouteObject = RouteObject,
->(
-  branch: RouteBranch<RouteObjectType>,
-  pathname: string,
-  allowPartial: boolean,
-  metaIndex: number,
-  matchedPathname: string,
-  matchedParams: Params,
-): {
-  matches: RouteMatch<string, RouteObjectType>[];
-  params: Params;
-} | null {
-  let meta = branch.routesMeta[metaIndex];
-  let end = metaIndex === branch.routesMeta.length - 1;
-  let remainingPathname =
-    matchedPathname === "/"
-      ? pathname
-      : pathname.slice(matchedPathname.length) || "/";
-
-  for (let relativePath of explodeOptionalSegments(meta.relativePath)) {
-    let pattern = {
-      path: relativePath,
-      caseSensitive: false,
-      end,
-    };
-    let pathMatch = matchPath(pattern, remainingPathname);
-
-    if (!pathMatch && end && allowPartial && !meta.route.index) {
-      pathMatch = matchPath({ ...pattern, end: false }, remainingPathname);
+    if (isSplat) {
+      let rest = remaining.slice(prefix.length);
+      params["*"] = rest.length > 1 ? rest.slice(1) : "";
+      local = remaining;
+    } else if (i === routesMeta.length - 1 && !isPartial) {
+      local = remaining;
     }
 
-    if (!pathMatch) {
-      continue;
-    }
-
-    let params = { ...matchedParams, ...pathMatch.params };
-    let routeMatch: RouteMatch<string, RouteObjectType> = {
+    matches.push({
       params,
-      pathname: joinPaths([matchedPathname, pathMatch.pathname]),
-      pathnameBase: normalizePathname(
-        joinPaths([matchedPathname, pathMatch.pathnameBase]),
-      ),
+      pathname: joinPaths([matchedPathname, local]),
+      pathnameBase: normalizePathname(joinPaths([matchedPathname, base])),
       route: meta.route,
-    };
-    let nextMatchedPathname =
-      pathMatch.pathnameBase === "/"
-        ? matchedPathname
-        : joinPaths([matchedPathname, pathMatch.pathnameBase]);
+    });
 
-    if (end) {
-      return { matches: [routeMatch], params };
+    if (base !== "/") {
+      matchedPathname = joinPaths([matchedPathname, base]);
     }
+  });
 
-    let childResult = matchRoutePatternBranch(
-      branch,
-      pathname,
-      allowPartial,
-      metaIndex + 1,
-      nextMatchedPathname,
-      params,
-    );
-
-    if (childResult) {
-      return {
-        matches: [routeMatch, ...childResult.matches],
-        params: childResult.params,
-      };
-    }
-  }
-
-  return null;
+  return matches;
 }

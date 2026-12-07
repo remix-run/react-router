@@ -120,6 +120,45 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       });
     });
 
+    it("matches leading optional segments", () => {
+      let routes: DataRouteObject[] = [
+        { path: "/:lang?", id: "home" },
+        { path: "/:lang?/about", id: "about" },
+      ];
+
+      assertSameBehavior(routes, "/", { routeIds: ["home"], params: {} });
+      assertSameBehavior(routes, "/en", {
+        routeIds: ["home"],
+        params: { lang: "en" },
+      });
+      assertSameBehavior(routes, "/about", {
+        routeIds: ["about"],
+        params: {},
+      });
+      assertSameBehavior(routes, "/en/about", {
+        routeIds: ["about"],
+        params: { lang: "en" },
+      });
+    });
+
+    it("fills an optional parent through an index route before a dynamic child", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [
+            { index: true, id: "home" },
+            { path: ":slug", id: "page" },
+          ],
+        },
+      ];
+
+      assertSameBehavior(routes, "/about", {
+        routeIds: ["language", "home"],
+        params: { lang: "about" },
+      });
+    });
+
     it("preserves absolute children under optional parents", () => {
       let routes: DataRouteObject[] = [
         {
@@ -232,6 +271,31 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       ).toEqual({
         routeIds: ["static-prefix"],
         params: { "*": "one/two/three" },
+      });
+    });
+
+    it("prefers a dynamic child over filling an optional parent", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [{ path: ":slug", id: "page" }],
+        },
+      ];
+
+      let v6Regex = new V6RegExMatcher("/");
+      let routePattern = new RoutePatternDataRouteMatcher("/");
+
+      v6Regex.update(routes);
+      routePattern.update(routes);
+
+      expect(summarizeMatches(v6Regex.match("/about"))).toEqual({
+        routeIds: ["language"],
+        params: { lang: "about" },
+      });
+      expect(summarizeMatches(routePattern.match("/about"))).toEqual({
+        routeIds: ["language", "page"],
+        params: { slug: "about" },
       });
     });
   });
