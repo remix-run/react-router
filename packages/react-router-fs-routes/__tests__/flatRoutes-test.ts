@@ -166,6 +166,17 @@ describe("flatRoutes", () => {
     expect(routes["routes/products.search_index"]?.path).toBe("search_index");
   });
 
+  it("detects index routes when routes live in the app directory", () => {
+    let files = ["_index.tsx", "search_index.tsx"].map((file) =>
+      path.join(APP_DIR, file),
+    );
+    let routes = flatRoutesUniversal(APP_DIR, files, "");
+
+    expect(routes["_index"]?.index).toBe(true);
+    expect(routes["_index"]?.path).toBeUndefined();
+    expect(routes["search_index"]?.path).toBe("search_index");
+  });
+
   describe("should return the correct route hierarchy", () => {
     // we'll add some files manually before running the tests
     let testFiles: [string, Omit<RouteManifestEntry, "file">][] = [

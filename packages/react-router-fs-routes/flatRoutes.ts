@@ -170,7 +170,9 @@ export function flatRoutesUniversal(
   );
 
   for (let [routeId, file] of sortedRouteIds) {
-    let [segments, raw] = getRouteSegments(routeId.slice(prefix.length + 1));
+    let [segments, raw] = getRouteSegments(
+      prefix ? routeId.slice(prefix.length + 1) : routeId,
+    );
     let index = raw.at(-1) === "_index";
     let pathname = createRoutePath(segments, raw, index);
 
