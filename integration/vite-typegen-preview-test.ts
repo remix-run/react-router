@@ -59,6 +59,9 @@ test.describe("Vite typegen", () => {
       });
 
       test("does not run typegen while prerendering", async () => {
+        // RSC Framework already skips typegen for build requests
+        test.skip(templateName === "rsc-vite-framework");
+
         let cwd = await createProject(
           {
             ...files,
@@ -90,6 +93,9 @@ test.describe("Vite typegen", () => {
           templateName,
         );
 
+        // Typegen starts in the background, so give it time to clear the
+        // types directory before checking that it didn't
+        await new Promise((resolve) => setTimeout(resolve, 1000));
         expect(sentinelExists(cwd)).toBe(true);
       });
     });

@@ -504,7 +504,8 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
       ? {
           name: "react-router/rsc/typegen",
           async config(viteUserConfig, { command, mode, isPreview }) {
-            if (command === "serve" && !isPreview) {
+            let isDevServer = command === "serve" && !isPreview;
+            if (isDevServer) {
               const vite = await import("vite");
               typegenWatcherPromise ??= Typegen.watch(
                 getRootDirectory(viteUserConfig),
