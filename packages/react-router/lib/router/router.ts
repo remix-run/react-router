@@ -1762,24 +1762,7 @@ export function createRouter(init: RouterInit): Router {
     // If mask is provided, normalize and create a separate path for the router
     let maskPath: Path | undefined;
     if (opts?.mask) {
-      let partialPath =
-        typeof opts.mask === "string"
-          ? parsePath(opts.mask)
-          : {
-              ...state.location.mask,
-              ...opts.mask,
-            };
-      maskPath = {
-        pathname: partialPath.pathname ?? "",
-        search: partialPath.search ?? "",
-        hash: partialPath.hash ?? "",
-      };
-
-      if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
-        throw new Error("External navigation is not allowed");
-      } else if (maskPath.pathname.startsWith("\\")) {
-        maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
-      }
+      maskPath = normalizeMask(opts.mask, state.location.mask, basename);
 
       validateNavigationTarget(
         typeof opts.mask === "string" ? opts.mask : createPath(opts.mask),
@@ -2616,8 +2599,6 @@ export function createRouter(init: RouterInit): Router {
 
     pendingNavigationLoadId = ++incrementingLoadId;
 
-    let reusedLoaderData = getReusedLoaderData(state.loaderData, matches);
-
     // Short circuit if we have no loaders/middlewares to run, unless there's a
     // custom dataStrategy since they may have different revalidation rules
     // (i.e., single fetch)
@@ -2778,14 +2759,6 @@ export function createRouter(init: RouterInit): Router {
       clientErrors.set(errors, newClientErrors);
     }
 
-    restoreReusedLoaderData(
-      loaderData,
-      reusedLoaderData,
-      state.loaderData,
-      matches,
-      errors,
-    );
-
     let didUpdateFetcherRedirects = markFetchRedirectsDone(workingFetchers);
     let didAbortFetchLoads = abortStaleFetchLoads(
       pendingNavigationLoadId,
@@ -2849,7 +2822,6 @@ export function createRouter(init: RouterInit): Router {
     opts?: RouterFetchOptions,
   ) {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
-    abortFetcher(key);
 
     let flushSync = (opts && opts.flushSync) === true;
 
@@ -2872,6 +2844,12 @@ export function createRouter(init: RouterInit): Router {
       init.history.createURL("/"),
       "reject",
     );
+
+    // Abort the previous call after validation, so a rejected call leaves it
+    // to settle the fetcher, and before awaiting getContext(), so it can't
+    // redirect
+    abortFetcher(key);
+
     let matches = dataRouteMatcher.match(normalizedPath);
 
     let fogOfWar = checkFogOfWar(matches, normalizedPath);
@@ -2914,6 +2892,10 @@ export function createRouter(init: RouterInit): Router {
       ? await init.getContext()
       : new RouterContextProvider();
     let preventScrollReset = (opts && opts.preventScrollReset) === true;
+
+    // This call owns the fetcher now, so a redirect navigation started by the
+    // previous call must no longer skip revalidating it or mark it done
+    fetchRedirectIds.delete(key);
 
     if (submission && isMutationMethod(submission.formMethod)) {
       await handleFetcherAction(
@@ -3177,7 +3159,6 @@ export function createRouter(init: RouterInit): Router {
       [match.route.id, actionResult],
       callSiteDefaultShouldRevalidate,
     );
-    let reusedLoaderData = getReusedLoaderData(state.loaderData, matches);
 
     // Build an updated fetchers map for the updateState call below without
     // mutating state.fetchers.  Set the submitting fetcher into loading state
@@ -3338,14 +3319,6 @@ export function createRouter(init: RouterInit): Router {
       // If the navigation came from a fetcher redirect, that fetcher is done
       // now that we're completing the navigation on its behalf
       markFetchRedirectsDone(finalFetchers);
-
-      restoreReusedLoaderData(
-        loaderData,
-        reusedLoaderData,
-        state.loaderData,
-        matches,
-        errors,
-      );
 
       completeNavigation(state.navigation.location, {
         matches,
@@ -3958,8 +3931,10 @@ export function createRouter(init: RouterInit): Router {
     let didUpdateFetchers = false;
     for (let key of fetchRedirectIds) {
       let fetcher = fetchers.get(key);
-      invariant(fetcher, `Expected fetcher: ${key}`);
-      if (fetcher.state === "loading") {
+      if (!fetcher) {
+        // Idle fetchers are pruned from state.fetchers, so this one is done
+        fetchRedirectIds.delete(key);
+      } else if (fetcher.state === "loading") {
         fetchRedirectIds.delete(key);
         doneKeys.push(key);
         didUpdateFetchers = true;
@@ -5509,6 +5484,39 @@ function normalizeTo(
   return createPath(path);
 }
 
+// Resolve a navigation mask the same way <Link mask> computes its href: from
+// the current mask (without the basename) rather than the current location,
+// then prepend the basename so history writes the URL the link advertised.
+function normalizeMask(
+  mask: To,
+  currentMask: Path | undefined,
+  basename: string,
+): Path {
+  let maskPathname =
+    typeof mask === "string" ? parsePath(mask).pathname : mask.pathname;
+  if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
+    throw new Error("External navigation is not allowed");
+  }
+
+  let maskPath = resolveTo(
+    typeof mask === "string"
+      ? mask
+      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
+    [],
+    currentMask
+      ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
+      : "/",
+    true,
+  );
+  if (basename !== "/") {
+    maskPath.pathname = prependBasename({
+      basename,
+      pathname: maskPath.pathname,
+    });
+  }
+  return maskPath;
+}
+
 // Normalize navigation options by converting formMethod=GET formData objects to
 // URLSearchParams so they behave identically to links with query params
 function normalizeNavigateOptions(
@@ -5555,10 +5563,10 @@ function normalizeNavigateOptions(
           : opts.body instanceof FormData ||
               opts.body instanceof URLSearchParams
             ? // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plain-text-form-data
-              Array.from(opts.body.entries()).reduce(
-                (acc, [name, value]) => `${acc}${name}=${value}\n`,
-                "",
-              )
+              Array.from(opts.body.entries()).reduce((acc, [name, value]) => {
+                let fieldValue = typeof value === "string" ? value : value.name;
+                return `${acc}${name}=${fieldValue}\n`;
+              }, "")
             : String(opts.body);
 
       return {
@@ -7492,50 +7500,6 @@ function processLoaderData(
     });
 
   return { loaderData, errors };
-}
-
-// Capture the current data for the matched routes so we can still reuse it for
-// any loaders we skip (via `shouldRevalidate` or `dataStrategy`) if a concurrent
-// fetcher removes it from `state.loaderData` (i.e., via an ancestor error)
-// before this load completes the navigation
-function getReusedLoaderData(
-  loaderData: RouteData,
-  matches: DataRouteMatch[],
-): RouteData {
-  let reusedLoaderData: RouteData = {};
-  matches.forEach((m) => {
-    if (
-      m.route.loader &&
-      Object.prototype.hasOwnProperty.call(loaderData, m.route.id)
-    ) {
-      reusedLoaderData[m.route.id] = loaderData[m.route.id];
-    }
-  });
-  return reusedLoaderData;
-}
-
-// Restore reused data that was removed from `currentLoaderData` while our
-// loaders were running.  Routes below an error boundary don't keep their data.
-function restoreReusedLoaderData(
-  loaderData: RouteData,
-  reusedLoaderData: RouteData,
-  currentLoaderData: RouteData,
-  matches: DataRouteMatch[],
-  errors: RouteData | null | undefined,
-) {
-  for (let match of matches) {
-    let id = match.route.id;
-    if (
-      reusedLoaderData.hasOwnProperty(id) &&
-      !loaderData.hasOwnProperty(id) &&
-      !Object.prototype.hasOwnProperty.call(currentLoaderData, id)
-    ) {
-      loaderData[id] = reusedLoaderData[id];
-    }
-    if (errors && errors.hasOwnProperty(id)) {
-      break;
-    }
-  }
 }
 
 function mergeLoaderData(
