@@ -450,10 +450,6 @@ function createRouterFromPayload({
       }
     >,
   ) => {
-    const oldRoutes = (window as WindowWithRouterGlobals)
-      .__reactRouterDataRouter.routes;
-    const newRoutes: DataRouteObjectWithManifestInfo[] = [];
-
     function walkRoutes(
       routes: DataRouteObjectWithManifestInfo[],
       parentId?: string,
@@ -506,13 +502,11 @@ function createRouterFromPayload({
       });
     }
 
-    newRoutes.push(
-      ...walkRoutes(oldRoutes as DataRouteObjectWithManifestInfo[], undefined),
-    );
-
     (
       window as WindowWithRouterGlobals
-    ).__reactRouterDataRouter._internalSetRoutes(newRoutes);
+    ).__reactRouterDataRouter._internalSetRoutes((oldRoutes) =>
+      walkRoutes(oldRoutes as DataRouteObjectWithManifestInfo[], undefined),
+    );
   };
 
   return {

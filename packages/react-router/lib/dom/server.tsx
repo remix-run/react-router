@@ -488,6 +488,9 @@ export function createStaticRouter(
     _internalSetRoutes() {
       throw msg("_internalSetRoutes");
     },
+    _internalRevalidateForHMR() {
+      throw msg("_internalRevalidateForHMR");
+    },
     _internalSetStateDoNotUseOrYouWillBreakYourApp() {
       throw msg("_internalSetStateDoNotUseOrYouWillBreakYourApp");
     },

@@ -373,7 +373,9 @@ ${result}`;
             }mod.clientLoader || (
               mod.ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasLoader
             )) {
-              __reactRouterDataRouter.revalidate();
+              __reactRouterDataRouter._internalRevalidateForHMR({
+                routeIds: [${JSON.stringify(routeId)}],
+              });
             }
           }
         });
