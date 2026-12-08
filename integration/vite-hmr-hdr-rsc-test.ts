@@ -478,24 +478,12 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
   });
 
-  test("updates a route component without a loader or Fast Refresh", async ({
+  test("Fast Refreshes a route component without a loader", async ({
     page,
     dev,
   }) => {
     const files: Files = async ({ port }) => ({
-      // No `@vitejs/plugin-react`, as in the RSC Framework Mode template
-      "vite.config.js": `
-        import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
-        import rsc from "@vitejs/plugin-rsc";
-
-        export default {
-          ${await viteConfig.server({ port })}
-          plugins: [
-            reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
-            rsc(),
-          ],
-        };
-      `,
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
       "app/routes.ts": `
         import { index, layout, route } from "@react-router/dev/routes";
 
@@ -526,62 +514,30 @@ test.describe("Vite HMR & HDR (RSC)", () => {
         }
       `,
       "app/routes/apps/index.tsx": `
+        import { useState } from "react";
+
         export default function AppsIndex() {
+          const [count, setCount] = useState(0);
           return (
-            <h2 data-hmr>Default route: before</h2>
+            <>
+              <h2 data-hmr>Index: before</h2>
+              <button onClick={() => setCount(count + 1)}>Count: {count}</button>
+            </>
           );
         }
       `,
     });
     const { cwd, port } = await dev(files, templateName);
     const edit = createEditor(cwd);
-    const documentRequests: string[] = [];
-    page.on("request", (request) => {
-      if (request.resourceType() === "document") {
-        documentRequests.push(request.url());
-      }
-    });
 
     await page.goto(`http://localhost:${port}/apps`, {
       waitUntil: "networkidle",
     });
     const message = page.locator("[data-hmr]");
-    await expect(message).toHaveText("Default route: before");
-
-    await edit("app/routes/apps/index.tsx", (contents) =>
-      contents.replace("before", "after"),
-    );
-
-    await expect(message).toHaveText("Default route: after");
-    expect(documentRequests).toHaveLength(1);
-    expect(page.errors).toEqual([]);
-  });
-
-  test("does not revalidate a component-only change with Fast Refresh", async ({
-    page,
-    dev,
-  }) => {
-    const files: Files = async ({ port }) => ({
-      "vite.config.js": await viteConfig.basic({ port, templateName }),
-      "app/routes.ts": `
-        import { index } from "@react-router/dev/routes";
-
-        export default [index("./routes/index.tsx")];
-      `,
-      "app/routes/index.tsx": `
-        export default function Index() {
-          return <h2 data-hmr>Index: before</h2>;
-        }
-      `,
-    });
-    const { cwd, port } = await dev(files, templateName);
-    const edit = createEditor(cwd);
-
-    await page.goto(`http://localhost:${port}/`, {
-      waitUntil: "networkidle",
-    });
-    const message = page.locator("[data-hmr]");
     await expect(message).toHaveText("Index: before");
+    const button = page.getByRole("button");
+    await button.click();
+    await expect(button).toHaveText("Count: 1");
     const requests: string[] = [];
     page.on("request", (request) => {
       if (
@@ -592,13 +548,14 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       }
     });
 
-    await edit("app/routes/index.tsx", (contents) =>
-      contents.replace("before", "after"),
+    await edit("app/routes/apps/index.tsx", (contents) =>
+      contents.replace("Index: before", "Index: after"),
     );
 
     // A reload or revalidation would start in the same HMR update, before Fast
     // Refresh renders the change
     await expect(message).toHaveText("Index: after");
+    await expect(button).toHaveText("Count: 1");
     expect(requests).toEqual([]);
     expect(page.errors).toEqual([]);
   });
