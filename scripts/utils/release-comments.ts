@@ -22,7 +22,7 @@ export function filterRevertedPrs<T extends { number: number; commit: Commit }>(
 ) {
   let reverted: Array<{ original: number; revert: number }> = [];
   for (let revert of prs) {
-    let original = prs.find((pr) => pr !== revert && reverts(revert, pr));
+    let original = findRevertedPr(revert, prs);
     if (original) {
       reverted.push({ original: original.number, revert: revert.number });
     }
@@ -31,20 +31,19 @@ export function filterRevertedPrs<T extends { number: number; commit: Commit }>(
   return { prs: prs.filter((pr) => !skipped.has(pr.number)), reverted };
 }
 
-function reverts(
-  revert: { commit: Commit },
-  original: { number: number; commit: Commit },
+function findRevertedPr<T extends { number: number; commit: Commit }>(
+  revert: T,
+  prs: Array<T>,
 ) {
-  // A squash-merged GitHub revert: Revert "<title>" (#<original>) (#<revert>)
-  let { subject, body } = revert.commit;
-  if (
-    subject.startsWith('Revert "') &&
-    subject.includes(`(#${original.number})`)
-  ) {
-    return true;
+  // A `git revert` commit: This reverts commit <sha>.
+  let sha = revert.commit.body.match(/This reverts commit ([0-9a-f]{40})/)?.[1];
+  if (sha) return prs.find((pr) => pr.commit.sha === sha);
+
+  // A squash-merged revert PR: Revert "<title>" (#<original>) (#<revert>)
+  let number = revert.commit.subject.match(
+    /^Revert ".*" \(#(\d+)\)(?: \(#\d+\))?$/,
+  )?.[1];
+  if (number) {
+    return prs.find((pr) => pr !== revert && pr.number === Number(number));
   }
-  // A `git revert` commit
-  return [...body.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].some(
-    (match) => original.commit.sha.startsWith(match[1]),
-  );
 }

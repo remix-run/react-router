@@ -64,13 +64,19 @@ for (let { original, revert } of reverted) {
   debug(`> skipping PR #${original} and its revert #${revert}`);
 }
 
+// Find the issues each PR closes
+let prsWithIssues = prs.map((pr) => ({
+  number: pr.number,
+  issues: getClosedIssues(pr),
+}));
+
 let plural = prs.length > 1 ? "s" : "";
 debug(
   `> found ${prs.length} merged PR${plural} that changed ${DIRECTORY_TO_CHECK}`,
 );
 
 // Comment on PRs + comment on/close linked issues
-for (let pr of prs) {
+for (let pr of prsWithIssues) {
   await commentOnPrAndLinkedIssues(pr, latest);
 }
 
@@ -119,7 +125,8 @@ function getCommits(from: Tag, to: Tag): Array<Commit> {
     [
       "git",
       "log",
-      "--pretty=format:%H%x1f%s%x1f%b%x1e",
+      "-z",
+      "--pretty=format:%H%x00%s%x00%b",
       `${from.raw}...${to.raw}`,
       DIRECTORY_TO_CHECK!,
     ],
@@ -128,18 +135,22 @@ function getCommits(from: Tag, to: Tag): Array<Commit> {
 
   invariant(stdout.trim() !== "", "No commits found between tags");
 
-  let gitCommits = stdout
-    .split("\x1e")
-    .filter((entry) => entry.trim() !== "")
-    .map((entry): Commit => {
-      let [sha, subject, body] = entry.trim().split("\x1f");
-      return { sha, subject, body };
-    });
+  // Commit messages can't contain NUL, so it separates fields and commits
+  let fields = stdout.split("\0");
+  let gitCommits: Array<Commit> = [];
+  for (let i = 0; i < fields.length; i += 3) {
+    let [sha, subject, body] = fields.slice(i, i + 3).map((f) => f.trim());
+    invariant(/^[0-9a-f]{40}$/.test(sha), `Unexpected commit SHA: ${sha}`);
+    gitCommits.push({ sha, subject, body });
+  }
   debug(`> commitCount: ${gitCommits.length}`);
   return gitCommits;
 }
 
-async function commentOnPrAndLinkedIssues(pr: MergedPR, latest: Tag) {
+async function commentOnPrAndLinkedIssues(
+  pr: { number: number; issues: Array<number> },
+  latest: Tag,
+) {
   let prComment = `🤖 Hello there,\n\nWe recently published version \`${latest.clean}\` which includes this pull request. If you'd like to take it for a test run please try it out and let us know what you think!\n\nThanks!`;
 
   debug(`\nPR: https://github.com/${GITHUB_REPOSITORY}/pull/${pr.number}`);
@@ -230,8 +241,9 @@ async function commentOnIssue(issue: number, latest: Tag) {
 
 type MergedPR = {
   number: number;
+  url: string;
+  body: string;
   commit: Commit;
-  issues: Array<number>;
 };
 
 type Tag = {
@@ -275,24 +287,20 @@ async function findMergedPRs(
         return;
       }
 
-      let linkedIssues = getIssuesLinkedToPullRequest(pr.url);
-      let issuesClosedViaBody = getIssuesClosedViaBody(pr.body).filter(isIssue);
-
-      debug(
-        JSON.stringify({ pr: pr.number, linkedIssues, issuesClosedViaBody }),
-      );
-
-      let uniqueIssues = new Set([...linkedIssues, ...issuesClosedViaBody]);
-
-      return {
-        number: pr.number,
-        commit,
-        issues: [...uniqueIssues],
-      };
+      return { number: pr.number, url: pr.url, body: pr.body, commit };
     }),
   );
 
   return result.filter((pr: any): pr is MergedPR => pr != null);
+}
+
+function getClosedIssues(pr: MergedPR): Array<number> {
+  let linkedIssues = getIssuesLinkedToPullRequest(pr.url);
+  let issuesClosedViaBody = getIssuesClosedViaBody(pr.body).filter(isIssue);
+
+  debug(JSON.stringify({ pr: pr.number, linkedIssues, issuesClosedViaBody }));
+
+  return [...new Set([...linkedIssues, ...issuesClosedViaBody])];
 }
 
 type ReferencedIssueResult = {
@@ -346,22 +354,17 @@ function isIssue(number: number): boolean {
   let cached = isIssueCache.get(number);
   if (cached !== undefined) return cached;
 
-  let result = false;
-  try {
-    let stdout = logAndExec(
-      [
-        "gh",
-        "api",
-        `repos/${GITHUB_REPOSITORY}/issues/${number}`,
-        "--jq",
-        'has("pull_request")',
-      ],
-      true,
-    );
-    result = stdout === "false";
-  } catch (err) {
-    debug(`⚠️ Unable to look up #${number}: ${String(err)}`);
-  }
+  let stdout = logAndExec(
+    [
+      "gh",
+      "api",
+      `repos/${GITHUB_REPOSITORY}/issues/${number}`,
+      "--jq",
+      'has("pull_request")',
+    ],
+    true,
+  );
+  let result = stdout === "false";
   if (!result) debug(`> skipping #${number}: not an issue`);
   isIssueCache.set(number, result);
   return result;
