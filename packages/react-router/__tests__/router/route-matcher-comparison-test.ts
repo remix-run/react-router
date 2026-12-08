@@ -310,6 +310,63 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       );
     });
 
+    it("prefers the earlier sibling over an equally specific optional variant", () => {
+      assertSameBehavior(
+        [
+          {
+            path: ":p?",
+            id: "parent",
+            children: [
+              { path: ":a/:b", id: "ab" },
+              { path: ":c", id: "c" },
+            ],
+          },
+        ],
+        "/x/y",
+        { routeIds: ["parent", "ab"], params: { a: "x", b: "y" } },
+      );
+    });
+
+    it("matches a literal `$` after a param", () => {
+      let routes: DataRouteObject[] = [
+        { path: "/invoice/:id$?", id: "invoice" },
+      ];
+
+      assertSameBehavior(routes, "/invoice/123$", {
+        routeIds: ["invoice"],
+        params: { id: "123" },
+      });
+      assertSameBehavior(routes, "/invoice/123", null);
+    });
+
+    it("matches below a `//` path only where the pathname has an empty segment", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/users/:id",
+          id: "user",
+          children: [
+            {
+              path: "/users/:id//",
+              id: "empty",
+              children: [{ path: "edit?", id: "edit" }],
+            },
+          ],
+        },
+      ];
+
+      assertSameBehavior(routes, "/users/123/edit", null);
+      assertSameBehavior(
+        routes,
+        "/users/123/edit",
+        { routeIds: ["user"], params: { id: "123" } },
+        true,
+      );
+      assertSameBehavior(routes, "/users/123//", {
+        routeIds: ["user", "empty", "edit"],
+        params: { id: "123" },
+      });
+    });
+
     it("matches children that add no segments under a splat parent", () => {
       assertSameBehavior(
         [

@@ -11,6 +11,7 @@ import type {
   RouteObject,
 } from "./utils";
 import {
+  compareIndexes,
   decodePath,
   explodeOptionalSegments,
   isAbsoluteChildPath,
@@ -159,14 +160,14 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     if (
       pathname == null ||
       !pathname.startsWith("/") ||
-      !isWellFormed(pathname)
+      unpairedSurrogateRe.test(pathname)
     ) {
       return;
     }
 
     let decoded = decodePath(pathname);
     let lookupPathname = pathname;
-    if (isMalformed(pathname)) {
+    if (!canDecode(pathname)) {
       // The default matcher matches a pathname it can't decode as is, so
       // have the trie read every `%` literally
       decoded = pathname;
@@ -391,7 +392,8 @@ function convertReactRouterPathToRoutePattern(path: string): {
 }
 
 function escapeRoutePatternLiteral(value: string): string {
-  return value.replace(/[\\():*]/g, "\\$&");
+  // `$` would continue a param name (`:id$`)
+  return value.replace(/[\\():*$]/g, "\\$&");
 }
 
 function validateRouteMatchParams<
@@ -425,6 +427,10 @@ function prioritizeValidatedMatches<
       // (`path: ""`) or with a slash ranks above the same path without one
       Number(b.data.branch.path.endsWith("/")) -
         Number(a.data.branch.path.endsWith("/")) ||
+      compareIndexes(
+        a.data.branch.routesMeta.map((meta) => meta.childrenIndex),
+        b.data.branch.routesMeta.map((meta) => meta.childrenIndex),
+      ) ||
       a.data.order - b.data.order,
   );
 }
@@ -485,6 +491,15 @@ function convertRoutePatternMatchToRouteMatches<
       matchedPathname === "/"
         ? pathname
         : pathname.slice(matchedPathname.length) || "/";
+    // The default matcher's `//` path doesn't consume its empty segment, so it
+    // only matches where the pathname ends or has one
+    if (
+      /^\/{2,}$/.test(meta.relativePath) &&
+      remaining !== "/" &&
+      !remaining.startsWith("//")
+    ) {
+      return null;
+    }
     // `files*` is the legacy form of `files/*`
     let path = meta.relativePath
       .replace(/([^/])\*$/, "$1/*")
@@ -537,21 +552,15 @@ function convertRoutePatternMatchToRouteMatches<
   return matches;
 }
 
-function isWellFormed(value: string): boolean {
-  try {
-    encodeURI(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
+// Unpaired UTF-16 surrogates, which `encodeURIComponent` throws on
+const unpairedSurrogateRe =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-function isMalformed(value: string): boolean {
+function canDecode(value: string): boolean {
   try {
-    decodeURIComponent(value);
-    return false;
+    return typeof decodeURIComponent(value) === "string";
   } catch {
-    return true;
+    return false;
   }
 }
 

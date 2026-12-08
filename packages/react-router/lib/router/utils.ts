@@ -1452,7 +1452,7 @@ function computeScore(path: string, index: boolean | undefined): number {
     );
 }
 
-function compareIndexes(a: number[], b: number[]): number {
+export function compareIndexes(a: number[], b: number[]): number {
   let siblings =
     a.length === b.length && a.slice(0, -1).every((n, i) => n === b[i]);
 
