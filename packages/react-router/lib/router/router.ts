@@ -70,7 +70,7 @@ import {
   prependBasename,
   resolveTo,
   stripBasename,
-  trimAbsoluteMask,
+  resolveMask,
   RouterContextProvider,
   getRoutePattern,
   removeDoubleSlashes,
@@ -5485,9 +5485,8 @@ function normalizeTo(
   return createPath(path);
 }
 
-// Resolve a navigation mask the same way <Link mask> computes its href: from
-// the current mask (without the basename) rather than the current location,
-// then prepend the basename so history writes the URL the link advertised.
+// Resolve a navigation mask the same way <Link mask> computes its href, so
+// history writes the URL the link advertised
 function normalizeMask(
   mask: To,
   currentMask: Path | undefined,
@@ -5500,25 +5499,13 @@ function normalizeMask(
   }
   // A cross-origin absolute mask is rejected by the caller, which validates
   // the original mask against the router's origin
-  mask = trimAbsoluteMask(mask, basename) ?? mask;
-
-  let maskPath = resolveTo(
-    typeof mask === "string"
-      ? mask
-      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
-    [],
+  return resolveMask(
+    mask,
     currentMask
       ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
-      : "/",
-    true,
+      : undefined,
+    basename,
   );
-  if (basename !== "/") {
-    maskPath.pathname = prependBasename({
-      basename,
-      pathname: maskPath.pathname,
-    });
-  }
-  return maskPath;
 }
 
 // Normalize navigation options by converting formMethod=GET formData objects to

@@ -41,9 +41,8 @@ import {
   joinPaths,
   matchPath,
   parseToInfo,
-  resolveTo,
+  resolveMask,
   stripBasename,
-  trimAbsoluteMask,
 } from "../router/utils";
 import { ABSOLUTE_URL_REGEX } from "../router/url";
 import { validateDocumentNavigationTarget } from "../router/navigation";
@@ -1356,33 +1355,14 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     let href = useHref(to, { relative });
     let location = useLocation();
 
-    let maskedHref: string | null = null;
-
-    if (mask) {
-      // Inlined version of the `useHref` logic operating off the masked location
-      // instead of the current location
-      // An absolute mask URL renders as its path on the server and client alike,
-      // and navigate() rejects a cross-origin one when the link is clicked
-      let resolved = resolveTo(
-        trimAbsoluteMask(mask, basename) ?? mask,
-        [],
-        location.mask ? location.mask.pathname : "/",
-        true,
-      );
-
-      // If we're operating within a basename, prepend it to the pathname prior
-      // to creating the href.  If this is a root navigation, then just use the raw
-      // basename which allows the basename to have full control over the presence
-      // of a trailing slash on root links
-      if (basename !== "/") {
-        resolved.pathname =
-          resolved.pathname === "/"
-            ? basename
-            : joinPaths([basename, resolved.pathname]);
-      }
-
-      maskedHref = navigator.createHref(resolved);
-    }
+    // Resolved the same way navigate() resolves it, so the href is the URL the
+    // click writes to history.  A cross-origin absolute mask renders as its
+    // path and navigate() rejects it when the link is clicked
+    let maskedHref = mask
+      ? navigator.createHref(
+          resolveMask(mask, location.mask?.pathname, basename),
+        )
+      : null;
 
     let [shouldPrefetch, prefetchRef, prefetchHandlers] = usePrefetchBehavior(
       prefetch,

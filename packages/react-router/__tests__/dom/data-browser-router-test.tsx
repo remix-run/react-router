@@ -3683,6 +3683,59 @@ function testDomRouter(
         },
       );
 
+      it("doesn't inherit the current mask's search or hash for an object mask", async () => {
+        let testWindow = getWindow("/");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component: () => (
+                <div>
+                  <Link to="/gallery?image=1" mask="/images/1?size=lg#top">
+                    Open
+                  </Link>
+                  <Link to="/gallery?image=2" mask={{ pathname: "/images/2" }}>
+                    Next
+                  </Link>
+                  <Outlet />
+                </div>
+              ),
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+              ],
+            },
+          ],
+          { window: testWindow },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=1"),
+        );
+        let next = screen.getByText("Next");
+        expect(next.getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/images/2" : "/images/2",
+        );
+
+        fireEvent.click(next);
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=2"),
+        );
+        expect(router.state.location.mask).toEqual({
+          pathname: "/images/2",
+          search: "",
+          hash: "",
+        });
+        expect(
+          name === "<DataHashRouter>"
+            ? testWindow.location.hash
+            : testWindow.location.pathname +
+                testWindow.location.search +
+                testWindow.location.hash,
+        ).toBe(name === "<DataHashRouter>" ? "#/images/2" : "/images/2");
+      });
+
       it("renders a cross-origin absolute mask as its path", () => {
         let router = createTestRouter(
           [
