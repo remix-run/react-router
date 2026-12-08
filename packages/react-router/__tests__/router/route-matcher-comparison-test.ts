@@ -42,6 +42,30 @@ describe("V6 regex and route-pattern matcher comparison", () => {
     expect(matcher.match("/leaf")).toBeNull();
   });
 
+  it("orders equally specific variants of one route without comparing their positions", () => {
+    // 924 variants match six segments, all equally specific
+    let path = Array.from({ length: 12 }, (_, i) => `:p${i}?`).join("/");
+    let matcher = new RoutePatternDataRouteMatcher("/");
+    let branches = matcher.update([{ path, id: "params" }]);
+    let reads = 0;
+    for (let meta of branches.flatMap((branch) => branch.routesMeta)) {
+      let { childrenIndex } = meta;
+      Object.defineProperty(meta, "childrenIndex", {
+        get: () => (reads++, childrenIndex),
+      });
+    }
+
+    expect(summarizeMatches(matcher.match("/a/b/c/d/e/f"))).toEqual({
+      routeIds: ["params"],
+      params: { p0: "a", p1: "b", p2: "c", p3: "d", p4: "e", p5: "f" },
+    });
+    // Reading every discovery candidate orders all of them
+    expect(
+      Array.from(matcher.matchDiscoveryCandidates("/a/b/c/d/e/f")).length,
+    ).toBeGreaterThan(1000);
+    expect(reads).toBe(0);
+  });
+
   describe("shared behavior", () => {
     function assertSameBehavior(
       routes: DataRouteObject[],

@@ -174,10 +174,31 @@ legacy matcher's rules. An earlier sibling route goes before a later one, even
 when the later one would fill an optional segment of their parent: `:p?` with
 children `:a/:b` and `:c` matches `/x/y` with `{ a: "x", b: "y" }`. Otherwise
 it fills earlier optional segments first and prefers children over their
-parents. These rules can contradict each other when several routes tie, such as
-a pathless layout's child next to two siblings. The legacy matcher's choice then
-depends on the order in which it sorts its routes, while the new matcher fills
-earlier optional segments first.
+parents.
+
+These rules can contradict each other when an optional parent has a pathless
+layout next to two sibling routes:
+
+```ts
+const routes = [
+  {
+    path: ":p?",
+    children: [
+      { children: [{ path: ":d/:e" }] },
+      { path: ":a/:b" },
+      { path: ":c" },
+    ],
+  },
+];
+```
+
+All three children match `/x/y` equally: `:a/:b` goes before its later sibling
+`:c`, `:c` goes before `:d/:e` because it fills `:p`, and `:d/:e` goes before
+`:a/:b` because its layout is declared first. The legacy matcher's choice then
+depends on the order in which it sorts its routes, and it matches `:a/:b`. The
+new matcher takes the first match that no other tied match goes before, and
+when there is none, the one that fills earlier optional segments first, so it
+matches `:c` with `{ p: "x", c: "y" }`.
 
 If you use `patchRoutesOnNavigation`, the most specific partial match may be in
 a different branch than the route you're looking for, such as `/acme` for

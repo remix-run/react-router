@@ -411,18 +411,35 @@ function validateRouteMatchParams<
   );
 }
 
-function prioritizeValidatedMatches<
+// Yields matches best first, ordering equally specific matches of different
+// routes only as far as they're read
+function* prioritizeValidatedMatches<
   RouteObjectType extends RouteObject = RouteObject,
 >(
   matches: Match<string, OrderedBranch<RouteObjectType>>[],
-): Match<string, OrderedBranch<RouteObjectType>>[] {
+): Generator<Match<string, OrderedBranch<RouteObjectType>>> {
   matches.sort((a, b) => compareMatches(a, b) || a.data.order - b.data.order);
 
-  // Order each run of equally specific matches as a set: pairwise, the
-  // default matcher prefers the earlier of two sibling routes and otherwise
-  // the earlier variant (earlier optional segments present first, children
-  // before parents), and those rules can disagree in a cycle
+  // The end of the variants of one route from `start`
+  let other = 0;
   for (let start = 0; start < matches.length; ) {
+    if (other <= start) {
+      let route = getLeafRoute(matches[start]);
+      other = start + 1;
+      while (other < matches.length && getLeafRoute(matches[other]) === route) {
+        other++;
+      }
+    }
+    // Variants of one route are already in order, unless the last of them
+    // ties with another route's match
+    if (
+      other === matches.length ||
+      compareMatches(matches[other - 1], matches[other]) !== 0
+    ) {
+      yield* matches.slice(start, other);
+      start = other;
+      continue;
+    }
     let end = start + 1;
     while (
       end < matches.length &&
@@ -430,17 +447,9 @@ function prioritizeValidatedMatches<
     ) {
       end++;
     }
-    if (end - start > 1) {
-      matches.splice(
-        start,
-        end - start,
-        ...orderTies(matches.slice(start, end)),
-      );
-    }
+    yield* orderTies(matches.slice(start, end));
     start = end;
   }
-
-  return matches;
 }
 
 function compareMatches<RouteObjectType extends RouteObject = RouteObject>(
@@ -460,21 +469,59 @@ function compareMatches<RouteObjectType extends RouteObject = RouteObject>(
   );
 }
 
-// Repeatedly take the first match (in variant order) that no other remaining
-// match goes before, or the first one if they all do
-function orderTies<RouteObjectType extends RouteObject = RouteObject>(
+// Order a run of equally specific matches (sorted in variant order) as a set:
+// pairwise, the default matcher prefers the earlier of two sibling routes and
+// otherwise the earlier variant (earlier optional segments present first,
+// children before parents), and those rules can disagree in a cycle. So
+// repeatedly take the first match that no other remaining match goes before,
+// or the first one if they all do.
+//
+// Variants of one route always go in variant order, and whatever goes before
+// a later variant also goes before the route's first remaining one, so only
+// that first one per route needs comparing.
+function* orderTies<RouteObjectType extends RouteObject = RouteObject>(
   ties: Match<string, OrderedBranch<RouteObjectType>>[],
-): Match<string, OrderedBranch<RouteObjectType>>[] {
-  let ordered: Match<string, OrderedBranch<RouteObjectType>>[] = [];
-  while (ties.length > 0) {
-    let next =
-      ties.find((a) =>
-        ties.every((b) => b === a || !goesBefore(b.data, a.data)),
-      ) ?? ties[0];
-    ordered.push(next);
-    ties = ties.filter((match) => match !== next);
+): Generator<Match<string, OrderedBranch<RouteObjectType>>> {
+  let variantsByRoute = new Map<
+    RouteObjectType,
+    Match<string, OrderedBranch<RouteObjectType>>[]
+  >();
+  for (let match of ties) {
+    let route = getLeafRoute(match);
+    let variants = variantsByRoute.get(route);
+    if (variants) {
+      variants.push(match);
+    } else {
+      variantsByRoute.set(route, [match]);
+    }
   }
-  return ordered;
+
+  let queues = [...variantsByRoute.values()].map((variants) => ({
+    variants,
+    next: 0,
+  }));
+  while (queues.length > 0) {
+    let heads = queues.map(({ variants, next }) => variants[next].data);
+    let first = heads.filter((a) =>
+      heads.every((b) => b === a || !goesBefore(b, a)),
+    );
+    let head = (first.length > 0 ? first : heads).reduce((a, b) =>
+      b.order < a.order ? b : a,
+    );
+    let index = heads.indexOf(head);
+    let queue = queues[index];
+    yield queue.variants[queue.next++];
+    if (queue.next === queue.variants.length) {
+      queues.splice(index, 1);
+    }
+  }
+}
+
+function getLeafRoute<RouteObjectType extends RouteObject = RouteObject>(
+  match: Match<string, OrderedBranch<RouteObjectType>>,
+): RouteObjectType {
+  let { routesMeta } = match.data.branch;
+  return routesMeta[routesMeta.length - 1].route;
 }
 
 function goesBefore(a: OrderedBranch, b: OrderedBranch): boolean {
@@ -495,8 +542,7 @@ function countMissingOptionalParams<
 function isIndexMatch<RouteObjectType extends RouteObject = RouteObject>(
   match: Match<string, OrderedBranch<RouteObjectType>>,
 ): boolean {
-  let { routesMeta } = match.data.branch;
-  return routesMeta[routesMeta.length - 1].route.index === true;
+  return getLeafRoute(match).index === true;
 }
 
 function hasParamValidators<RouteObjectType extends RouteObject = RouteObject>(
