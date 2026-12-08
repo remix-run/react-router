@@ -167,9 +167,17 @@ const routes = [
 
 The legacy matcher scores `/:lang/docs` and `/docs/:page` the same and fills
 the earlier segment, `{ lang: "docs" }`. The new matcher selects `/docs/:page`
-because its static `docs` segment comes first, `{ page: "docs" }`. When two
-matches are equally specific, the new matcher fills earlier optional segments
-first.
+because its static `docs` segment comes first, `{ page: "docs" }`.
+
+When matches are equally specific, the new matcher breaks the tie like the
+legacy matcher's rules. An earlier sibling route goes before a later one, even
+when the later one would fill an optional segment of their parent: `:p?` with
+children `:a/:b` and `:c` matches `/x/y` with `{ a: "x", b: "y" }`. Otherwise
+it fills earlier optional segments first and prefers children over their
+parents. These rules can contradict each other when several routes tie, such as
+a pathless layout's child next to two siblings. The legacy matcher's choice then
+depends on the order in which it sorts its routes, while the new matcher fills
+earlier optional segments first.
 
 If you use `patchRoutesOnNavigation`, the most specific partial match may be in
 a different branch than the route you're looking for, such as `/acme` for

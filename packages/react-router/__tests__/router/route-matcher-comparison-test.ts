@@ -325,6 +325,22 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         "/x/y",
         { routeIds: ["parent", "ab"], params: { a: "x", b: "y" } },
       );
+      // The sibling under a pathless layout is filled after `:c` fills `:p`
+      assertSameBehavior(
+        [
+          {
+            path: ":p?",
+            id: "parent",
+            children: [
+              { id: "layout", children: [{ path: ":d/:e", id: "deep" }] },
+              { path: ":c", id: "c" },
+              { path: ":a/:b", id: "ab" },
+            ],
+          },
+        ],
+        "/x/y",
+        { routeIds: ["parent", "c"], params: { p: "x", c: "y" } },
+      );
     });
 
     it("matches a literal `$` after a param", () => {
@@ -570,6 +586,29 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       ).toEqual({
         routeIds: ["static-prefix"],
         params: { "*": "one/two/three" },
+      });
+    });
+
+    it("breaks a cycle among equally specific matches by variant order", () => {
+      // `ab` goes before its later sibling `c`, `c` fills `:p` before `deep`
+      // leaves it empty, and `deep`'s layout is declared before `ab`
+      let routes: DataRouteObject[] = [
+        {
+          path: ":p?",
+          id: "parent",
+          children: [
+            { id: "layout", children: [{ path: ":d/:e", id: "deep" }] },
+            { path: ":a/:b", id: "ab" },
+            { path: ":c", id: "c" },
+          ],
+        },
+      ];
+
+      let routePattern = new RoutePatternDataRouteMatcher("/");
+      routePattern.update(routes);
+      expect(summarizeMatches(routePattern.match("/x/y"))).toEqual({
+        routeIds: ["parent", "c"],
+        params: { p: "x", c: "y" },
       });
     });
 

@@ -11,7 +11,7 @@ import type {
   RouteObject,
 } from "./utils";
 import {
-  compareIndexes,
+  compareIndexes as compareSiblingIndexes,
   decodePath,
   explodeOptionalSegments,
   isAbsoluteChildPath,
@@ -416,23 +416,72 @@ function prioritizeValidatedMatches<
 >(
   matches: Match<string, OrderedBranch<RouteObjectType>>[],
 ): Match<string, OrderedBranch<RouteObjectType>>[] {
-  return matches.sort(
-    (a, b) =>
-      descending(a, b) ||
-      Number(hasParamValidators(b)) - Number(hasParamValidators(a)) ||
-      // A literal `.xml` ranks above `:lang?.xml` without its param
-      countMissingOptionalParams(a) - countMissingOptionalParams(b) ||
-      Number(isIndexMatch(b)) - Number(isIndexMatch(a)) ||
-      // Like the default matcher, a route that ends at its parent's path
-      // (`path: ""`) or with a slash ranks above the same path without one
-      Number(b.data.branch.path.endsWith("/")) -
-        Number(a.data.branch.path.endsWith("/")) ||
-      compareIndexes(
-        a.data.branch.routesMeta.map((meta) => meta.childrenIndex),
-        b.data.branch.routesMeta.map((meta) => meta.childrenIndex),
-      ) ||
-      a.data.order - b.data.order,
+  matches.sort((a, b) => compareMatches(a, b) || a.data.order - b.data.order);
+
+  // Order each run of equally specific matches as a set: pairwise, the
+  // default matcher prefers the earlier of two sibling routes and otherwise
+  // the earlier variant (earlier optional segments present first, children
+  // before parents), and those rules can disagree in a cycle
+  for (let start = 0; start < matches.length; ) {
+    let end = start + 1;
+    while (
+      end < matches.length &&
+      compareMatches(matches[start], matches[end]) === 0
+    ) {
+      end++;
+    }
+    if (end - start > 1) {
+      matches.splice(
+        start,
+        end - start,
+        ...orderTies(matches.slice(start, end)),
+      );
+    }
+    start = end;
+  }
+
+  return matches;
+}
+
+function compareMatches<RouteObjectType extends RouteObject = RouteObject>(
+  a: Match<string, OrderedBranch<RouteObjectType>>,
+  b: Match<string, OrderedBranch<RouteObjectType>>,
+): number {
+  return (
+    descending(a, b) ||
+    Number(hasParamValidators(b)) - Number(hasParamValidators(a)) ||
+    // A literal `.xml` ranks above `:lang?.xml` without its param
+    countMissingOptionalParams(a) - countMissingOptionalParams(b) ||
+    Number(isIndexMatch(b)) - Number(isIndexMatch(a)) ||
+    // Like the default matcher, a route that ends at its parent's path
+    // (`path: ""`) or with a slash ranks above the same path without one
+    Number(b.data.branch.path.endsWith("/")) -
+      Number(a.data.branch.path.endsWith("/"))
   );
+}
+
+// Repeatedly take the first match (in variant order) that no other remaining
+// match goes before, or the first one if they all do
+function orderTies<RouteObjectType extends RouteObject = RouteObject>(
+  ties: Match<string, OrderedBranch<RouteObjectType>>[],
+): Match<string, OrderedBranch<RouteObjectType>>[] {
+  let ordered: Match<string, OrderedBranch<RouteObjectType>>[] = [];
+  while (ties.length > 0) {
+    let next =
+      ties.find((a) =>
+        ties.every((b) => b === a || !goesBefore(b.data, a.data)),
+      ) ?? ties[0];
+    ordered.push(next);
+    ties = ties.filter((match) => match !== next);
+  }
+  return ordered;
+}
+
+function goesBefore(a: OrderedBranch, b: OrderedBranch): boolean {
+  let aIndexes = a.branch.routesMeta.map((meta) => meta.childrenIndex);
+  let bIndexes = b.branch.routesMeta.map((meta) => meta.childrenIndex);
+  let siblingOrder = compareSiblingIndexes(aIndexes, bIndexes);
+  return siblingOrder !== 0 ? siblingOrder < 0 : a.order < b.order;
 }
 
 function countMissingOptionalParams<
