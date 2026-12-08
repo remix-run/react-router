@@ -478,6 +478,119 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
   });
 
+  test("reloads when a route adds a client export", async ({ page, dev }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index } from "@react-router/dev/routes";
+
+        export default [index("./routes/index.tsx")];
+      `,
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+
+        export default function Index({ loaderData }) {
+          return (
+            <>
+              <p data-loader>{loaderData ?? "none"}</p>
+              <Link to="?again">Again</Link>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const loaderData = page.locator("[data-loader]");
+    await expect(loaderData).toHaveText("none");
+
+    // The `clientLoader` chunk was never loaded, so it can't be hot updated
+    const reloaded = page.waitForEvent("load");
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace(
+        "export default",
+        `export function clientLoader() {
+          return "clientLoader";
+        }
+
+        export default`,
+      ),
+    );
+    await reloaded;
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("link", { name: "Again" }).click();
+    await expect(loaderData).toHaveText("clientLoader");
+    expect(documentRequests).toHaveLength(2);
+    expect(page.errors).toEqual([]);
+  });
+
+  test("keeps routes discovered between HMR updates", async ({ page, dev }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index, route } from "@react-router/dev/routes";
+
+        export default [
+          index("./routes/index.tsx"),
+          route("other", "./routes/other.tsx"),
+        ];
+      `,
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+
+        export default function Index() {
+          return <h1>Index: 0</h1>;
+        }
+      `,
+      "app/routes/other.tsx": `
+        export default function Other() {
+          return <h1>Other</h1>;
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const heading = page.getByRole("heading");
+
+    // Fast Refresh renders the link, which discovers the route
+    const discovered = page.waitForResponse((response) =>
+      response.url().includes("/other.manifest"),
+    );
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace(
+        "<h1>Index: 0</h1>",
+        `<><h1>Index: 1</h1><Link to="/other">Other</Link></>`,
+      ),
+    );
+    await expect(heading).toHaveText("Index: 1");
+    await discovered;
+    await page.waitForFunction(
+      () => "routes/other" in (window as any).__reactRouterDataRouter.manifest,
+    );
+
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace("Index: 1", "Index: 2"),
+    );
+    await expect(heading).toHaveText("Index: 2");
+    await page.getByRole("link", { name: "Other" }).click();
+    await expect(heading).toHaveText("Other");
+    expect(page.errors).toEqual([]);
+  });
+
   test("Fast Refreshes a route component without a loader", async ({
     page,
     dev,
