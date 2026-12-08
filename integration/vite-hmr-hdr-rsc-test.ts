@@ -7,6 +7,20 @@ import { test, createEditor, viteConfig } from "./helpers/vite.js";
 
 const templateName = "rsc-vite-framework" as const satisfies TemplateName;
 
+// No `@vitejs/plugin-react`, as in the RSC Framework Mode template
+const viteConfigWithoutFastRefresh = async (port: number) => `
+  import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+  import rsc from "@vitejs/plugin-rsc";
+
+  export default {
+    ${await viteConfig.server({ port })}
+    plugins: [
+      reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
+      rsc(),
+    ],
+  };
+`;
+
 test.describe("Vite HMR & HDR (RSC)", () => {
   test("preserves client middleware during route HMR", async ({
     page,
@@ -483,19 +497,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     dev,
   }) => {
     const files: Files = async ({ port }) => ({
-      // No `@vitejs/plugin-react`, as in the RSC Framework Mode template
-      "vite.config.js": `
-        import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
-        import rsc from "@vitejs/plugin-rsc";
-
-        export default {
-          ${await viteConfig.server({ port })}
-          plugins: [
-            reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
-            rsc(),
-          ],
-        };
-      `,
+      "vite.config.js": await viteConfigWithoutFastRefresh(port),
       "app/routes.ts": `
         import { index, layout, route } from "@react-router/dev/routes";
 
@@ -563,19 +565,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       dev,
     }) => {
       const files: Files = async ({ port }) => ({
-        // No `@vitejs/plugin-react`, as in the RSC Framework Mode template
-        "vite.config.js": `
-          import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
-          import rsc from "@vitejs/plugin-rsc";
-
-          export default {
-            ${await viteConfig.server({ port })}
-            plugins: [
-              reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
-              rsc(),
-            ],
-          };
-        `,
+        "vite.config.js": await viteConfigWithoutFastRefresh(port),
         "app/routes.ts": `
           import { index } from "@react-router/dev/routes";
 
@@ -647,6 +637,81 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       expect(page.errors).toEqual([]);
     });
   }
+
+  test("updates routes edited while an HMR revalidation is pending", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfigWithoutFastRefresh(port),
+      "app/routes.ts": `
+        import { index, route } from "@react-router/dev/routes";
+
+        export default [
+          route("parent", "./routes/parent.tsx", [index("./routes/child.tsx")]),
+        ];
+      `,
+      "app/routes/parent.tsx": `
+        import { Outlet } from "react-router";
+
+        export function shouldRevalidate() {
+          return false;
+        }
+
+        export default function Parent() {
+          return <><h1>Parent: before</h1><Outlet /></>;
+        }
+      `,
+      "app/routes/child.tsx": `
+        export default function Child() {
+          return <h2>Child: before</h2>;
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/parent`, {
+      waitUntil: "networkidle",
+    });
+    const parent = page.getByRole("heading", { level: 1 });
+    const child = page.getByRole("heading", { level: 2 });
+    await expect(parent).toHaveText("Parent: before");
+
+    // Hold the parent's HMR revalidation open until the child is edited
+    let releaseParentRequest!: () => void;
+    const parentRequestHeld = new Promise<void>(
+      (resolve) => (releaseParentRequest = resolve),
+    );
+    let rscRequests = 0;
+    await page.route(/\.rsc/, async (route) => {
+      if (rscRequests++ === 0) await parentRequestHeld;
+      await route.continue();
+    });
+
+    let rscRequest = page.waitForRequest(/\.rsc/);
+    await edit("app/routes/parent.tsx", (contents) =>
+      contents.replace("Parent: before", "Parent: after"),
+    );
+    await rscRequest;
+    rscRequest = page.waitForRequest(/\.rsc/);
+    await edit("app/routes/child.tsx", (contents) =>
+      contents.replace("Child: before", "Child: after"),
+    );
+    await rscRequest;
+    releaseParentRequest();
+
+    await expect(child).toHaveText("Child: after");
+    await expect(parent).toHaveText("Parent: after");
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
 
   test("does not revalidate a component-only change with Fast Refresh", async ({
     page,

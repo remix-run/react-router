@@ -444,10 +444,11 @@ function createRouterFromPayload({
     hasLoader: boolean;
     hasClientMiddleware: boolean;
   };
-  // The latest HMR update for each route. The router only commits HMR routes
+  // HMR updates the router hasn't committed yet. It only commits HMR routes
   // once a navigation lands, so each update rebuilds the committed routes
   // with all of them
   let hmrRouteUpdates = new Map<string, HMRRouteUpdate>();
+  let hmrCommittedRoutes: DataRouteObject[] | undefined;
   // Routes an HMR revalidation is refetching, whatever their
   // `shouldRevalidate` returns, so their updated elements render
   let hmrRevalidationRouteIds = new Set<string>();
@@ -457,11 +458,17 @@ function createRouterFromPayload({
     routeUpdateByRouteId: Map<string, HMRRouteUpdate>,
     revalidate = false,
   ) => {
+    const oldRoutes = (window as WindowWithRouterGlobals)
+      .__reactRouterDataRouter.routes;
+    // While HMR routes are pending, the committed routes only change when the
+    // router commits them
+    if (oldRoutes !== hmrCommittedRoutes) {
+      hmrRouteUpdates.clear();
+      hmrCommittedRoutes = oldRoutes;
+    }
     routeUpdateByRouteId.forEach((routeUpdate, routeId) =>
       hmrRouteUpdates.set(routeId, routeUpdate),
     );
-    const oldRoutes = (window as WindowWithRouterGlobals)
-      .__reactRouterDataRouter.routes;
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
 
     function walkRoutes(
