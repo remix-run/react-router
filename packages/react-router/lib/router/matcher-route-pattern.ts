@@ -69,10 +69,11 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     branches.forEach((branch, order) => {
       let route = branch.routesMeta[branch.routesMeta.length - 1].route;
       // Join the route paths without collapsing empty segments within one
-      // (`/a//b`), like the default matcher matches each route's own path
+      // (`/a//b`), like the default matcher matches each route's own path. A
+      // slash-only path (an absolute child equal to its parent) adds nothing.
       let path = branch.routesMeta.reduce(
         (parentPath, { relativePath }) =>
-          relativePath
+          /[^/]/.test(relativePath)
             ? `${parentPath.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`
             : parentPath,
         "",
@@ -188,7 +189,11 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     }
 
     for (let match of prioritizeValidatedMatches(matches)) {
-      let routeMatches = convertRoutePatternMatchToRouteMatches(match, decoded);
+      let routeMatches = convertRoutePatternMatchToRouteMatches(
+        match,
+        decoded,
+        allowPartial,
+      );
 
       if (routeMatches && validateRouteMatchParams(routeMatches)) {
         yield [match, routeMatches];
@@ -404,6 +409,10 @@ function prioritizeValidatedMatches<
       // A literal `.xml` ranks above `:lang?.xml` without its param
       countMissingOptionalParams(a) - countMissingOptionalParams(b) ||
       Number(isIndexMatch(b)) - Number(isIndexMatch(a)) ||
+      // Like the default matcher, a route that ends at its parent's path
+      // (`path: ""`) or with a slash ranks above the same path without one
+      Number(b.data.branch.path.endsWith("/")) -
+        Number(a.data.branch.path.endsWith("/")) ||
       a.data.order - b.data.order,
   );
 }
@@ -442,6 +451,7 @@ function convertRoutePatternMatchToRouteMatches<
 >(
   match: Match<string, OrderedBranch<RouteObjectType>>,
   pathname: string,
+  allowPartial: boolean,
 ): RouteMatch<string, RouteObjectType>[] | null {
   let { routesMeta } = match.data.branch;
   let isPartial = Boolean(match.params.__rr_partial);
@@ -480,9 +490,12 @@ function convertRoutePatternMatchToRouteMatches<
     if (isSplat) {
       let rest = remaining.slice(prefix.length);
       // Routes below a splat have no path, so they only match when nothing
-      // but slashes is left
+      // but slashes is left, or partially (but an index never does)
       if (!isLast && /[^/]/.test(rest)) {
-        return null;
+        if (!allowPartial || routesMeta[routesMeta.length - 1].route.index) {
+          return null;
+        }
+        isPartial = true;
       }
       params["*"] = decodeEncodedSlashes(rest.length > 1 ? rest.slice(1) : "");
       local = remaining;
@@ -498,11 +511,12 @@ function convertRoutePatternMatchToRouteMatches<
     });
 
     if (!isLast && base !== "/") {
+      let consumed = (matchedPathname === "/" ? "" : matchedPathname) + base;
       matchedPathname = joinPaths([matchedPathname, base]);
-      // `joinPaths` collapses `//` and `\\`, so a child can't continue from
-      // where this route's matched path ends (the default matcher doesn't
-      // match either)
-      if (!pathname.startsWith(matchedPathname)) {
+      // `joinPaths` collapses `//`, `/\\` and `\\/`, so a child can't continue
+      // from where this route's matched path ends (the default matcher
+      // doesn't match either)
+      if (matchedPathname !== consumed) {
         return null;
       }
     }
