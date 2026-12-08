@@ -437,6 +437,10 @@ function createRouterFromPayload({
     }
   });
 
+  // Routes an HMR revalidation is refetching, whatever their
+  // `shouldRevalidate` returns, so their updated elements render
+  let hmrRevalidationRouteIds = new Set<string>();
+
   // @ts-expect-error
   globalVar.__reactRouterDataRouter._updateRoutesForHMR = (
     routeUpdateByRouteId: Map<
@@ -449,6 +453,7 @@ function createRouterFromPayload({
         hasClientMiddleware: boolean;
       }
     >,
+    revalidate = false,
   ) => {
     const oldRoutes = (window as WindowWithRouterGlobals)
       .__reactRouterDataRouter.routes;
@@ -490,7 +495,11 @@ function createRouterFromPayload({
             meta: routeModule.meta,
             parentId: parentId,
             path: route.path,
-            shouldRevalidate: routeModule.shouldRevalidate,
+            shouldRevalidate: routeModule.shouldRevalidate
+              ? (args) =>
+                  hmrRevalidationRouteIds.has(route.id) ||
+                  routeModule.shouldRevalidate(args)
+              : undefined,
           });
           if (route.children) {
             newRoute.children = walkRoutes(route.children, route.id);
@@ -513,6 +522,17 @@ function createRouterFromPayload({
     (
       window as WindowWithRouterGlobals
     ).__reactRouterDataRouter._internalSetRoutes(newRoutes);
+
+    if (revalidate) {
+      let routeIds = Array.from(routeUpdateByRouteId.keys());
+      routeIds.forEach((id) => hmrRevalidationRouteIds.add(id));
+      // Resolves once the revalidation lands, even if a later one interrupts it
+      globalVar.__reactRouterDataRouter
+        .revalidate()
+        .finally(() =>
+          routeIds.forEach((id) => hmrRevalidationRouteIds.delete(id)),
+        );
+    }
   };
 
   return {

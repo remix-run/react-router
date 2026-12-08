@@ -557,6 +557,97 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     expect(page.errors).toEqual([]);
   });
 
+  for (const withLoader of [false, true]) {
+    test(`updates a route component when shouldRevalidate returns false, ${withLoader ? "with" : "without"} a loader`, async ({
+      page,
+      dev,
+    }) => {
+      const files: Files = async ({ port }) => ({
+        // No `@vitejs/plugin-react`, as in the RSC Framework Mode template
+        "vite.config.js": `
+          import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+          import rsc from "@vitejs/plugin-rsc";
+
+          export default {
+            ${await viteConfig.server({ port })}
+            plugins: [
+              reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
+              rsc(),
+            ],
+          };
+        `,
+        "app/routes.ts": `
+          import { index } from "@react-router/dev/routes";
+
+          export default [index("./routes/index.tsx")];
+        `,
+        "app/routes/index.tsx": withLoader
+          ? `
+            import { Link } from "react-router";
+
+            export function loader() {
+              globalThis.loaderCalls = (globalThis.loaderCalls ?? 0) + 1;
+              return globalThis.loaderCalls;
+            }
+
+            export function shouldRevalidate() {
+              return false;
+            }
+
+            export default function Index({ loaderData }) {
+              return (
+                <>
+                  <h2 data-hmr>Index: before</h2>
+                  <p data-loader-calls>{loaderData}</p>
+                  <Link to="?search">Search</Link>
+                </>
+              );
+            }
+          `
+          : `
+            export function shouldRevalidate() {
+              return false;
+            }
+
+            export default function Index() {
+              return <h2 data-hmr>Index: before</h2>;
+            }
+          `,
+      });
+      const { cwd, port } = await dev(files, templateName);
+      const edit = createEditor(cwd);
+      const documentRequests: string[] = [];
+      page.on("request", (request) => {
+        if (request.resourceType() === "document") {
+          documentRequests.push(request.url());
+        }
+      });
+
+      await page.goto(`http://localhost:${port}/`, {
+        waitUntil: "networkidle",
+      });
+      const message = page.locator("[data-hmr]");
+      await expect(message).toHaveText("Index: before");
+
+      await edit("app/routes/index.tsx", (contents) =>
+        contents.replace("Index: before", "Index: after"),
+      );
+
+      await expect(message).toHaveText("Index: after");
+      expect(documentRequests).toHaveLength(1);
+
+      if (withLoader) {
+        // Only the HMR revalidation bypasses `shouldRevalidate`
+        const loaderCalls = page.locator("[data-loader-calls]");
+        await expect(loaderCalls).toHaveText("2");
+        await page.getByRole("link", { name: "Search" }).click();
+        await page.waitForURL(/\?search$/);
+        await expect(loaderCalls).toHaveText("2");
+      }
+      expect(page.errors).toEqual([]);
+    });
+  }
+
   test("does not revalidate a component-only change with Fast Refresh", async ({
     page,
     dev,

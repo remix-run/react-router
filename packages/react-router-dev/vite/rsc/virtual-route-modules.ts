@@ -362,9 +362,7 @@ ${result}`;
             __reactRouterDataRouter._updateRoutesForHMR(new Map([[${JSON.stringify(routeId)}, {
               routeModule: mod,
               ...mod.ReactRouterHMRMeta___,
-            }]]));
-
-            if (${
+            }]]), Boolean(${
               chunk === "shared"
                 ? // Without Fast Refresh, an updated component only renders
                   // once the route's element is refetched
@@ -372,9 +370,7 @@ ${result}`;
                 : ""
             }mod.clientLoader || (
               mod.ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasLoader
-            )) {
-              __reactRouterDataRouter.revalidate();
-            }
+            )));
           }
         });
       ` +
