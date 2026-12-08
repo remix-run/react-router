@@ -19,6 +19,7 @@ catalog:
   react: ^19.2.7
   react-dom: ^19.2.7
   react-server-dom-webpack: ^19.2.7
+  react-test-renderer: ^19.2.7
   typescript: ^6.0.3
   tsdown: ^0.22.0
   wireit: 0.14.12

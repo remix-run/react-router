@@ -24,6 +24,9 @@ catalogs:
     react-server-dom-webpack:
       specifier: ^19.2.7
       version: 19.2.7
+    react-test-renderer:
+      specifier: ^19.2.7
+      version: 19.2.7
     tsdown:
       specifier: ^0.22.0
       version: 0.22.0
@@ -694,7 +697,7 @@ importers:
         specifier: 'catalog:'
         version: 19.2.7(react@19.2.7)
       react-test-renderer:
-        specifier: ^19.2.7
+        specifier: 'catalog:'
         version: 19.2.7(react@19.2.7)
       tsdown:
         specifier: 'catalog:'
