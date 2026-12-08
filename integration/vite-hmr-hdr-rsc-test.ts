@@ -684,27 +684,33 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     const child = page.getByRole("heading", { level: 2 });
     await expect(parent).toHaveText("Parent: before");
 
-    // Hold the parent's HMR revalidation open until the child is edited
+    // Hold the parent's HMR revalidation open until the child's interrupts it
     let releaseParentRequest!: () => void;
     const parentRequestHeld = new Promise<void>(
       (resolve) => (releaseParentRequest = resolve),
     );
-    let rscRequests = 0;
-    await page.route(/\.rsc/, async (route) => {
-      if (rscRequests++ === 0) await parentRequestHeld;
-      await route.continue();
-    });
+    await page.route(
+      /\.rsc/,
+      async (route) => {
+        await parentRequestHeld;
+        await route.continue();
+      },
+      { times: 1 },
+    );
 
-    let rscRequest = page.waitForRequest(/\.rsc/);
+    const parentRequest = page.waitForRequest(/\.rsc/);
     await edit("app/routes/parent.tsx", (contents) =>
       contents.replace("Parent: before", "Parent: after"),
     );
-    await rscRequest;
-    rscRequest = page.waitForRequest(/\.rsc/);
+    const heldRequest = await parentRequest;
+    const parentRequestAborted = page.waitForEvent(
+      "requestfailed",
+      (request) => request === heldRequest,
+    );
     await edit("app/routes/child.tsx", (contents) =>
       contents.replace("Child: before", "Child: after"),
     );
-    await rscRequest;
+    await parentRequestAborted;
     releaseParentRequest();
 
     await expect(child).toHaveText("Child: after");
