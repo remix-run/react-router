@@ -1946,25 +1946,18 @@ export function prependBasename({
 
 export const isAbsoluteUrl = (url: string) => ABSOLUTE_URL_REGEX.test(url);
 
-// Trim an absolute http(s) mask URL to its path, search and hash so it resolves
+// Trim an explicit http(s) mask URL to its path, search and hash so it resolves
 // like a path mask, stripping the basename when it already has it so the
-// regular mask handling doesn't add it twice.  Paths, protocol-relative URLs
-// and other schemes return `null` and stay on the regular mask handling.
+// regular mask handling doesn't add it twice.  Anything else returns `null` and
+// stays on the regular mask handling.
 export function trimAbsoluteMask(mask: To, basename: string): Path | null {
-  if (
-    typeof mask !== "string" ||
-    !ABSOLUTE_URL_REGEX.test(mask) ||
-    PROTOCOL_RELATIVE_URL_REGEX.test(mask)
-  ) {
+  if (typeof mask !== "string" || !/^https?:\/\//i.test(mask)) {
     return null;
   }
   let url: URL;
   try {
     url = new URL(mask);
   } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
     return null;
   }
   return {
