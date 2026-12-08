@@ -478,6 +478,221 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
   });
 
+  test("keeps a route's split client exports through HMR", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      // Without Fast Refresh, HMR updates route modules instead of reloading
+      "vite.config.js": `
+        import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+        import rsc from "@vitejs/plugin-rsc";
+
+        export default {
+          ${await viteConfig.server({ port })}
+          plugins: [
+            reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
+            rsc(),
+          ],
+        };
+      `,
+      "app/routes.ts": `
+        import { index } from "@react-router/dev/routes";
+
+        export default [index("./routes/index.tsx")];
+      `,
+      "app/context.ts": `
+        import { createContext } from "react-router";
+        export const testContext = createContext("unset");
+      `,
+      "app/message.ts": `
+        export const message = "Message: before";
+      `,
+      // `clientMiddleware`, `clientLoader` and `clientAction` are each split
+      // into their own route module chunk
+      "app/routes/index.tsx": `
+        import { Form, Link } from "react-router";
+        import { testContext } from "../context";
+        import { message } from "../message";
+
+        export const clientMiddleware = [
+          ({ context }) => {
+            context.set(testContext, "middleware v1");
+          },
+        ];
+
+        export function clientLoader({ context }) {
+          window.clientLoaderCalls = (window.clientLoaderCalls ?? 0) + 1;
+          return {
+            calls: window.clientLoaderCalls,
+            loader: "loader v1, " + context.get(testContext),
+            message,
+          };
+        }
+
+        export function clientAction() {
+          return "action v1";
+        }
+
+        export function shouldRevalidate({ nextUrl }) {
+          return nextUrl.searchParams.has("reload");
+        }
+
+        export function meta() {
+          return [{ title: "Title v1" }];
+        }
+
+        export function links() {
+          return [{ rel: "help", href: "/help-v1" }];
+        }
+
+        export default function Index({ loaderData, actionData }) {
+          return (
+            <>
+              <p data-message>{loaderData.message}</p>
+              <p data-calls>{loaderData.calls}</p>
+              <p data-loader>{loaderData.loader}</p>
+              <p data-action>{actionData}</p>
+              <Link to="?skip">Skip</Link>
+              <Link to="?reload">Reload</Link>
+              <Form method="post"><button>Submit</button></Form>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const hotUpdated = (chunk: string) =>
+      page.waitForEvent("console", (message) =>
+        message
+          .text()
+          .endsWith(
+            `hot updated: /app/routes/index.tsx?client-route-module=${chunk}`,
+          ),
+      );
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const message = page.locator("[data-message]");
+    const calls = page.locator("[data-calls]");
+    await expect(message).toHaveText("Message: before");
+    await expect(calls).toHaveText("1");
+
+    const expectRouteExports = async () => {
+      // `clientLoader` and `clientMiddleware`
+      let callsBefore = Number(await calls.textContent());
+      await page.getByRole("link", { name: "Reload" }).click();
+      await expect(calls).toHaveText(String(callsBefore + 1));
+      await expect(page.locator("[data-loader]")).toHaveText(
+        "loader v2, middleware v2",
+      );
+      // `shouldRevalidate`
+      await page.getByRole("link", { name: "Skip" }).click();
+      await page.waitForURL(/\?skip$/);
+      await page.waitForLoadState("networkidle");
+      await expect(calls).toHaveText(String(callsBefore + 1));
+      // `clientAction`
+      await page.getByRole("button", { name: "Submit" }).click();
+      await expect(page.locator("[data-action]")).toHaveText("action v2");
+      // `meta` and `links`
+      await expect(page).toHaveTitle("Title v2");
+      await expect(page.locator('link[rel="help"]')).toHaveAttribute(
+        "href",
+        "/help-v2",
+      );
+    };
+
+    // Updates every chunk
+    let updates: Promise<unknown> = Promise.all(
+      ["shared", "clientMiddleware", "clientLoader", "clientAction"].map(
+        hotUpdated,
+      ),
+    );
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replaceAll("v1", "v2"),
+    );
+    await updates;
+    await expectRouteExports();
+
+    // Updates only the `clientLoader` chunk
+    updates = hotUpdated("clientLoader");
+    await edit("app/message.ts", (contents) =>
+      contents.replace("Message: before", "Message: after"),
+    );
+    await updates;
+    await page.getByRole("link", { name: "Reload" }).click();
+    await expect(message).toHaveText("Message: after");
+    await expectRouteExports();
+
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
+
+  test("keeps routes discovered between HMR updates", async ({ page, dev }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index, route } from "@react-router/dev/routes";
+
+        export default [
+          index("./routes/index.tsx"),
+          route("other", "./routes/other.tsx"),
+        ];
+      `,
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+
+        export default function Index() {
+          return <h1>Index: 0</h1>;
+        }
+      `,
+      "app/routes/other.tsx": `
+        export default function Other() {
+          return <h1>Other</h1>;
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const heading = page.getByRole("heading");
+
+    // Fast Refresh renders the link, which discovers the route
+    const discovered = page.waitForResponse((response) =>
+      response.url().includes("/other.manifest"),
+    );
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace(
+        "<h1>Index: 0</h1>",
+        `<><h1>Index: 1</h1><Link to="/other">Other</Link></>`,
+      ),
+    );
+    await expect(heading).toHaveText("Index: 1");
+    await discovered;
+    await page.waitForFunction(
+      () => "routes/other" in (window as any).__reactRouterDataRouter.manifest,
+    );
+
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace("Index: 1", "Index: 2"),
+    );
+    await expect(heading).toHaveText("Index: 2");
+    await page.getByRole("link", { name: "Other" }).click();
+    await expect(heading).toHaveText("Other");
+    expect(page.errors).toEqual([]);
+  });
+
   test("Fast Refreshes a route component without a loader", async ({
     page,
     dev,

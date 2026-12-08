@@ -353,6 +353,7 @@ ${result}`;
         hasComponent: ${JSON.stringify(hasComponent)},
         hasErrorBoundary: ${JSON.stringify(hasErrorBoundary)},
         hasLoader: ${JSON.stringify(hasLoader)},
+        hasClientAction: ${JSON.stringify(staticExports.includes("clientAction"))},
         hasClientLoader: ${JSON.stringify(staticExports.includes("clientLoader"))},
         hasClientMiddleware: ${JSON.stringify(staticExports.includes("clientMiddleware"))},
       });\n` +
@@ -360,6 +361,7 @@ ${result}`;
           `  import.meta.hot.accept((mod) => {
           if (typeof __reactRouterDataRouter === "object") {
             __reactRouterDataRouter._updateRoutesForHMR(new Map([[${JSON.stringify(routeId)}, {
+              chunk: ${JSON.stringify(chunk)},
               routeModule: mod,
               ...mod.ReactRouterHMRMeta___,
             }]]));
