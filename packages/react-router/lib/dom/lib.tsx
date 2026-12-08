@@ -1355,9 +1355,8 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     let href = useHref(to, { relative });
     let location = useLocation();
 
-    // Resolved the same way navigate() resolves it, so the href is the URL the
-    // click writes to history.  A cross-origin absolute mask renders as its
-    // path and navigate() rejects it when the link is clicked
+    // A cross-origin absolute mask renders as its path and navigate() rejects
+    // it when the link is clicked
     let maskedHref = mask
       ? navigator.createHref(
           resolveMask(mask, location.mask?.pathname, basename),

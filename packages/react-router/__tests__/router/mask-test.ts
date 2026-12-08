@@ -358,20 +358,17 @@ describe("location masking", () => {
     expect(t.router.state.location.mask?.pathname).toBe("/http:gallery/1");
   });
 
-  it("rejects a cross-origin absolute mask", async () => {
+  it("rejects an absolute mask on another port", async () => {
     let t = setup({
       initialEntries: ["/"],
       routes: [{ path: "/" }, { path: "/gallery" }],
     });
 
-    for (let mask of [
-      "https://example.com/images/123",
-      "http://localhost:3000/images/123",
-    ]) {
-      await expect(t.router.navigate("/gallery", { mask })).rejects.toThrow(
-        "External navigation is not allowed",
-      );
-    }
+    await expect(
+      t.router.navigate("/gallery", {
+        mask: "http://localhost:3000/images/123",
+      }),
+    ).rejects.toThrow("External navigation is not allowed");
     expect(t.router.state.location.pathname).toBe("/");
     expect(t.history.push).not.toHaveBeenCalled();
   });

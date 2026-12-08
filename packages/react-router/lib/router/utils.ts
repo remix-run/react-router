@@ -1947,9 +1947,10 @@ export function prependBasename({
 export const isAbsoluteUrl = (url: string) => ABSOLUTE_URL_REGEX.test(url);
 
 // Resolve a mask the way `<Link mask>` renders its href and `navigate()` writes
-// it to history: like a path `to` from the current mask's pathname (without
-// the basename), never inheriting the current mask's search or hash, then
-// prepend the basename.
+// it to history, so both produce the same URL.  A relative mask pathname
+// resolves from the root; only a mask without a pathname (search or hash only)
+// keeps the current mask's pathname (without the basename).  The current mask's
+// search and hash are never inherited.  The basename is then prepended.
 export function resolveMask(
   mask: To,
   currentMaskPathname: string | undefined,

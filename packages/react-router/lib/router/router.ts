@@ -5485,8 +5485,6 @@ function normalizeTo(
   return createPath(path);
 }
 
-// Resolve a navigation mask the same way <Link mask> computes its href, so
-// history writes the URL the link advertised
 function normalizeMask(
   mask: To,
   currentMask: Path | undefined,
