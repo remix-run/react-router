@@ -1762,24 +1762,7 @@ export function createRouter(init: RouterInit): Router {
     // If mask is provided, normalize and create a separate path for the router
     let maskPath: Path | undefined;
     if (opts?.mask) {
-      let partialPath =
-        typeof opts.mask === "string"
-          ? parsePath(opts.mask)
-          : {
-              ...state.location.mask,
-              ...opts.mask,
-            };
-      maskPath = {
-        pathname: partialPath.pathname ?? "",
-        search: partialPath.search ?? "",
-        hash: partialPath.hash ?? "",
-      };
-
-      if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
-        throw new Error("External navigation is not allowed");
-      } else if (maskPath.pathname.startsWith("\\")) {
-        maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
-      }
+      maskPath = normalizeMask(opts.mask, state.location.mask, basename);
 
       validateNavigationTarget(
         typeof opts.mask === "string" ? opts.mask : createPath(opts.mask),
@@ -2729,6 +2712,8 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          // Keep sending fetcher submissions through for shouldRevalidate
+          fetcherSubmission,
           replace,
         },
       );
@@ -2747,6 +2732,7 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          fetcherSubmission,
           replace,
         },
       );
@@ -2836,7 +2822,6 @@ export function createRouter(init: RouterInit): Router {
     opts?: RouterFetchOptions,
   ) {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
-    abortFetcher(key);
 
     let flushSync = (opts && opts.flushSync) === true;
 
@@ -2859,6 +2844,12 @@ export function createRouter(init: RouterInit): Router {
       init.history.createURL("/"),
       "reject",
     );
+
+    // Abort the previous call after validation, so a rejected call leaves it
+    // to settle the fetcher, and before awaiting getContext(), so it can't
+    // redirect
+    abortFetcher(key);
+
     let matches = dataRouteMatcher.match(normalizedPath);
 
     let fogOfWar = checkFogOfWar(matches, normalizedPath);
@@ -2901,6 +2892,10 @@ export function createRouter(init: RouterInit): Router {
       ? await init.getContext()
       : new RouterContextProvider();
     let preventScrollReset = (opts && opts.preventScrollReset) === true;
+
+    // This call owns the fetcher now, so a redirect navigation started by the
+    // previous call must no longer skip revalidating it or mark it done
+    fetchRedirectIds.delete(key);
 
     if (submission && isMutationMethod(submission.formMethod)) {
       await handleFetcherAction(
@@ -3615,14 +3610,16 @@ export function createRouter(init: RouterInit): Router {
       submission = getSubmissionFromNavigation(state.navigation);
     }
 
-    // If this was a 307/308 submission we want to preserve the HTTP method and
-    // re-submit the GET/POST/PUT/PATCH/DELETE as a submission navigation to the
-    // redirected location
+    // If a 307/308 redirected a submission request, we want to preserve the
+    // HTTP method and re-submit the POST/PUT/PATCH/DELETE as a submission
+    // navigation to the redirected location.  A 307/308 from a loader keeps
+    // its GET, even when a prior submission is still carried along for
+    // shouldRevalidate.
     let activeSubmission = submission || fetcherSubmission;
     if (
       redirectPreserveMethodStatusCodes.has(redirect.response.status) &&
-      activeSubmission &&
-      isMutationMethod(activeSubmission.formMethod)
+      isMutationMethod(request.method) &&
+      activeSubmission
     ) {
       await startNavigation(redirectNavigationType, redirectLocation, {
         submission: {
@@ -3934,8 +3931,10 @@ export function createRouter(init: RouterInit): Router {
     let didUpdateFetchers = false;
     for (let key of fetchRedirectIds) {
       let fetcher = fetchers.get(key);
-      invariant(fetcher, `Expected fetcher: ${key}`);
-      if (fetcher.state === "loading") {
+      if (!fetcher) {
+        // Idle fetchers are pruned from state.fetchers, so this one is done
+        fetchRedirectIds.delete(key);
+      } else if (fetcher.state === "loading") {
         fetchRedirectIds.delete(key);
         doneKeys.push(key);
         didUpdateFetchers = true;
@@ -4636,10 +4635,9 @@ export function createStaticHandler(
               // If we had loaderData for the route that threw, clear it out
               // to align server/client behavior.  Client side middleware uses
               // dataStrategy and a given route can only have one result, so the
-              // error overwrites any prior loader data.
-              if (routeId in renderedStaticContext.loaderData) {
-                renderedStaticContext.loaderData[routeId] = undefined;
-              }
+              // error overwrites any prior loader data.  Remove the key, as for
+              // a loader error, so the route reloads on the next navigation.
+              delete renderedStaticContext.loaderData[routeId];
 
               let staticContext = getStaticContextFromError(
                 dataRoutes,
@@ -5486,6 +5484,39 @@ function normalizeTo(
   return createPath(path);
 }
 
+// Resolve a navigation mask the same way <Link mask> computes its href: from
+// the current mask (without the basename) rather than the current location,
+// then prepend the basename so history writes the URL the link advertised.
+function normalizeMask(
+  mask: To,
+  currentMask: Path | undefined,
+  basename: string,
+): Path {
+  let maskPathname =
+    typeof mask === "string" ? parsePath(mask).pathname : mask.pathname;
+  if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
+    throw new Error("External navigation is not allowed");
+  }
+
+  let maskPath = resolveTo(
+    typeof mask === "string"
+      ? mask
+      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
+    [],
+    currentMask
+      ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
+      : "/",
+    true,
+  );
+  if (basename !== "/") {
+    maskPath.pathname = prependBasename({
+      basename,
+      pathname: maskPath.pathname,
+    });
+  }
+  return maskPath;
+}
+
 // Normalize navigation options by converting formMethod=GET formData objects to
 // URLSearchParams so they behave identically to links with query params
 function normalizeNavigateOptions(
@@ -5532,10 +5563,10 @@ function normalizeNavigateOptions(
           : opts.body instanceof FormData ||
               opts.body instanceof URLSearchParams
             ? // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plain-text-form-data
-              Array.from(opts.body.entries()).reduce(
-                (acc, [name, value]) => `${acc}${name}=${value}\n`,
-                "",
-              )
+              Array.from(opts.body.entries()).reduce((acc, [name, value]) => {
+                let fieldValue = typeof value === "string" ? value : value.name;
+                return `${acc}${name}=${fieldValue}\n`;
+              }, "")
             : String(opts.body);
 
       return {
@@ -7538,7 +7569,7 @@ function getActionDataForCommit(
 // Find the nearest error boundary, looking upwards from the leaf route (or the
 // route specified by routeId) for the closest ancestor error boundary,
 // defaulting to the root match
-function findNearestBoundary(
+export function findNearestBoundary(
   matches: DataRouteMatch[],
   routeId?: string,
 ): DataRouteMatch {

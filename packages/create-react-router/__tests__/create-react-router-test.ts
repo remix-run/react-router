@@ -209,8 +209,10 @@ describe("create-react-router CLI", () => {
 
   it("succeeds when the initial Git commit fails", async () => {
     let projectDir = getProjectDir("git-commit-failure");
-    let gitConfig = path.join(TEMP_DIR, "empty-gitconfig");
-    writeFileSync(gitConfig, "");
+    let gitConfig = path.join(TEMP_DIR, "no-identity-gitconfig");
+    // Without an identity, git may still guess one from the hostname (e.g.
+    // macOS `*.local` hostnames), so forbid guessing to make the commit fail.
+    writeFileSync(gitConfig, "[user]\n\tuseConfigOnly = true\n");
 
     let { status, stderr } = await execCreateReactRouter({
       args: [projectDir, "--no-install", "--no-agent-skills", "--git-init"],
