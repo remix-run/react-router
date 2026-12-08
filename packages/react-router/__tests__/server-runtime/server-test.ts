@@ -2399,4 +2399,195 @@ describe("shared server runtime", () => {
     let result = await handler(request, loadContext);
     expect(await result.text()).toBe("load-value");
   });
+
+  describe("lazy dev server routes", () => {
+    it("loads only matched routes for document, data, resource, and 404 requests", async () => {
+      let loadRoot = jest.fn(async () => ({
+        default: {},
+        ErrorBoundary: {},
+        loader: () => "root-data",
+      }));
+      let loadIndex = jest.fn(async () => ({
+        default: {},
+        loader: () => "index-data",
+      }));
+      let loadResource = jest.fn(async () => ({
+        loader: () => new Response("resource-body"),
+      }));
+      let loadUnvisited = jest.fn(async () => ({
+        default: {},
+        loader: () => "unvisited-data",
+      }));
+
+      let build = mockServerBuild(
+        {
+          root: { path: "", load: loadRoot },
+          "routes/_index": { parentId: "root", index: true, load: loadIndex },
+          "routes/api": { parentId: "root", path: "api", load: loadResource },
+          "routes/unvisited": {
+            parentId: "root",
+            path: "unvisited",
+            load: loadUnvisited,
+          },
+        },
+        {
+          handleDocumentRequest(_req, status, headers, entryContext) {
+            return new Response(
+              JSON.stringify(entryContext.staticHandlerContext.loaderData),
+              { status, headers },
+            );
+          },
+        },
+      );
+
+      let handler = createRequestHandler(build, ServerMode.Development);
+
+      // Manifest requests do not need to load any server route modules
+      let manifestRes = await handler(
+        new Request(
+          `${baseUrl}/__manifest?paths=%2F&version=${build.assets.version}`,
+        ),
+      );
+      expect(manifestRes.status).toBe(200);
+      expect(loadRoot).not.toHaveBeenCalled();
+      expect(loadIndex).not.toHaveBeenCalled();
+      expect(loadResource).not.toHaveBeenCalled();
+      expect(loadUnvisited).not.toHaveBeenCalled();
+
+      // Document request loads only root + matched index route
+      let docRes = await handler(new Request(`${baseUrl}/`));
+      expect(docRes.status).toBe(200);
+      expect(await docRes.json()).toEqual({
+        root: "root-data",
+        "routes/_index": "index-data",
+      });
+      expect(loadRoot).toHaveBeenCalledTimes(1);
+      expect(loadIndex).toHaveBeenCalledTimes(1);
+      expect(loadResource).not.toHaveBeenCalled();
+      expect(loadUnvisited).not.toHaveBeenCalled();
+
+      // Single-fetch .data request works without loading unvisited routes
+      let dataRes = await handler(new Request(`${baseUrl}/_.data`));
+      expect(dataRes.status).toBe(200);
+      expect(await dataRes.text()).toContain("index-data");
+      expect(loadUnvisited).not.toHaveBeenCalled();
+
+      // Resource route is detected after lazy load and served as a resource response
+      let resourceRes = await handler(new Request(`${baseUrl}/api`));
+      expect(resourceRes.status).toBe(200);
+      expect(await resourceRes.text()).toBe("resource-body");
+      expect(loadResource).toHaveBeenCalledTimes(1);
+      expect(loadUnvisited).not.toHaveBeenCalled();
+
+      // 404 loads root without loading unvisited routes
+      let notFoundRes = await handler(new Request(`${baseUrl}/does-not-exist`));
+      expect(notFoundRes.status).toBe(404);
+      expect(loadUnvisited).not.toHaveBeenCalled();
+    });
+
+    it("picks up updated route modules returned by load() on subsequent requests", async () => {
+      let version = 1;
+      let build = mockServerBuild(
+        {
+          root: {
+            path: "",
+            load: async () => ({ default: {}, ErrorBoundary: {} }),
+          },
+          "routes/_index": {
+            parentId: "root",
+            index: true,
+            load: async () => ({
+              default: {},
+              loader: () => `v${version}`,
+            }),
+          },
+        },
+        {
+          handleDocumentRequest(_req, status, headers, entryContext) {
+            return new Response(
+              JSON.stringify(entryContext.staticHandlerContext.loaderData),
+              { status, headers },
+            );
+          },
+        },
+      );
+
+      let handler = createRequestHandler(build, ServerMode.Development);
+
+      let res1 = await handler(new Request(`${baseUrl}/`));
+      expect(await res1.json()).toEqual({ "routes/_index": "v1" });
+
+      version = 2;
+      let res2 = await handler(new Request(`${baseUrl}/`));
+      expect(await res2.json()).toEqual({ "routes/_index": "v2" });
+    });
+
+    it("rebuilds staticHandler safely under concurrent overlapping lazy loads", async () => {
+      let releaseSlowRoute!: () => void;
+      let slowGate = new Promise<void>((resolve) => {
+        releaseSlowRoute = resolve;
+      });
+      let rootModule = {
+        default: {},
+        ErrorBoundary: {},
+        loader: () => "root-loaded",
+      };
+      let fastModule = {
+        default: {},
+        loader: () => "fast-loaded",
+      };
+      let slowModule = {
+        default: {},
+        loader: () => "slow-loaded",
+      };
+
+      let build = mockServerBuild(
+        {
+          root: {
+            path: "",
+            load: async () => rootModule,
+          },
+          "routes/slow": {
+            parentId: "root",
+            path: "slow",
+            load: async () => {
+              await slowGate;
+              return slowModule;
+            },
+          },
+          "routes/fast": {
+            parentId: "root",
+            path: "fast",
+            load: async () => fastModule,
+          },
+        },
+        {
+          handleDocumentRequest(_req, status, headers, entryContext) {
+            return new Response(
+              JSON.stringify(entryContext.staticHandlerContext.loaderData),
+              { status, headers },
+            );
+          },
+        },
+      );
+
+      let handler = createRequestHandler(build, ServerMode.Development);
+
+      // Start /slow first so its root load resolves while /slow is still pending
+      let slowPromise = handler(new Request(`${baseUrl}/slow`));
+      await setImmediate();
+      let fastRes = await handler(new Request(`${baseUrl}/fast`));
+      expect(await fastRes.json()).toEqual({
+        root: "root-loaded",
+        "routes/fast": "fast-loaded",
+      });
+
+      releaseSlowRoute();
+      let slowRes = await slowPromise;
+      expect(await slowRes.json()).toEqual({
+        root: "root-loaded",
+        "routes/slow": "slow-loaded",
+      });
+    });
+  });
 });
