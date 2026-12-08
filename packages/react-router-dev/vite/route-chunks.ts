@@ -4,7 +4,7 @@ import { type Cache, getOrSetFromCache } from "./cache";
 import {
   type Babel,
   type NodePath,
-  parseRouteSource,
+  parseRouteJavaScript,
   traverse,
   generate,
   t,
@@ -29,15 +29,16 @@ export function codeToAst(
   code: string,
   cache: Cache,
   cacheKey: string,
+  withTokens = false,
 ): Babel.File {
   const { tokens, ...ast } = getOrSetFromCache(
     cache,
-    `${cacheKey}::codeToAst`,
+    `${cacheKey}::codeToAst${withTokens ? "::tokens" : ""}`,
     code,
-    () => parseRouteSource(code, cacheKey, { tokens: true }),
+    () => parseRouteJavaScript(code, { tokens: withTokens }),
   );
-  // Clone mutable AST nodes. Babel token types contain functions and cannot
-  // be structured-cloned; generation only reads this shared token array.
+  // Preserve-format generation needs tokens, whose types contain functions.
+  // Share those read-only and clone only the mutable AST nodes.
   return { ...structuredClone(ast), tokens };
 }
 
@@ -336,10 +337,6 @@ function getDependentIdentifiersForPath(
 ): Set<NodePath<Identifier>> {
   let { visited, identifiers, jsxFactories } = state;
 
-  // Type-only references disappear during compilation and must not couple
-  // otherwise independent runtime exports.
-  if (path.findParent((parent) => parent.isTSType())) return identifiers;
-
   // Ensure we don't recurse indefinitely
   if (visited.has(path)) {
     return identifiers;
@@ -349,12 +346,6 @@ function getDependentIdentifiersForPath(
 
   // Recursively traverse the AST to find all identifiers the path depends on.
   path.traverse({
-    TSType(path) {
-      path.skip();
-    },
-    TSTypeParameterDeclaration(path) {
-      path.skip();
-    },
     "JSXElement|JSXFragment"(path) {
       for (let name of jsxFactories) {
         let binding = path.scope.getBinding(name);
@@ -667,7 +658,12 @@ export function getChunkedExport(
         dependencies.exportedVariableDeclarators,
       );
 
-      let ast = codeToAst(code, cache, cacheKey);
+      let ast = codeToAst(
+        code,
+        cache,
+        cacheKey,
+        "experimental_preserveFormat" in generateOptions,
+      );
 
       // Filter the AST body to only include statements that are part of the
       // chunked export's dependencies. Note that since we bailed out early if
@@ -853,7 +849,12 @@ export function omitChunkedExports(
         }
       }
 
-      let ast = codeToAst(code, cache, cacheKey);
+      let ast = codeToAst(
+        code,
+        cache,
+        cacheKey,
+        "experimental_preserveFormat" in generateOptions,
+      );
 
       let omittedStatementsArray = Array.from(omittedStatements);
       let omittedExportedVariableDeclaratorsArray = Array.from(

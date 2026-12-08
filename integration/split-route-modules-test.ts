@@ -484,6 +484,54 @@ function defineTests(template: Template, external: boolean) {
     });
   }
 
+  test("preserves JavaScript comparison dependencies in route chunks", async ({
+    page,
+  }) => {
+    const route = (expression: string, imported = false) => js`
+      ${imported ? 'import { b } from "../values";' : "const b = 1;"}
+      const a = 0;
+      const c = 2;
+      const d = 3;
+      export const clientLoader = () => ({ value: ${expression} });
+      clientLoader.hydrate = true;
+      export function HydrateFallback() { return <p>Loading...</p>; }
+      export default function Route({ loaderData }) {
+        return <p data-comparison>{String(loaderData.value)}:{b}</p>;
+      }
+    `;
+    const cwd = await createProject({
+      "react-router.config.ts": reactRouterConfig({ splitRouteModules: true }),
+      "vite.config.js": await viteConfig.basic({}),
+      "app/values.js": "export const b = 1;",
+      "app/routes/_index.tsx": js`
+        import { Link } from "react-router";
+        export default function Index() {
+          return <>{["local", "imported", "typed"].map((name) =>
+            <Link key={name} to={"/" + name}>{name}</Link>
+          )}</>;
+        }
+      `,
+      "app/routes/local.jsx": route("a < b > (c, d)"),
+      "app/routes/imported.jsx": route("a < b > (c, d)", true),
+      "app/routes/typed.tsx": route("(a < b) > (c, d)"),
+    });
+    const result = build({ cwd });
+    expect(result.status, result.stderr.toString()).toBe(0);
+    const port = await getPort();
+    const stop = await reactRouterServe({ cwd, port });
+    try {
+      for (const name of ["local", "imported", "typed"]) {
+        await page.goto(`http://localhost:${port}`);
+        await page.getByRole("link", { name, exact: true }).click();
+        await expect(page.locator("[data-comparison]")).toHaveText("false:1");
+        await page.reload();
+        await expect(page.locator("[data-comparison]")).toHaveText("false:1");
+      }
+    } finally {
+      await stop();
+    }
+  });
+
   test("retains route-local TypeScript dependencies in client loader chunks", async ({
     page,
   }) => {

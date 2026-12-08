@@ -1,7 +1,7 @@
 import { SourceMap, type SourceMapPayload } from "node:module";
 import type * as Vite from "vite";
 import MagicString from "magic-string";
-import { parseRouteSource, traverse, t, type Babel } from "../babel";
+import { parseRouteJavaScript, traverse, t, type Babel } from "../babel";
 
 function restoreJsxSourceLocations(
   ast: Babel.File,
@@ -84,7 +84,7 @@ export function routeSourceMapsPlugin({
       // Recover original JSX positions through the composed map, including
       // Babel refresh/Compiler formatting, without regenerating the module.
       restoreJsxSourceLocations(
-        parseRouteSource(code, id),
+        parseRouteJavaScript(code),
         {
           ...map,
           sourceRoot: "",

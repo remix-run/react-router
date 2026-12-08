@@ -77,22 +77,34 @@ describe("route chunks", () => {
       expect(chunk).not.toContain("./data");
     });
 
-    test("parses TypeScript assertions in routes without JSX", () => {
-      const code = `export const clientLoader = () => <string>"value";`;
-      expect(
-        hasChunkableExport(code, "clientLoader", new Map(), "route.ts"),
-      ).toBe(true);
-    });
+    test.each(["route.js", "route.jsx", "route.tsx"])(
+      "tracks comparisons as runtime dependencies after compilation: %s",
+      (filename) => {
+        const code = dedent`
+          const a = 0;
+          const b = 1;
+          const c = 2;
+          const d = 3;
+          export const clientLoader = () => ({ value: a < b > (c, d) });
+          export default function Route() { return b; }
+        `;
+        expect(
+          hasChunkableExport(code, "clientLoader", new Map(), filename),
+        ).toBe(false);
+      },
+    );
 
-    test("type-only dependencies do not prevent splitting", () => {
+    test("retains imports used in JavaScript comparisons", () => {
       const code = dedent`
-        import type { Data } from "./types";
-        export const clientLoader = (): Data => ({ value: "data" });
-        export default function Route({ loaderData }: { loaderData: Data }) {
-          return <p>{loaderData.value}</p>;
-        }
+        import { b } from "./values";
+        const a = 0;
+        const c = 2;
+        const d = 3;
+        export const clientLoader = () => ({ value: a < b > (c, d) });
+        export default function Route() { return b; }
       `;
-      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
+      const chunk = getChunkedExport(code, "clientLoader", {}, ...cache)?.code;
+      expect(chunk).toContain('import { b } from "./values"');
     });
 
     test("independent declarations with no identifiers", () => {

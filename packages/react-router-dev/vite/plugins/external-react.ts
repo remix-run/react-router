@@ -2,7 +2,13 @@ import type * as Vite from "vite";
 import { createRequire } from "node:module";
 import path from "node:path";
 import MagicString from "magic-string";
-import { generate, getSourceExportNames, parseRouteSource } from "../babel";
+import {
+  generate,
+  getSourceExportNames,
+  parseRouteJavaScript,
+  traverse,
+  t,
+} from "../babel";
 import { removeExports } from "../remove-exports";
 import { decorateComponentExportsWithProps } from "../with-props-external";
 import * as VirtualModule from "../virtual-module";
@@ -44,7 +50,23 @@ export function externalReactIntegration({
       ...{ experimental_preserveFormat: true },
     },
     transformRoute(code, id, { exportsToRemove, skipComponentProps }) {
-      let ast = parseRouteSource(code, id, { tokens: true });
+      let ast = parseRouteJavaScript(code, { tokens: true });
+      if (/\.[cm]?tsx?$/.test(id.split("?")[0])) {
+        // React reparses lowered TS routes as TypeScript. Printers can drop
+        // grouping from `(a < b) > (c, d)`, making it look like a generic call.
+        // `>` already coerces this boolean to a number; making that explicit
+        // forces grouping through subsequent printers without changing its value.
+        traverse(ast, {
+          BinaryExpression({ node }) {
+            if (
+              node.operator === ">" &&
+              t.isBinaryExpression(node.left, { operator: "<" })
+            ) {
+              node.left = t.unaryExpression("+", node.left);
+            }
+          },
+        });
+      }
       if (exportsToRemove) removeExports(ast, exportsToRemove);
       if (!skipComponentProps) decorateComponentExportsWithProps(ast);
       return generate(

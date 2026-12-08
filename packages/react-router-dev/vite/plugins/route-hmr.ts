@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type * as Vite from "vite";
 import MagicString from "magic-string";
-import { parseRouteSource, traverse, t, type Babel } from "../babel";
+import { parseRouteJavaScript, traverse, t, type Babel } from "../babel";
 
 const nodeRequire = createRequire(import.meta.url);
 const runtimeId = "virtual:react-router/route-hmr";
@@ -62,7 +62,7 @@ export function routeHmrPlugin({
       if (!isEnabled() || options?.ssr) return;
       const routeId = getRouteId(id);
       if (!routeId) return;
-      const ast = parseRouteSource(code, id);
+      const ast = parseRouteJavaScript(code);
       const hasRefreshBoundary = hasReactRefreshBoundary(ast);
       let suffix = 0;
       while (

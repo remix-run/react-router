@@ -19,22 +19,8 @@ const generate = unwrapDefault(
   _generate as DefaultImport<typeof import("@babel/generator").default>,
 );
 
-/** Parse route source while JSX or TypeScript syntax may still be present. */
-export function parseRouteSource(
-  code: string,
-  id: string,
-  options: ParserOptions = {},
-) {
-  const filename = id.split("?")[0];
-  const ast = parse(code, {
-    sourceType: "module",
-    plugins: [
-      "decorators-legacy",
-      "typescript",
-      ...(/\.[cm]?ts$/.test(filename) ? [] : ["jsx" as const]),
-    ],
-    ...options,
-  });
+function parseRoute(code: string, options: ParserOptions) {
+  const ast = parse(code, { sourceType: "module", ...options });
   // JSX pragmas must stay before generated imports and survive removal of the
   // first statement, including when generating an isolated route chunk.
   const first = ast.program.directives[0] ?? ast.program.body[0];
@@ -42,6 +28,34 @@ export function parseRouteSource(
     /@jsx(?:\s|Runtime\s|ImportSource\s|Frag\s)/.test(comment.value),
   );
   return ast;
+}
+
+/** Parse route source while JSX or TypeScript syntax may still be present. */
+export function parseRouteSource(
+  code: string,
+  id: string,
+  options: ParserOptions = {},
+) {
+  const filename = id.split("?")[0];
+  return parseRoute(code, {
+    plugins: [
+      "decorators-legacy",
+      "typescript",
+      ...(/\.[cm]?ts$/.test(filename) ? [] : ["jsx" as const]),
+    ],
+    ...options,
+  });
+}
+
+/** Parse after type lowering without interpreting JavaScript as TypeScript. */
+export function parseRouteJavaScript(
+  code: string,
+  options: ParserOptions = {},
+) {
+  return parseRoute(code, {
+    ...options,
+    plugins: ["decorators-legacy", "jsx"],
+  });
 }
 
 export function getSourceExportNames(code: string, id: string): string[] {
