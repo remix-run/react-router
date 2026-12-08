@@ -527,39 +527,46 @@ describe("unstable route-pattern matching", () => {
     }
   });
 
-  it("tries the next partially matching branch during route discovery", async () => {
-    let calls: string[][] = [];
-    let router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: "/acme", id: "acme" },
-        { path: "/:org/projects/:project", id: "project" },
-      ],
-      future: routePatternFuture,
-      patchRoutesOnNavigation({ matches, patch }) {
-        let leafId = matches.at(-1)?.route.id;
-        calls.push(matches.map((m) => m.route.id));
-        if (leafId === "acme") {
-          patch("acme", [{ path: "settings", id: "settings" }]);
-        } else if (leafId === "project") {
-          patch("project", [{ path: "issues", id: "issues" }]);
-        }
-      },
-    });
+  it.each([
+    ["", []],
+    [" with a catch-all route", [{ path: "*", id: "splat" }]],
+  ])(
+    "tries the next partially matching branch during route discovery%s",
+    async (_, catchAll) => {
+      let calls: string[][] = [];
+      let router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/acme", id: "acme" },
+          { path: "/:org/projects/:project", id: "project" },
+          ...catchAll,
+        ],
+        future: routePatternFuture,
+        patchRoutesOnNavigation({ matches, patch }) {
+          let leafId = matches.at(-1)?.route.id;
+          calls.push(matches.map((m) => m.route.id));
+          if (leafId === "acme") {
+            patch("acme", [{ path: "settings", id: "settings" }]);
+          } else if (leafId === "project") {
+            patch("project", [{ path: "issues", id: "issues" }]);
+          }
+        },
+      });
 
-    try {
-      await router.navigate("/acme/projects/website/issues");
-      // `/acme` is the most specific partial match, but its children don't
-      // match, so the router moves on to `/:org/projects/:project`
-      expect(calls).toEqual([["acme"], ["project"]]);
-      expect(router.state.matches.map((m) => m.route.id)).toEqual([
-        "project",
-        "issues",
-      ]);
-    } finally {
-      router.dispose();
-    }
-  });
+      try {
+        await router.navigate("/acme/projects/website/issues");
+        // `/acme` is the most specific partial match, but its children don't
+        // match, so the router moves on to `/:org/projects/:project`
+        expect(calls).toEqual([["acme"], ["project"], ["project", "issues"]]);
+        expect(router.state.matches.map((m) => m.route.id)).toEqual([
+          "project",
+          "issues",
+        ]);
+      } finally {
+        router.dispose();
+      }
+    },
+  );
 
   it("patches each partially matching branch once during route discovery", async () => {
     let calls: string[][] = [];
@@ -581,6 +588,13 @@ describe("unstable route-pattern matching", () => {
       expect(Object.values(router.state.errors ?? {})).toEqual([
         expect.objectContaining({ status: 404 }),
       ]);
+
+      // A catch-all is only used once the other branches are exhausted
+      router.patchRoutes(null, [{ path: "*", id: "splat" }]);
+      calls = [];
+      await router.navigate("/acme/projects/website/settings");
+      expect(calls).toEqual([["acme"], ["project"], ["splat"]]);
+      expect(router.state.matches.map((m) => m.route.id)).toEqual(["splat"]);
     } finally {
       router.dispose();
     }

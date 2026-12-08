@@ -1,6 +1,6 @@
 import { createMultiMatcher } from "@remix-run/route-pattern/match";
 import type { Match, MultiMatcher } from "@remix-run/route-pattern/match";
-import { descending } from "@remix-run/route-pattern/specificity";
+import { compare, descending } from "@remix-run/route-pattern/specificity";
 
 import type { Location } from "./history";
 import type {
@@ -110,31 +110,46 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     locationArg: Partial<Location> | string,
     allowPartial = false,
   ): RouteMatch<string, DataRouteObject>[] | null {
-    for (let matches of this.#matchAll(locationArg, allowPartial)) {
+    for (let [, matches] of this.#matchAll(locationArg, allowPartial)) {
       return matches;
     }
     return null;
   }
 
-  matchAllPartial(
+  *matchDiscoveryCandidates(
     locationArg: Partial<Location> | string,
-  ): RouteMatch<string, DataRouteObject>[][] {
-    // A route's ID identifies its whole chain
-    let result = new Map<string, RouteMatch<string, DataRouteObject>[]>();
-    for (let matches of this.#matchAll(locationArg, true)) {
-      let leafId = matches[matches.length - 1].route.id;
-      if (!result.has(leafId)) {
-        result.set(leafId, matches);
+  ): Generator<RouteMatch<string, DataRouteObject>[]> {
+    let best: Match | undefined;
+    for ([best] of this.#matchAll(locationArg, false)) break;
+
+    for (let [match, matches] of this.#matchAll(locationArg, true)) {
+      // Routes discovered below a partial match can make the rest of the
+      // pathname static, so compare it with the best match as if they did
+      let optimistic = {
+        ...match,
+        paramsMeta: {
+          ...match.paramsMeta,
+          pathname: match.paramsMeta.pathname.filter(
+            (param) => param.name !== "__rr_partial",
+          ),
+        },
+      };
+      if (!best || compare(optimistic, best) >= 0) {
+        yield matches;
       }
     }
-    return [...result.values()];
   }
 
   // Every route chain matching the location, best match first
   *#matchAll(
     locationArg: Partial<Location> | string,
     allowPartial: boolean,
-  ): Generator<RouteMatch<string, DataRouteObject>[]> {
+  ): Generator<
+    [
+      Match<string, OrderedBranch<DataRouteObject>>,
+      RouteMatch<string, DataRouteObject>[],
+    ]
+  > {
     let location =
       typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
     let pathname = stripBasename(location.pathname || "/", this.#basename);
@@ -176,7 +191,7 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
       let routeMatches = convertRoutePatternMatchToRouteMatches(match, decoded);
 
       if (routeMatches && validateRouteMatchParams(routeMatches)) {
-        yield routeMatches;
+        yield [match, routeMatches];
       }
     }
   }
