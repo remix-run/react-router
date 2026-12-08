@@ -62,13 +62,15 @@ import {
 import type {
   Await as AwaitType,
   Outlet as OutletType,
-  WithComponentProps as WithComponentPropsType,
-  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
-  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
   RouteComponentProps,
   ErrorBoundaryProps,
   HydrateFallbackProps,
 } from "../components";
+import type {
+  WithComponentProps as WithComponentPropsType,
+  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
+  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
+} from "./with-props";
 
 import {
   createRedirectErrorDigest,
@@ -238,7 +240,14 @@ export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
-  element?: React.ReactElement | false;
+  element?: React.ReactElement | false | null;
+  /**
+   * Set when the server skipped this route's server Component because the
+   * route holds an error (`element` is `null`).  The client keeps the route's
+   * `loaderData` missing so it fetches the element on a later navigation.
+   * @private
+   */
+  _elementSkipped?: true;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -405,7 +414,8 @@ export type RouteDiscovery =
  * @param opts.clientVersion A version derived from the client build output used
  * to detect stale clients during lazy route discovery.
  * @param opts.onError An optional error handler that will be called with any
- * errors that occur during the request processing.
+ * errors that occur during the request processing. Defaults to logging errors
+ * with `console.error` unless the request was aborted.
  * @param opts.request The [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
  * to match against.
  * @param opts.requestContext An instance of {@link RouterContextProvider}
@@ -465,6 +475,15 @@ export async function matchRSCServerRequest({
   };
 
   let url = new URL(request.url);
+
+  onError ??= (error: unknown) => {
+    if (!request.signal.aborted) {
+      console.error(
+        // @ts-expect-error This is "private" from users but intended for internal use
+        isRouteErrorResponse(error) && error.error ? error.error : error,
+      );
+    }
+  };
 
   basename = basename || "/";
   let normalizedPath = url.pathname;
@@ -531,13 +550,14 @@ export async function matchRSCServerRequest({
     !leafMatch.route.Component &&
     !leafMatch.route.ErrorBoundary
   ) {
-    return generateResourceResponse(
+    let response = await generateResourceResponse(
       routerRequest,
       staticHandler,
       leafMatch.route.id,
       requestContext,
       onError,
     );
+    return normalizeResourceResponse(request, response);
   }
 
   let response = await generateRenderResponse(
@@ -560,6 +580,26 @@ export async function matchRSCServerRequest({
   // The front end uses this to know whether a 4xx/5xx status came from app code
   // or never reached the origin server
   response.headers.set("X-Remix-Response", "yes");
+  return normalizeResourceResponse(request, response);
+}
+
+function normalizeResourceResponse(
+  request: Request,
+  response: Response,
+): Response {
+  if (
+    request.method === "HEAD" &&
+    response.headers.get("React-Router-Resource") === "true"
+  ) {
+    // Release a discarded resource stream after middleware has finished, without
+    // waiting for cleanup or letting a cancellation error change the response.
+    response.body?.cancel().catch(() => {});
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  }
   return response;
 }
 
@@ -880,6 +920,16 @@ async function generateRenderResponse(
   routeDiscovery: RouteDiscovery | undefined,
   clientVersion: string | undefined,
 ): Promise<Response> {
+  if (isMutationMethod(request.method)) {
+    try {
+      throwIfPotentialCSRFAttack(request, allowedActionOrigins);
+    } catch (error) {
+      onError?.(error);
+      // Pass the rejection through SSR without rendering application code.
+      return tagResourceResponse(new Response("Bad Request", { status: 400 }));
+    }
+  }
+
   // If this is a RR submission, we just want the `actionData` but don't want
   // to call any loaders or render any components back in the response - that
   // will happen in the subsequent revalidation request
@@ -892,6 +942,7 @@ async function generateRenderResponse(
       : null;
 
   let actionResult: Promise<unknown> | undefined;
+  let handledSubmission = false;
   const ctx: ServerContext = {
     request,
     runningAction: false,
@@ -913,65 +964,53 @@ async function generateRenderResponse(
         // POST `request` to `query` and process our action there.
         let formState: ReactFormState | undefined;
         let skipRevalidation = false;
-        let potentialCSRFAttackError: unknown | undefined;
-        if (isMutationMethod(request.method)) {
-          try {
-            throwIfPotentialCSRFAttack(request, allowedActionOrigins);
-          } catch (error) {
-            onError?.(error);
-            potentialCSRFAttackError = error;
-            request = new Request(request.url, {
-              method: "GET",
-              headers: request.headers,
-              signal: request.signal,
-            });
+        // A middleware error can invoke this callback again after the route
+        // action has already consumed the POST body.
+        if (isSubmission && !handledSubmission) {
+          handledSubmission = true;
+          ctx.runningAction = true;
+          let result = await processServerAction(
+            request,
+            basename,
+            decodeReply,
+            loadServerAction,
+            decodeAction,
+            decodeFormState,
+            onError,
+            temporaryReferences,
+          ).finally(() => {
+            ctx.runningAction = false;
+          });
+
+          if (isResponse(result)) {
+            return generateRedirectResponse(
+              result,
+              actionResult,
+              basename,
+              isDataRequest,
+              generateResponse,
+              temporaryReferences,
+              result === ctx.redirect
+                ? undefined
+                : (ctx.redirect as unknown as Response)?.headers,
+            );
           }
 
-          if (!potentialCSRFAttackError) {
-            ctx.runningAction = true;
-            let result = await processServerAction(
-              request,
+          skipRevalidation = result?.skipRevalidation ?? false;
+          actionResult = result?.actionResult;
+          formState = result?.formState;
+          request = result?.revalidationRequest ?? request;
+
+          if (ctx.redirect) {
+            return generateRedirectResponse(
+              ctx.redirect,
+              actionResult,
               basename,
-              decodeReply,
-              loadServerAction,
-              decodeAction,
-              decodeFormState,
-              onError,
+              isDataRequest,
+              generateResponse,
               temporaryReferences,
-            ).finally(() => {
-              ctx.runningAction = false;
-            });
-
-            if (isResponse(result)) {
-              return generateRedirectResponse(
-                result,
-                actionResult,
-                basename,
-                isDataRequest,
-                generateResponse,
-                temporaryReferences,
-                result === ctx.redirect
-                  ? undefined
-                  : (ctx.redirect as unknown as Response)?.headers,
-              );
-            }
-
-            skipRevalidation = result?.skipRevalidation ?? false;
-            actionResult = result?.actionResult;
-            formState = result?.formState;
-            request = result?.revalidationRequest ?? request;
-
-            if (ctx.redirect) {
-              return generateRedirectResponse(
-                ctx.redirect,
-                actionResult,
-                basename,
-                isDataRequest,
-                generateResponse,
-                temporaryReferences,
-                undefined,
-              );
-            }
+              undefined,
+            );
           }
         }
 
@@ -992,11 +1031,13 @@ async function generateRenderResponse(
           );
         }
 
-        if (potentialCSRFAttackError) {
-          staticContext.errors ??= {};
-          staticContext.errors[staticContext.matches[0].route.id] =
-            potentialCSRFAttackError;
-          staticContext.statusCode = 400;
+        if (staticContext.errors) {
+          Object.values(staticContext.errors).forEach((error) => {
+            // @ts-expect-error This is "private" from users but intended for internal use
+            if (!isRouteErrorResponse(error) || error.error) {
+              onError?.(error);
+            }
+          });
         }
 
         return generateStaticContextResponse(
@@ -1325,22 +1366,40 @@ async function getRSCRouteMatch({
   const actionData = staticContext.actionData?.[route.id];
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
-  let element: React.ReactElement | undefined = undefined;
+  let element: React.ReactElement | null | undefined = undefined;
+  let elementSkipped = false;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
   // `routeIdsToLoad`.  This is specifically important when a middleware
   // or loader throws and we don't have any `loaderData` to pass through as
   // props leading to render-time errors of the server component
-  if (Component && shouldLoadRoute) {
+  if (
+    Component &&
+    shouldLoadRoute &&
+    !isClientReference(Component) &&
+    route.clientLoader == null &&
+    staticContext.errors != null &&
+    route.id in staticContext.errors &&
+    !(route.id in staticContext.loaderData)
+  ) {
+    // A route that holds an error but has no `loaderData` entry (its loader or
+    // middleware threw, or it caught a descendant's error) shows the applicable
+    // error boundary, so skip rendering its server Component.  The client keeps
+    // the route's `loaderData` missing so it fetches its element on a later
+    // navigation that matches it.  Routes with a `clientLoader` keep their
+    // element since it may recover from the error, and client Components don't
+    // render here.  `null` instead of `undefined` avoids the missing element
+    // warning for a leaf route initialized from this payload.
+    element = null;
+    elementSkipped = true;
+  } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
           Layout,
           null,
           isClientReference(Component)
-            ? React.createElement(WithComponentProps, {
-                children: React.createElement(Component),
-              })
+            ? React.createElement(WithComponentProps, { Component })
             : React.createElement(Component, {
                 loaderData,
                 actionData,
@@ -1363,7 +1422,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(ErrorBoundary)
           ? React.createElement(WithErrorBoundaryProps, {
-              children: React.createElement(ErrorBoundary),
+              Component: ErrorBoundary,
             })
           : React.createElement(ErrorBoundary, {
               loaderData,
@@ -1379,7 +1438,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(HydrateFallback)
           ? React.createElement(WithHydrateFallbackProps, {
-              children: React.createElement(HydrateFallback),
+              Component: HydrateFallback,
             })
           : React.createElement(HydrateFallback, {
               loaderData,
@@ -1398,6 +1457,7 @@ async function getRSCRouteMatch({
     clientLoader: route.clientLoader,
     clientMiddleware: route.clientMiddleware,
     element,
+    ...(elementSkipped ? { _elementSkipped: true as const } : {}),
     errorElement,
     handle: route.handle,
     hasAction: !!route.action,

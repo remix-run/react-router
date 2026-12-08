@@ -18,10 +18,13 @@ import type {
 import {
   Await,
   UNSAFE_DataRouterStateContext as DataRouterStateContext,
+  UNSAFE_NavigationContext as NavigationContext,
   Form,
   Link,
   Outlet,
+  Route,
   RouterProvider,
+  Routes,
   createBrowserRouter,
   createHashRouter,
   isRouteErrorResponse,
@@ -2004,6 +2007,58 @@ function testDomRouter(
     });
 
     describe("POP navigations", () => {
+      it("renders 404 errors without a root route and recovers on POP navigation", async () => {
+        let testWindow = getWindow("/one");
+        let router = createTestRouter(
+          [
+            { path: "/one", Component: () => <h1>One</h1> },
+            { path: "/two", Component: () => <h1>Two</h1> },
+          ],
+          { window: testWindow },
+        );
+        render(<RouterProvider router={router} />);
+
+        expect(
+          screen.getByRole("heading", { name: "One" }),
+        ).toBeInTheDocument();
+
+        await act(() => router.navigate("/junk"));
+
+        assertLocation(testWindow, "/junk");
+        expect(
+          screen.getByRole("heading", {
+            name: "Unexpected Application Error!",
+          }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("heading", { name: "404 Not Found" }),
+        ).toBeInTheDocument();
+
+        await act(() => router.navigate(-1));
+
+        assertLocation(testWindow, "/one");
+        expect(
+          screen.getByRole("heading", { name: "One" }),
+        ).toBeInTheDocument();
+        expect(router.state.errors).toBeNull();
+
+        await act(() => router.navigate(1));
+
+        assertLocation(testWindow, "/junk");
+        expect(router.state.historyAction).toBe("POP");
+        expect(
+          screen.getByRole("heading", { name: "404 Not Found" }),
+        ).toBeInTheDocument();
+
+        await act(() => router.navigate(-1));
+
+        expect(
+          screen.getByRole("heading", { name: "One" }),
+        ).toBeInTheDocument();
+        expect(router.state.errors).toBeNull();
+        router.dispose();
+      });
+
       it("exposes promise from useNavigate (popstate)", async () => {
         let sequence: string[] = [];
         let router = createTestRouter(
@@ -2071,6 +2126,28 @@ function testDomRouter(
           "navigate resolved",
           "render",
         ]);
+      });
+
+      it("restores falsy location state on POP and router initialization", async () => {
+        let testWindow = getWindow("/");
+        let routes: RouteObject[] = [{ path: "*", Component: () => null }];
+        let router = createTestRouter(routes, { window: testWindow });
+
+        await router.navigate("/saved", { state: false });
+        await router.navigate("/other");
+        await router.navigate(-1);
+        expect(router.state.location).toMatchObject({
+          pathname: "/saved",
+          state: false,
+        });
+        router.dispose();
+
+        let reloaded = createTestRouter(routes, { window: testWindow });
+        expect(reloaded.state.location).toMatchObject({
+          pathname: "/saved",
+          state: false,
+        });
+        reloaded.dispose();
       });
     });
 
@@ -3215,6 +3292,319 @@ function testDomRouter(
           router.dispose();
         },
       );
+    });
+
+    describe("mask", () => {
+      it("writes an absolute mask including the basename to the address bar", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let location = useLocation();
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <pre data-testid="mask">
+                      {location.mask ? location.mask.pathname : "none"}
+                    </pre>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        let link = screen.getByText("Open");
+        expect(link.getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app/images/1" : "/app/images/1",
+        );
+
+        fireEvent.click(link);
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(router.state.location.pathname).toBe("/app/gallery");
+        expect(router.state.location.search).toBe("?image=1");
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        expect(screen.getByTestId("mask").textContent).toBe("/images/1");
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("resolves a relative mask the same way as the Link href", async () => {
+        let testWindow = getWindow("/app/gallery/all");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery/all?image=1" mask="images/1">
+                      Open
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery/all", Component: () => <h1>Gallery All</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        let link = screen.getByText("Open");
+        expect(link.getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app/images/1" : "/app/images/1",
+        );
+
+        fireEvent.click(link);
+        await waitFor(() =>
+          expect(screen.getByText("Gallery All")).toBeDefined(),
+        );
+        expect(router.state.location.pathname).toBe("/app/gallery/all");
+        expect(router.state.location.search).toBe("?image=1");
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("applies basename and relative resolution for useNavigate masks", async () => {
+        let testWindow = getWindow("/app/gallery/all");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let navigate = useNavigate();
+                return (
+                  <div>
+                    <button
+                      onClick={() =>
+                        navigate("/gallery/all?image=1", {
+                          mask: "images/1",
+                        })
+                      }
+                    >
+                      Open
+                    </button>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery/all", Component: () => <h1>Gallery All</h1> },
+                { path: "images/:id", Component: () => <h1>Image</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(screen.getByText("Gallery All")).toBeDefined(),
+        );
+        expect(router.state.location.mask).toEqual({
+          pathname: "/app/images/1",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/app/images/1");
+      });
+
+      it("strips the basename from a mask restored by a back/forward navigation", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                let location = useLocation();
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <Link to="/gallery?image=2" mask="?image=2">
+                      Next
+                    </Link>
+                    <pre data-testid="mask">
+                      {location.mask ? location.mask.pathname : "none"}
+                    </pre>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+                { path: "about", Component: () => <h1>About</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(screen.getByTestId("mask").textContent).toBe("/images/1"),
+        );
+        await act(() => router.navigate("/about"));
+        await waitFor(() => expect(screen.getByText("About")).toBeDefined());
+        expect(screen.getByTestId("mask").textContent).toBe("none");
+
+        // POP restores the mask from window.location, which includes the basename
+        await act(() => router.navigate(-1));
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(router.state.location.mask?.pathname).toBe("/app/images/1");
+        expect(screen.getByTestId("mask").textContent).toBe("/images/1");
+        expect(screen.getByText("Next").getAttribute("href")).toBe(
+          name === "<DataHashRouter>"
+            ? "#/app/images/1?image=2"
+            : "/app/images/1?image=2",
+        );
+
+        fireEvent.click(screen.getByText("Next"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=2"),
+        );
+        assertLocation(testWindow, "/app/images/1", "?image=2");
+      });
+
+      it("resolves from a restored mask outside the basename like the Link href", async () => {
+        // A history entry whose mask was written without the basename
+        let testWindow = getWindow("/images/1");
+        testWindow.history.replaceState(
+          {
+            usr: null,
+            key: "masked",
+            idx: 0,
+            masked: { pathname: "/app/gallery", search: "", hash: "" },
+          },
+          "",
+          name === "<DataHashRouter>" ? "#/images/1" : "/images/1",
+        );
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery?image=2" mask="?image=2">
+                      Next
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeDefined());
+        expect(screen.getByText("Next").getAttribute("href")).toBe(
+          name === "<DataHashRouter>"
+            ? "#/app/images/1?image=2"
+            : "/app/images/1?image=2",
+        );
+
+        fireEvent.click(screen.getByText("Next"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?image=2"),
+        );
+        assertLocation(testWindow, "/app/images/1", "?image=2");
+      });
+
+      it("resolves an empty mask pathname to the root like the Link href", async () => {
+        let testWindow = getWindow("/app/gallery");
+        let router = createTestRouter(
+          [
+            {
+              path: "/",
+              Component() {
+                return (
+                  <div>
+                    <Link to="/gallery?image=1" mask="/images/1">
+                      Open
+                    </Link>
+                    <Link
+                      to="/gallery?page=2"
+                      mask={{ pathname: "", search: "?page=2" }}
+                    >
+                      Page
+                    </Link>
+                    <Outlet />
+                  </div>
+                );
+              },
+              children: [
+                { path: "gallery", Component: () => <h1>Gallery</h1> },
+              ],
+            },
+          ],
+          {
+            window: testWindow,
+            basename: "/app",
+          },
+        );
+        render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Open"));
+        await waitFor(() =>
+          expect(router.state.location.mask?.pathname).toBe("/app/images/1"),
+        );
+        expect(screen.getByText("Page").getAttribute("href")).toBe(
+          name === "<DataHashRouter>" ? "#/app?page=2" : "/app?page=2",
+        );
+
+        fireEvent.click(screen.getByText("Page"));
+        await waitFor(() =>
+          expect(router.state.location.search).toBe("?page=2"),
+        );
+        assertLocation(testWindow, "/app", "?page=2");
+      });
     });
 
     describe("call-site revalidation opt-out", () => {
@@ -5097,6 +5487,116 @@ function testDomRouter(
             "
           `);
       });
+
+      it.each([
+        ["Multipart/Form-Data", "multipart/form-data", false],
+        ["Text/Plain", "text/plain", false],
+        [
+          "APPLICATION/X-WWW-FORM-URLENCODED",
+          "application/x-www-form-urlencoded",
+          false,
+        ],
+        [undefined, "application/x-www-form-urlencoded", false],
+        ["Application/JSON", "application/x-www-form-urlencoded", true],
+      ])(
+        "reads <Form encType=%s> encoding attributes",
+        async (encType, expectedEncType, warns) => {
+          let actionSpy = jest.fn();
+          let router = createTestRouter(
+            [{ path: "/", action: actionSpy, Component: FormPage }],
+            { window: getWindow("/") },
+          );
+          render(<RouterProvider router={router} />);
+
+          function FormPage() {
+            return (
+              <Form method="post">
+                <input name="a" defaultValue="1" />
+                <button type="submit">Submit</button>
+              </Form>
+            );
+          }
+
+          // Submitting without a submitter exercises the form-element path.
+          let form = screen.getByText("Submit").closest("form")!;
+          if (encType !== undefined) {
+            form.setAttribute("enctype", encType);
+          }
+          fireEvent.submit(form);
+          await waitFor(() => expect(actionSpy).toHaveBeenCalled());
+          let { request } = actionSpy.mock.calls[0][0];
+          expect(request.headers.get("Content-Type")).toMatch(
+            new RegExp(`^${expectedEncType};`),
+          );
+          let body =
+            expectedEncType === "text/plain"
+              ? await request.text()
+              : Object.fromEntries(await request.formData());
+          let expectedBody =
+            expectedEncType === "text/plain" ? "a=1\n" : { a: "1" };
+          expect(body).toEqual(expectedBody);
+          expect(consoleWarn).toHaveBeenCalledTimes(warns ? 1 : 0);
+        },
+      );
+
+      it.each([
+        ["Text/Plain", "text/plain", false],
+        ["MULTIPART/FORM-DATA", "multipart/form-data", false],
+        [
+          "Application/X-Www-Form-Urlencoded",
+          "application/x-www-form-urlencoded",
+          false,
+        ],
+        [undefined, "multipart/form-data", false],
+        ["Application/JSON", "multipart/form-data", true],
+      ])(
+        "reads submitter formEncType=%s encoding attributes",
+        async (formEncType, expectedEncType, warns) => {
+          let actionSpy = jest.fn();
+          let router = createTestRouter(
+            [{ path: "/", action: actionSpy, Component: FormPage }],
+            { window: getWindow("/") },
+          );
+          render(<RouterProvider router={router} />);
+
+          function FormPage() {
+            return (
+              <Form method="post" encType="multipart/form-data">
+                <input name="a" defaultValue="1" />
+                <button
+                  type="submit"
+                  name="b"
+                  value="2"
+                  formEncType={formEncType}
+                >
+                  Submit
+                </button>
+              </Form>
+            );
+          }
+
+          let submitter = screen.getByText("Submit");
+          submitter
+            .closest("form")!
+            .setAttribute("enctype", "Multipart/Form-Data");
+          fireEvent.click(submitter);
+          await waitFor(() => expect(actionSpy).toHaveBeenCalled());
+          let { request } = actionSpy.mock.calls[0][0];
+          expect(request.headers.get("Content-Type")).toMatch(
+            new RegExp(`^${expectedEncType};`),
+          );
+          let body =
+            expectedEncType === "text/plain"
+              ? await request.text()
+              : Object.fromEntries(await request.formData());
+          let expectedBody =
+            expectedEncType === "text/plain"
+              ? "a=1\nb=2\n"
+              : { a: "1", b: "2" };
+          expect(body).toEqual(expectedBody);
+          expect(consoleWarn).toHaveBeenCalledTimes(warns ? 1 : 0);
+        },
+      );
 
       it("includes submit button name/value on form submission", async () => {
         let actionSpy = jest.fn();
@@ -9706,6 +10206,259 @@ function testDomRouter(
             await expect(handledReady).rejects.toBe(reason);
           },
         );
+      });
+    });
+
+    describe("descendant <Routes> NavigateOptions", () => {
+      it("navigator.push preserves explicit state and push intent", async () => {
+        function Navigate() {
+          let { navigator } = React.useContext(NavigationContext);
+          return (
+            <button
+              onClick={() =>
+                navigator.push("/target", "explicit", {
+                  replace: true,
+                  state: "fallback",
+                })
+              }
+            >
+              Navigate
+            </button>
+          );
+        }
+
+        let router = createTestRouter(
+          [
+            { path: "/", Component: Navigate },
+            { path: "/target", element: <h1>Target</h1> },
+          ],
+          { window: getWindow("/") },
+        );
+        render(<RouterProvider router={router} />);
+        fireEvent.click(screen.getByText("Navigate"));
+        await screen.findByText("Target");
+        expect(router.state.historyAction).toBe("PUSH");
+        expect(router.state.location.state).toBe("explicit");
+      });
+
+      it("navigator.push falls back to options state with replace false", async () => {
+        function Navigate() {
+          let { navigator } = React.useContext(NavigationContext);
+          return (
+            <button
+              onClick={() =>
+                navigator.push("/target", undefined, {
+                  replace: false,
+                  state: "fallback",
+                })
+              }
+            >
+              Navigate
+            </button>
+          );
+        }
+
+        let router = createTestRouter(
+          [
+            { path: "/", Component: Navigate },
+            { path: "/target", element: <h1>Target</h1> },
+          ],
+          { window: getWindow("/") },
+        );
+        render(<RouterProvider router={router} />);
+        fireEvent.click(screen.getByText("Navigate"));
+        await screen.findByText("Target");
+        expect(router.state.historyAction).toBe("PUSH");
+        expect(router.state.location.state).toBe("fallback");
+      });
+
+      it("navigator.replace preserves explicit null state and replace intent", async () => {
+        function Navigate() {
+          let { navigator } = React.useContext(NavigationContext);
+          return (
+            <button
+              onClick={() =>
+                navigator.replace("/target", null, {
+                  replace: false,
+                  state: "fallback",
+                })
+              }
+            >
+              Navigate
+            </button>
+          );
+        }
+
+        let router = createTestRouter(
+          [
+            { path: "/", Component: Navigate },
+            { path: "/target", element: <h1>Target</h1> },
+          ],
+          { window: getWindow("/") },
+        );
+        render(<RouterProvider router={router} />);
+        fireEvent.click(screen.getByText("Navigate"));
+        await screen.findByText("Target");
+        expect(router.state.historyAction).toBe("REPLACE");
+        expect(router.state.location.state).toBe(null);
+      });
+
+      it("navigator.replace falls back to options state", async () => {
+        function Navigate() {
+          let { navigator } = React.useContext(NavigationContext);
+          return (
+            <button
+              onClick={() =>
+                navigator.replace("/target", undefined, { state: "fallback" })
+              }
+            >
+              Navigate
+            </button>
+          );
+        }
+
+        let router = createTestRouter(
+          [
+            { path: "/", Component: Navigate },
+            { path: "/target", element: <h1>Target</h1> },
+          ],
+          { window: getWindow("/") },
+        );
+        render(<RouterProvider router={router} />);
+        fireEvent.click(screen.getByText("Navigate"));
+        await screen.findByText("Target");
+        expect(router.state.historyAction).toBe("REPLACE");
+        expect(router.state.location.state).toBe("fallback");
+      });
+
+      it("forwards navigation options from descendant Link, useNavigate, and useSearchParams", async () => {
+        let loaderCalls = 0;
+        let testWindow = getWindow("/gallery");
+        let startViewTransition = jest.fn((cb: () => void) => {
+          cb();
+          return {
+            ready: Promise.resolve(),
+            finished: Promise.resolve(),
+            updateCallbackDone: Promise.resolve(),
+            skipTransition: jest.fn(),
+          };
+        });
+        testWindow.document.startViewTransition =
+          startViewTransition as unknown as Document["startViewTransition"];
+
+        let flushSync = jest.fn(<R,>(fn: () => R): R => fn());
+
+        function GalleryShell() {
+          return (
+            <Routes>
+              <Route index element={<GallerySubRoute />} />
+              <Route path="details" element={<h1>Details</h1>} />
+            </Routes>
+          );
+        }
+
+        function GallerySubRoute() {
+          let navigate = useNavigate();
+          let location = useLocation();
+          let [, setSearchParams] = useSearchParams();
+          return (
+            <div>
+              <p id="search">{location.search || "none"}</p>
+              <Link
+                to="/gallery?photo=1"
+                mask="/images/1"
+                defaultShouldRevalidate={false}
+              >
+                Open Photo 1
+              </Link>
+              <button
+                onClick={() =>
+                  navigate("/gallery?photo=2", {
+                    replace: true,
+                    state: { source: "navigate" },
+                    mask: "/images/2",
+                    defaultShouldRevalidate: false,
+                    flushSync: true,
+                  })
+                }
+              >
+                Replace Photo 2
+              </button>
+              <button
+                onClick={() =>
+                  setSearchParams(
+                    { photo: "3" },
+                    {
+                      replace: false,
+                      state: { source: "search" },
+                      mask: "/images/3",
+                      defaultShouldRevalidate: false,
+                    },
+                  )
+                }
+              >
+                Search Photo 3
+              </button>
+              <Link to="details" viewTransition>
+                View Details
+              </Link>
+            </div>
+          );
+        }
+
+        let router = createTestRouter(
+          [
+            {
+              id: "gallery",
+              path: "/gallery/*",
+              loader() {
+                loaderCalls += 1;
+                return { count: loaderCalls };
+              },
+              Component: GalleryShell,
+            },
+          ],
+          {
+            window: testWindow,
+            hydrationData: { loaderData: { gallery: { count: 0 } } },
+          },
+        );
+
+        render(<RouterProvider router={router} flushSync={flushSync} />);
+
+        fireEvent.click(screen.getByText("Open Photo 1"));
+        await waitFor(() => expect(screen.getByText("?photo=1")).toBeDefined());
+        expect(loaderCalls).toBe(0);
+        expect(router.state.location.mask).toEqual({
+          pathname: "/images/1",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/images/1");
+
+        fireEvent.click(screen.getByText("Replace Photo 2"));
+        await waitFor(() => expect(screen.getByText("?photo=2")).toBeDefined());
+        expect(loaderCalls).toBe(0);
+        expect(flushSync).toHaveBeenCalled();
+        expect(router.state.historyAction).toBe("REPLACE");
+        expect(router.state.location.state).toEqual({ source: "navigate" });
+        expect(router.state.location.mask).toEqual({
+          pathname: "/images/2",
+          search: "",
+          hash: "",
+        });
+        assertLocation(testWindow, "/images/2");
+
+        fireEvent.click(screen.getByText("Search Photo 3"));
+        await screen.findByText("?photo=3");
+        expect(loaderCalls).toBe(0);
+        expect(router.state.historyAction).toBe("PUSH");
+        expect(router.state.location.state).toEqual({ source: "search" });
+        assertLocation(testWindow, "/images/3");
+
+        fireEvent.click(screen.getByText("View Details"));
+        await waitFor(() => expect(screen.getByText("Details")).toBeDefined());
+        expect(startViewTransition).toHaveBeenCalledTimes(1);
       });
     });
 

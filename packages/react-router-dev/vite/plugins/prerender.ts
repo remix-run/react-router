@@ -544,6 +544,9 @@ async function startPreviewServer(
   try {
     return await vite.preview({
       configFile: viteConfig.configFile,
+      // Preview defaults to "production", so pass the build's mode to load the
+      // same `.env` files as the build
+      mode: viteConfig.mode,
       logLevel: "silent",
       preview: {
         port: 0,

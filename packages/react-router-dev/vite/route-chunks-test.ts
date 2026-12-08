@@ -30,9 +30,13 @@ describe("route chunks", () => {
       expect(chunk).not.toContain("Page");
     });
 
-    test("does not isolate a component shared through JSX", () => {
+    test.each([
+      "const Shared = () => <p>Shared</p>;",
+      "export function Shared() { return <p>Shared</p>; }",
+      "export class Shared { render() { return <p>Shared</p>; } }",
+    ])("does not isolate a component shared through JSX: %s", (declaration) => {
       const code = dedent`
-        const Shared = () => <p>Shared</p>;
+        ${declaration}
         export function HydrateFallback() { return <Shared />; }
         export default function Route() { return <Shared />; }
       `;
@@ -91,17 +95,19 @@ describe("route chunks", () => {
       expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
     });
 
-    test("functions with no identifiers", () => {
+    test("independent declarations with no identifiers", () => {
       const code = dedent`
         export default function () { return null; }
         export function target1() { return null; }
         export function other1() { return null; }
+        export class OtherClass {}
         export const target2 = () => null;
         export const other2 = () => null;
       `;
       expect(hasChunkableExport(code, "default", ...cache)).toBe(true);
       expect(hasChunkableExport(code, "target1", ...cache)).toBe(true);
       expect(hasChunkableExport(code, "target2", ...cache)).toBe(true);
+      expect(hasChunkableExport(code, "OtherClass", ...cache)).toBe(true);
       expect(getChunkedExport(code, "default", {}, ...cache)?.code)
         .toMatchInlineSnapshot(`
         "export default function () {
@@ -118,9 +124,12 @@ describe("route chunks", () => {
         getChunkedExport(code, "target2", {}, ...cache)?.code,
       ).toMatchInlineSnapshot(`"export const target2 = () => null;"`);
       expect(
+        getChunkedExport(code, "OtherClass", {}, ...cache)?.code,
+      ).toMatchInlineSnapshot(`"export class OtherClass {}"`);
+      expect(
         omitChunkedExports(
           code,
-          ["default", "target1", "target2"],
+          ["default", "target1", "target2", "OtherClass"],
           {},
           ...cache,
         )?.code,
@@ -585,6 +594,114 @@ describe("route chunks", () => {
         export const main = "main";"
       `);
     });
+
+    test.each([
+      ["object property key", "return { meta: true };"],
+      ["member expression property", "return globalThis.meta;"],
+      ["label", "meta: for (;;) break meta;"],
+      ["private name", "return class { #meta = true; };"],
+    ])("%s matching an exported function name", (_, clientLoaderBody) => {
+      const code = dedent`
+        export function meta() {
+          return [];
+        }
+        export function clientLoader() {
+          ${clientLoaderBody}
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
+    });
+
+    test("aliased import matching an exported function name", () => {
+      const code = dedent`
+        import { meta as getMeta } from "./api";
+        export function meta() {
+          return [];
+        }
+        export function clientLoader() {
+          return getMeta();
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
+      expect(getChunkedExport(code, "clientLoader", {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "import { meta as getMeta } from "./api";
+        export function clientLoader() {
+          return getMeta();
+        }"
+      `);
+    });
+
+    test("shared import used as a destructuring default within an exported function", () => {
+      const code = dedent`
+        import { fallback } from "./api";
+        export function meta({ data }) {
+          const { title = fallback } = data;
+          return [{ title }];
+        }
+        export function clientLoader() {
+          return { meta: fallback };
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
+      expect(getChunkedExport(code, "clientLoader", {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "import { fallback } from "./api";
+        export function clientLoader() {
+          return {
+            meta: fallback
+          };
+        }"
+      `);
+      expect(omitChunkedExports(code, ["clientLoader"], {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "import { fallback } from "./api";
+        export function meta({
+          data
+        }) {
+          const {
+            title = fallback
+          } = data;
+          return [{
+            title
+          }];
+        }"
+      `);
+    });
+
+    test("aliased import matching another import's local name", () => {
+      const code = dedent`
+        import { meta as getMeta } from "./api";
+        import { meta } from "./analytics";
+        console.log(meta);
+        export function clientLoader() {
+          return getMeta();
+        }
+        export default function Component() {
+          return null;
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(true);
+      expect(getChunkedExport(code, "clientLoader", {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "import { meta as getMeta } from "./api";
+        export function clientLoader() {
+          return getMeta();
+        }"
+      `);
+      expect(omitChunkedExports(code, ["clientLoader"], {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "import { meta } from "./analytics";
+        console.log(meta);
+        export default function Component() {
+          return null;
+        }"
+      `);
+    });
   });
 
   describe("partially chunkable", () => {
@@ -794,6 +911,125 @@ describe("route chunks", () => {
         export const other1 = () => getOtherMessage1();
         export const other2 = () => getOtherMessage2();"
       `);
+    });
+
+    test("function depending on an exported function declaration", () => {
+      const code = dedent`
+        export function exportedHelper() {
+          return "loaded";
+        }
+        export function clientLoader() {
+          return exportedHelper();
+        }
+        export default function Component() {
+          return null;
+        }
+      `;
+
+      expect(hasChunkableExport(code, "exportedHelper", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "default", ...cache)).toBe(true);
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache),
+      ).toBeUndefined();
+      expect(omitChunkedExports(code, ["clientLoader"], {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "export function exportedHelper() {
+          return "loaded";
+        }
+        export function clientLoader() {
+          return exportedHelper();
+        }
+        export default function Component() {
+          return null;
+        }"
+      `);
+    });
+
+    test("function depending transitively on an exported class declaration", () => {
+      const code = dedent`
+        export class ExportedClass {
+          message = "loaded";
+        }
+        const createExportedClass = () => new ExportedClass();
+        export function clientLoader() {
+          return createExportedClass();
+        }
+        export default function Component() {
+          return null;
+        }
+      `;
+
+      expect(hasChunkableExport(code, "ExportedClass", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "default", ...cache)).toBe(true);
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache),
+      ).toBeUndefined();
+    });
+
+    test("retained default export depending on an exported route function", () => {
+      const code = dedent`
+        export function clientLoader() {
+          return "loaded";
+        }
+        export default function Component() {
+          return clientLoader();
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "default", ...cache)).toBe(false);
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache),
+      ).toBeUndefined();
+      expect(omitChunkedExports(code, ["clientLoader"], {}, ...cache)?.code)
+        .toMatchInlineSnapshot(`
+        "export function clientLoader() {
+          return "loaded";
+        }
+        export default function Component() {
+          return clientLoader();
+        }"
+      `);
+    });
+
+    test.each([
+      ["function", "export default function Component() {}"],
+      ["class", "export default class Component {}"],
+    ])(
+      "export depending on a named default %s declaration",
+      (_, defaultDeclaration) => {
+        const code = dedent`
+          ${defaultDeclaration}
+          export function clientLoader() {
+            return Component.name;
+          }
+        `;
+
+        expect(hasChunkableExport(code, "default", ...cache)).toBe(false);
+        expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(false);
+        expect(
+          getChunkedExport(code, "clientLoader", {}, ...cache),
+        ).toBeUndefined();
+      },
+    );
+
+    test.each([
+      ["computed object property key", "return { [meta]: true };"],
+      ["computed member expression property", "return globalThis[meta];"],
+      ["shorthand object property", "return { meta };"],
+    ])("%s using an exported function", (_, clientLoaderBody) => {
+      const code = dedent`
+        export function meta() {
+          return [];
+        }
+        export function clientLoader() {
+          ${clientLoaderBody}
+        }
+      `;
+
+      expect(hasChunkableExport(code, "clientLoader", ...cache)).toBe(false);
     });
 
     test("functions sharing an imported identifier", () => {
@@ -1394,6 +1630,23 @@ describe("route chunks", () => {
       expect(
         omitChunkedExports(code, ["chunk"], {}, ...cache)?.code,
       ).toMatchInlineSnapshot(`"export const main = "main";"`);
+    });
+
+    test.each([
+      ["reassignment", "count = 1;"],
+      ["destructuring reassignment", "({ count } = {});"],
+    ])("%s without a reference", (_, chunkBody) => {
+      const code = dedent`
+        let count = 0;
+        export function chunk() {
+          ${chunkBody}
+        }
+      `;
+
+      expect(hasChunkableExport(code, "chunk", ...cache)).toBe(true);
+      expect(getChunkedExport(code, "chunk", {}, ...cache)?.code).toMatch(
+        /^let count = 0;\n/,
+      );
     });
 
     test("constant reassignment", () => {

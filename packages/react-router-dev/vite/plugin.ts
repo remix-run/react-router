@@ -103,6 +103,7 @@ import { validatePluginOrder } from "./plugins/validate-plugin-order";
 import { warnOnClientSourceMaps } from "./plugins/warn-on-client-source-maps";
 import type { PrerenderRequest } from "./plugins/prerender";
 import { prerender } from "./plugins/prerender";
+import { getPrerenderRedirectHtml } from "./prerender-redirect";
 
 export type LoadCssContents = (
   viteDevServer: Vite.ViteDevServer,
@@ -673,6 +674,7 @@ type ReactRouterVitePlugin = () => Vite.Plugin[];
 export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
   let rootDirectory: string;
   let viteCommand: Vite.ResolvedConfig["command"];
+  let viteIsPreview = false;
   let viteUserConfig: Vite.UserConfig;
   let viteConfig: Vite.ResolvedConfig | undefined;
   let cssModulesManifest: Record<string, string> = {};
@@ -1300,6 +1302,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         viteUserConfig = _viteUserConfig;
         viteCommand = _viteConfigEnv.command;
+        viteIsPreview = _viteConfigEnv.isPreview === true;
 
         // Default conditions are overridden by any custom conditions. If we
         // wish to retain the default conditions, we need to manually merge them
@@ -1318,7 +1321,8 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         let mode = _viteConfigEnv.mode;
 
-        if (viteCommand === "serve") {
+        let isDevServer = viteCommand === "serve" && !viteIsPreview;
+        if (isDevServer) {
           typegenWatcherPromise = Typegen.watch(rootDirectory, {
             mode,
             rsc: false,
@@ -1584,7 +1588,9 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           mode: viteConfig.mode,
           server: {
             watch:
-              viteConfig.command === "build" ? null : viteConfig.server.watch,
+              viteConfig.command === "build" || viteIsPreview
+                ? null
+                : viteConfig.server.watch,
             preTransformRequests: false,
             hmr: false,
           },
@@ -2350,7 +2356,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
             // Check for invalid APIs when SSR is disabled
             if (!ctx.reactRouterConfig.ssr) {
               invariant(viteConfig);
-              validateSsrFalsePrerenderExports(
+              await validateSsrFalsePrerenderExports(
                 viteConfig,
                 ctx,
                 reactRouterServerManifest,
@@ -2401,6 +2407,23 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
         if (!isDotServer) return;
 
         if (!importer) return;
+
+        // Vitest uses client transforms for some tests that execute in Node
+        // (e.g. jsdom). Its root and project runners install distinct resolver
+        // plugins. Keep the guard on for servers that listen and Browser Mode.
+        let { command, plugins, server } = this.environment.getTopLevelConfig();
+        if (
+          command === "serve" &&
+          server.middlewareMode &&
+          plugins.some(
+            ({ name }) =>
+              name === "vitest:resolve-core" || name === "vitest:resolve-root",
+          ) &&
+          !plugins.some(({ name }) => name === "vitest:browser")
+        ) {
+          return;
+        }
+
         if (viteCommand !== "build" && importer.endsWith(".html")) {
           // Vite has a special `index.html` importer for `resolveId` within `transformRequest`
           // https://github.com/vitejs/vite/blob/5684fcd8d27110d098b3e1c19d851f44251588f1/packages/vite/src/node/server/transformRequest.ts#L158
@@ -2803,24 +2826,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           // approach used by Astro as well, so there's some precedent.
           // https://github.com/withastro/roadmap/issues/466
           // https://github.com/withastro/astro/blob/main/packages/astro/src/core/routing/3xx.ts
-          let location = response.headers.get("Location");
-          // A short delay causes Google to interpret the redirect as temporary.
-          // https://developers.google.com/search/docs/crawling-indexing/301-redirects#metarefresh
-          let delay = response.status === 302 ? 2 : 0;
-          let escapedLocation = escapeHtml(location ?? "");
-          let escapedPathname = escapeHtml(pathname);
-          html = `<!doctype html>
-<head>
-<title>Redirecting to: ${escapedLocation}</title>
-<meta http-equiv="refresh" content="${delay};url=${escapedLocation}">
-<meta name="robots" content="noindex">
-</head>
-<body>
-	<a href="${escapedLocation}">
-    Redirecting from <code>${escapedPathname}</code> to <code>${escapedLocation}</code>
-  </a>
-</body>
-</html>`;
+          html = getPrerenderRedirectHtml(response, pathname);
         } else if (response.status !== 200) {
           throw new Error(
             `Prerender (html): Received a ${response.status} status code from ` +
@@ -4012,19 +4018,4 @@ function createSpaModeRequest(
     }),
     metadata: { type: "spa", path: "/" },
   };
-}
-
-// Note: Duplicated from react-router/lib/dom/ssr/markup
-// Must be kept in sync with the original implementation.
-const ESCAPE_REGEX = /[&><\u2028\u2029]/g;
-const ESCAPE_LOOKUP: { [match: string]: string } = {
-  "&": "\\u0026",
-  ">": "\\u003e",
-  "<": "\\u003c",
-  "\u2028": "\\u2028",
-  "\u2029": "\\u2029",
-};
-
-function escapeHtml(html: string) {
-  return html.replace(ESCAPE_REGEX, (match) => ESCAPE_LOOKUP[match]);
 }

@@ -73,6 +73,45 @@ function getFiles() {
   };
 }
 
+function getServerFunctionFiles() {
+  return {
+    ...getFiles(),
+    "app/actions.ts": js`
+      "use server";
+
+      export async function increment(count: number) {
+        return count + 1;
+      }
+    `,
+    "app/routes/_index.tsx": js`
+      import { Counter } from "../counter";
+
+      export default function Index() {
+        return <Counter />;
+      }
+    `,
+    "app/counter.tsx": js`
+      "use client";
+
+      import { useActionState, useEffect, useState } from "react";
+      import { increment } from "./actions";
+
+      export function Counter() {
+        let [count, action] = useActionState(increment, 0);
+        let [hydrated, setHydrated] = useState(false);
+        useEffect(() => setHydrated(true), []);
+
+        return (
+          <form id="counter" action={action}>
+            <output>{count}</output>
+            <button disabled={!hydrated} type="submit">Increment</button>
+          </form>
+        );
+      }
+    `,
+  };
+}
+
 function trackDocumentRequests(page: Page) {
   let requests: string[] = [];
   page.on("request", (request) => {
@@ -331,6 +370,166 @@ test.describe("RSC client versions", () => {
     await expect(page.locator("[data-location]")).toHaveText("/other");
     expect(documentRequests).toHaveLength(2);
     expect(documentRequests[1]).toBe(`${baseUrl}/other`);
+  });
+
+  test("RSC payload recovery navigates to the explicit URL with its hash removed", async ({
+    page,
+    vitePreview,
+  }) => {
+    let { cwd, port } = await vitePreview(
+      async () => ({
+        "app/routes/page.tsx": `
+          import { Link } from "react-router";
+
+          export function loader() {
+            return "Page data";
+          }
+
+          export default function Page() {
+            return (
+              <>
+                <h1>Page</h1>
+                <Link to="/page">Remove hash</Link>
+              </>
+            );
+          }
+        `,
+      }),
+      "rsc-vite-framework",
+    );
+    let url = `http://localhost:${port}/page`;
+    let { default: manifest } = await import(
+      pathToFileURL(
+        path.join(cwd, "build/server/__vite_rsc_assets_manifest.js"),
+      ).href
+    );
+    let clientVersion = manifest.clientVersion as string;
+    let staleVersion = clientVersion === "deadbeef" ? "feedface" : "deadbeef";
+
+    let documents = trackDocumentRequests(page);
+    await page.route(/\/page\.rsc(?:\?|$)/, async (route) => {
+      let response = await route.fetch();
+      let source = await response.text();
+      expect(source).toContain(clientVersion);
+      await route.fulfill({
+        response,
+        body: source.replaceAll(clientVersion, staleVersion),
+      });
+    });
+
+    await page.goto(url + "#settings");
+    await page.waitForFunction(
+      () => (window as any).__reactRouterDataRouter?.state.initialized,
+    );
+    let rscResponse = page.waitForResponse(
+      (response) => /\/page\.rsc(?:\?|$)/.test(response.url()) && response.ok(),
+    );
+    await page.getByRole("link", { name: "Remove hash" }).click();
+    await rscResponse;
+    await expect.poll(() => documents.length).toBe(2);
+    await expect(page).toHaveURL(url);
+  });
+
+  test("reloads the current document and preserves its fragment when a server function rerender has a new client version", async ({
+    page,
+    vitePreview,
+  }) => {
+    let files: Files = async () => getServerFunctionFiles();
+    let { cwd, port } = await vitePreview(files, templateName);
+    let documentUrl = `http://localhost:${port}/?view=preview`;
+    let pageUrl = `${documentUrl}#counter`;
+    let documentGets = trackDocumentRequests(page);
+
+    let { default: assetsManifest } = await import(
+      pathToFileURL(
+        path.join(cwd, "build/server/__vite_rsc_assets_manifest.js"),
+      ).href
+    );
+    let clientVersion = assetsManifest.clientVersion as string;
+    let newVersion = clientVersion === "deadbeef" ? "feedface" : "deadbeef";
+
+    await page.goto(pageUrl);
+    let increment = page.getByRole("button", { name: "Increment" });
+    await increment.click();
+    await expect(page.locator("output")).toHaveText("1");
+    expect(documentGets).toEqual([documentUrl]);
+
+    await page.route(documentUrl, async (route) => {
+      let request = route.request();
+      if (request.method() !== "POST" || !request.headers()["rsc-action-id"]) {
+        await route.continue();
+        return;
+      }
+
+      let response = await route.fetch();
+      let source = await response.text();
+      expect(source).toContain(clientVersion);
+      await route.fulfill({
+        response,
+        body: source.replaceAll(clientVersion, newVersion),
+      });
+    });
+
+    await Promise.all([
+      page.waitForResponse((response) => {
+        let request = response.request();
+        return (
+          request.method() === "POST" && !!request.headers()["rsc-action-id"]
+        );
+      }),
+      increment.click(),
+    ]);
+
+    await expect.poll(() => documentGets).toEqual([documentUrl, documentUrl]);
+    await expect(page.locator("output")).toHaveText("0");
+    await expect(page).toHaveURL(pageUrl);
+  });
+
+  test("renders an error when a server function rerender mismatch already reloaded for the same client version", async ({
+    page,
+    vitePreview,
+  }) => {
+    let files: Files = async () => getServerFunctionFiles();
+    let { cwd, port } = await vitePreview(files, templateName);
+    let baseUrl = `http://localhost:${port}`;
+    let documentRequests = trackDocumentRequests(page);
+    let { default: assetsManifest } = await import(
+      pathToFileURL(
+        path.join(cwd, "build/server/__vite_rsc_assets_manifest.js"),
+      ).href
+    );
+    let clientVersion = assetsManifest.clientVersion as string;
+    let newVersion = clientVersion === "deadbeef" ? "feedface" : "deadbeef";
+
+    await page.goto(`${baseUrl}/`);
+    let increment = page.getByRole("button", { name: "Increment" });
+    await expect(increment).toBeEnabled();
+
+    await page.route(`${baseUrl}/`, async (route) => {
+      let request = route.request();
+      if (request.method() !== "POST" || !request.headers()["rsc-action-id"]) {
+        await route.continue();
+        return;
+      }
+
+      let response = await route.fetch();
+      let source = await response.text();
+      expect(source).toContain(clientVersion);
+      await route.fulfill({
+        response,
+        body: source.replaceAll(clientVersion, newVersion),
+      });
+    });
+    await page.evaluate((version) => {
+      sessionStorage.setItem("react-router-manifest-version", version);
+    }, clientVersion);
+
+    await increment.click();
+
+    await expect(page.locator("[data-error]")).toHaveText(
+      "Unable to discover routes due to manifest version mismatch.",
+    );
+    expect(documentRequests).toHaveLength(1);
   });
 
   test("renders an error when manifest discovery already reloaded for the same client version", async ({
