@@ -2358,7 +2358,7 @@ implementations.forEach((implementation) => {
           test(`Supports Await component ${prop} rejection`, async ({
             page,
           }) => {
-            await page.goto(
+            const response = await page.goto(
               `http://localhost:${port}/await-component/reject?prop=${prop}`,
               {
                 waitUntil: "commit",
@@ -2374,6 +2374,7 @@ implementations.forEach((implementation) => {
             const message = await rejected.innerText();
             expect(message).toMatch(SANITIZED_RSC_ERROR);
             expect(message).not.toContain("Async Error");
+            expect(await response!.text()).not.toContain("Async Error");
             validateRSCHtml(await page.content());
           });
         });
@@ -2781,7 +2782,9 @@ implementations.forEach((implementation) => {
         test("Handles sanitized production errors in server components correctly", async ({
           page,
         }) => {
-          await page.goto(`http://localhost:${port}/sanitized-errors`);
+          const response = await page.goto(
+            `http://localhost:${port}/sanitized-errors`,
+          );
 
           // Verify error boundary is shown
           await page.waitForSelector("[data-error-title]");
@@ -2791,6 +2794,9 @@ implementations.forEach((implementation) => {
             .textContent();
           expect(message).toMatch(SANITIZED_RSC_ERROR);
           expect(message).not.toContain("This error should be sanitized");
+          expect(await response!.text()).not.toContain(
+            "This error should be sanitized",
+          );
 
           // Ensure this is using RSC
           validateRSCHtml(await page.content());

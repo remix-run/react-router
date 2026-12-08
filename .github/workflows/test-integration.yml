@@ -21,6 +21,8 @@ on:
       - "build.utils.ts"
       - "build.utils.d.ts"
       - "scripts/use-react-version.sh"
+      - ".github/workflows/test-integration.yml"
+      - ".github/workflows/test-integration-run.yml"
       - "!**/*.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -33,6 +35,8 @@ on:
       - "build.utils.ts"
       - "build.utils.d.ts"
       - "scripts/use-react-version.sh"
+      - ".github/workflows/test-integration.yml"
+      - ".github/workflows/test-integration-run.yml"
       - "!**/*.md"
 
 concurrency:
