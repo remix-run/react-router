@@ -1183,15 +1183,22 @@ function RSCErrorHandler({
         throw new Error("Invalid redirect location");
       }
 
-      if (isBrowser && !errorRedirectHandledMap.get(error)) {
+      if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
           window.location.href = target;
         } else {
-          const redirectPromise: Promise<void> = Promise.resolve().then(() =>
-            window.__reactRouterDataRouter!.navigate(parsed.to, {
-              replace: redirect.replace,
-            }),
-          );
+          const redirectPromise: Promise<void> = Promise.resolve()
+            .then(() =>
+              window.__reactRouterDataRouter!.navigate(parsed.to, {
+                replace: redirect.replace,
+              }),
+            )
+            .finally(() => {
+              // Rethrowing the settled promise makes React retry this render
+              // in a loop. Keep the current UI instead: the next location
+              // change resets this boundary.
+              errorRedirectHandledMap.set(error, new Promise(() => {}));
+            });
           errorRedirectHandledMap.set(error, redirectPromise);
           throw redirectPromise;
         }
