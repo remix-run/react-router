@@ -364,13 +364,7 @@ ${result}`;
               ...mod.ReactRouterHMRMeta___,
             }]]));
 
-            if (${
-              chunk === "shared"
-                ? // Without Fast Refresh, an updated component only renders
-                  // once the route's element is refetched
-                  "!mod.default || !window.__vite_plugin_react_preamble_installed__ || "
-                : ""
-            }mod.clientLoader || (
+            if (${chunk === "shared" ? "!mod.default || " : ""}mod.clientLoader || (
               mod.ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasLoader
             )) {
               __reactRouterDataRouter.revalidate();
