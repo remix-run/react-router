@@ -360,8 +360,16 @@ ${result}`;
           `\nif (import.meta.hot) {\n` +
           `  import.meta.hot.accept((mod) => {
           if (typeof __reactRouterDataRouter === "object") {
+            // An added client export can be in a route chunk the page hasn't
+            // loaded, which HMR can't update
+            if (["hasClientAction", "hasClientLoader", "hasClientMiddleware"].some(
+              (key) => mod.ReactRouterHMRMeta___[key] !== ReactRouterHMRMeta___[key]
+            )) {
+              import.meta.hot.invalidate("Route client exports changed");
+              return;
+            }
+
             __reactRouterDataRouter._updateRoutesForHMR(new Map([[${JSON.stringify(routeId)}, {
-              chunk: ${JSON.stringify(chunk)},
               routeModule: mod,
               ...mod.ReactRouterHMRMeta___,
             }]]));

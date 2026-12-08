@@ -62,7 +62,7 @@ RSC Framework Mode uses a different Vite plugin than non-RSC Framework Mode, cur
 
 This new Vite plugin also has a peer dependency on the experimental `@vitejs/plugin-rsc` plugin. Note that the `@vitejs/plugin-rsc` plugin should be placed after the React Router RSC plugin in your Vite config.
 
-Unlike the non-RSC React Router Vite plugin, the RSC plugin doesn't include React Fast Refresh, so add [`@vitejs/plugin-react`][vite-plugin-react] as well.
+Unlike the non-RSC React Router Vite plugin, the RSC plugin doesn't include React Fast Refresh, so you also need [`@vitejs/plugin-react`][vite-plugin-react].
 
 ```tsx filename=vite.config.ts
 import { defineConfig } from "vite";
@@ -77,9 +77,7 @@ export default defineConfig({
 
 ### HMR
 
-With `@vitejs/plugin-react`, editing a route component or client component updates it in place and keeps its state. Editing a route module that also exports something other than components to the client, such as `meta`, `shouldRevalidate` or `clientLoader`, can reload the page instead.
-
-Without `@vitejs/plugin-react`, HMR shows an edit to a client route component (a route module's `default` export) by revalidating the route to fetch its new element from the server, which remounts the route and resets component state such as form input. If that revalidation doesn't fetch a new element, for example because the route has no `loader` or `clientLoader`, its `shouldRevalidate` returns `false` or its `clientLoader` doesn't call `serverLoader`, the edit doesn't show until you reload the page. Edits to client components also remount the route.
+Editing a route component or client component updates it in place and keeps its state. Editing a route module that also exports something other than components to the client, such as `meta`, `shouldRevalidate` or `clientLoader`, reloads the page instead.
 
 ### Build Output
 
