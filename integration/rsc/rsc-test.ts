@@ -8,6 +8,11 @@ import getPort from "get-port";
 
 import { implementations, js, setupRscTest, validateRSCHtml } from "./utils";
 
+// React's sanitized production Server Components error: React 19.2 spells it
+// out, React 19.3 ships it as minified error #441.
+const SANITIZED_RSC_ERROR =
+  /^(An error occurred in the Server Components render\.|Minified React error #441;)/;
+
 implementations.forEach((implementation) => {
   test.describe(`RSC (${implementation.name})`, () => {
     test.describe("Development", () => {
@@ -2353,7 +2358,7 @@ implementations.forEach((implementation) => {
           test(`Supports Await component ${prop} rejection`, async ({
             page,
           }) => {
-            await page.goto(
+            const response = await page.goto(
               `http://localhost:${port}/await-component/reject?prop=${prop}`,
               {
                 waitUntil: "commit",
@@ -2366,9 +2371,10 @@ implementations.forEach((implementation) => {
               body: "reject",
             });
             const rejected = await page.waitForSelector("[data-rejected]");
-            expect(await rejected.innerText()).toContain(
-              "An error occurred in the Server Components render.",
-            );
+            const message = await rejected.innerText();
+            expect(message).toMatch(SANITIZED_RSC_ERROR);
+            expect(message).not.toContain("Async Error");
+            expect(await response!.text()).not.toContain("Async Error");
             validateRSCHtml(await page.content());
           });
         });
@@ -2776,13 +2782,20 @@ implementations.forEach((implementation) => {
         test("Handles sanitized production errors in server components correctly", async ({
           page,
         }) => {
-          await page.goto(`http://localhost:${port}/sanitized-errors`);
+          const response = await page.goto(
+            `http://localhost:${port}/sanitized-errors`,
+          );
 
           // Verify error boundary is shown
           await page.waitForSelector("[data-error-title]");
           await page.waitForSelector("[data-error-message]");
-          expect(await page.locator("[data-error-message]").textContent()).toBe(
-            "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details. A digest property is included on this error instance which may provide additional details about the nature of the error.",
+          const message = await page
+            .locator("[data-error-message]")
+            .textContent();
+          expect(message).toMatch(SANITIZED_RSC_ERROR);
+          expect(message).not.toContain("This error should be sanitized");
+          expect(await response!.text()).not.toContain(
+            "This error should be sanitized",
           );
 
           // Ensure this is using RSC
