@@ -437,21 +437,11 @@ function createRouterFromPayload({
     }
   });
 
-  type HMRRouteUpdate = {
-    routeModule: any;
-    hasAction: boolean;
-    hasComponent: boolean;
-    hasLoader: boolean;
-    hasClientMiddleware: boolean;
-  };
-  // HMR updates the router hasn't committed yet. It only commits HMR routes
-  // once a navigation lands, so each update rebuilds the committed routes
-  // with all of them
-  let hmrRouteUpdates = new Map<string, HMRRouteUpdate>();
+  // HMR updates the router hasn't committed yet, in order. It only commits HMR
+  // routes once a navigation lands, so each update rebuilds the committed
+  // routes with all of them
+  let hmrRouteUpdates = new Map<string, HMRRouteUpdate[]>();
   let hmrCommittedRoutes: DataRouteObject[] | undefined;
-  // Routes an HMR revalidation is refetching, whatever their
-  // `shouldRevalidate` returns, so their updated elements render
-  let hmrRevalidationRouteIds = new Set<string>();
 
   // @ts-expect-error
   globalVar.__reactRouterDataRouter._updateRoutesForHMR = (
@@ -467,7 +457,10 @@ function createRouterFromPayload({
       hmrCommittedRoutes = oldRoutes;
     }
     routeUpdateByRouteId.forEach((routeUpdate, routeId) =>
-      hmrRouteUpdates.set(routeId, routeUpdate),
+      hmrRouteUpdates.set(routeId, [
+        ...(hmrRouteUpdates.get(routeId) ?? []),
+        routeUpdate,
+      ]),
     );
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
 
@@ -476,25 +469,17 @@ function createRouterFromPayload({
       parentId?: string,
     ): DataRouteObjectWithManifestInfo[] {
       return routes.map((route) => {
-        const routeUpdate = hmrRouteUpdates.get(route.id);
+        const routeUpdates = hmrRouteUpdates.get(route.id);
 
-        if (routeUpdate) {
-          const {
-            routeModule,
-            hasAction,
-            hasComponent,
-            hasLoader,
-            hasClientMiddleware,
-          } = routeUpdate;
-          const { id } = route;
-          const { shouldRevalidate } = routeModule;
+        if (routeUpdates) {
+          const { hasAction, hasComponent, hasLoader } =
+            routeUpdates[routeUpdates.length - 1];
+          const exports = routeUpdates.reduce(
+            getRouteModuleExportsForHMR,
+            route.routeModuleExports,
+          );
           const newRoute = createRouteFromServerManifest({
-            clientAction: routeModule.clientAction,
-            clientLoader: routeModule.clientLoader,
-            // A component chunk doesn't include separately chunked middleware.
-            clientMiddleware: hasClientMiddleware
-              ? (routeModule.clientMiddleware ?? route.middleware)
-              : undefined,
+            ...exports,
             element: route.element as React.ReactElement,
             errorElement: route.errorElement as React.ReactElement,
             handle: route.handle,
@@ -505,15 +490,15 @@ function createRouterFromPayload({
               route.hydrateFallbackElement as React.ReactElement,
             id: route.id,
             index: route.index,
-            links: routeModule.links,
-            meta: routeModule.meta,
             parentId: parentId,
             path: route.path,
-            shouldRevalidate: shouldRevalidate
-              ? (args) =>
-                  hmrRevalidationRouteIds.has(id) || shouldRevalidate(args)
-              : undefined,
           });
+          const { id } = route;
+          const { shouldRevalidate } = exports;
+          if (shouldRevalidate) {
+            newRoute.shouldRevalidate = (args) =>
+              hmrRevalidationRouteIds.has(id) || shouldRevalidate(args);
+          }
           if (route.children) {
             newRoute.children = walkRoutes(route.children, route.id);
           }
@@ -557,7 +542,71 @@ function createRouterFromPayload({
 
 const renderedRoutesContext = createContext<RSCRouteManifest[]>();
 
+// Routes an HMR revalidation is refetching from the server, whatever their
+// `shouldRevalidate` or `clientLoader` do, so their updated elements render
+const hmrRevalidationRouteIds = new Set<string>();
+
+type RouteModuleExports = Pick<
+  RSCRouteManifest,
+  | "clientAction"
+  | "clientLoader"
+  | "clientMiddleware"
+  | "links"
+  | "meta"
+  | "shouldRevalidate"
+>;
+
+type HMRRouteUpdate = {
+  // The client route module chunk that changed, and its exports
+  chunk:
+    | "shared"
+    | "clientAction"
+    | "clientLoader"
+    | "clientMiddleware"
+    | "HydrateFallback";
+  routeModule: any;
+  hasAction: boolean;
+  hasClientAction: boolean;
+  hasClientLoader: boolean;
+  hasClientMiddleware: boolean;
+  hasComponent: boolean;
+  hasLoader: boolean;
+};
+
+// A route module chunk only holds some of the route's exports: a split chunk
+// holds its own, the shared chunk the rest and any it couldn't split
+function getRouteModuleExportsForHMR(
+  exports: RouteModuleExports,
+  { chunk, routeModule, ...routeUpdate }: HMRRouteUpdate,
+): RouteModuleExports {
+  if (chunk !== "shared") {
+    return chunk === "HydrateFallback"
+      ? exports
+      : { ...exports, [chunk]: routeModule[chunk] };
+  }
+  // An export the shared chunk lacks is in its own chunk, or removed
+  let getSplitExport = (name: keyof RouteModuleExports, hasExport: boolean) =>
+    name in routeModule
+      ? routeModule[name]
+      : hasExport
+        ? exports[name]
+        : undefined;
+  return {
+    clientAction: getSplitExport("clientAction", routeUpdate.hasClientAction),
+    clientLoader: getSplitExport("clientLoader", routeUpdate.hasClientLoader),
+    clientMiddleware: getSplitExport(
+      "clientMiddleware",
+      routeUpdate.hasClientMiddleware,
+    ),
+    links: routeModule.links,
+    meta: routeModule.meta,
+    shouldRevalidate: routeModule.shouldRevalidate,
+  };
+}
+
 type DataRouteObjectWithManifestInfo = DataRouteObject & {
+  // The route module exports the route was created from, for HMR
+  routeModuleExports: RouteModuleExports;
   children?: DataRouteObjectWithManifestInfo[];
   hasLoader: boolean;
   hasClientLoader: boolean;
@@ -595,12 +644,16 @@ export function getRSCSingleFetchDataStrategy(
       clientVersion,
     ),
     ssr,
-    // If the route has a component but we don't have an element, we need to hit
-    // the server loader flow regardless of whether the client loader calls
-    // `serverLoader` or not, otherwise we'll have nothing to render.
+    // If the route has a component but we don't have an element, or HMR
+    // updated it, we need to hit the server loader flow regardless of whether
+    // the client loader calls `serverLoader` or not, otherwise we'll have
+    // nothing (new) to render.
     (match) => {
       let M = match as RSCDataRouteMatch;
-      return !M.route.hasComponent || M.route.element != null;
+      return (
+        !hmrRevalidationRouteIds.has(M.route.id) &&
+        (!M.route.hasComponent || M.route.element != null)
+      );
     },
   );
   return async (args) =>
@@ -1100,6 +1153,14 @@ function createRouteFromServerManifest(
     hasComponent: match.hasComponent,
     hasAction: match.hasAction,
     hasClientAction: match.clientAction != null,
+    routeModuleExports: {
+      clientAction: match.clientAction,
+      clientLoader: match.clientLoader,
+      clientMiddleware: match.clientMiddleware,
+      links: match.links,
+      meta: match.meta,
+      shouldRevalidate: match.shouldRevalidate,
+    },
   };
 
   if (typeof dataRoute.loader === "function") {

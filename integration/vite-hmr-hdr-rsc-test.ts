@@ -192,7 +192,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
         )
         .replace(
           "{/* elements */}",
-          `{/* elements */}\n<p data-hdr>{loaderData.message}</p>`,
+          `{/* elements */}\n<p data-hdr>{loaderData?.message}</p>`,
         ),
     );
     await page.waitForLoadState("networkidle");
@@ -637,6 +637,91 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       expect(page.errors).toEqual([]);
     });
   }
+
+  test("keeps a route's split client exports through HMR", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfigWithoutFastRefresh(port),
+      "app/routes.ts": `
+        import { index } from "@react-router/dev/routes";
+
+        export default [index("./routes/index.tsx")];
+      `,
+      "app/message.ts": `
+        export const message = "Message: before";
+      `,
+      // `clientLoader` is split into its own chunk
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+        import { message } from "../message";
+
+        export function clientLoader() {
+          window.clientLoaderCalls = (window.clientLoaderCalls ?? 0) + 1;
+          return { message, calls: window.clientLoaderCalls };
+        }
+
+        export function shouldRevalidate({ nextUrl }) {
+          return nextUrl.searchParams.has("reload");
+        }
+
+        export function meta() {
+          return [{ title: "Index title" }];
+        }
+
+        export default function Index({ loaderData }) {
+          return (
+            <>
+              <h2 data-hmr>Index: before</h2>
+              <p data-message>{loaderData?.message}</p>
+              <p data-calls>{loaderData?.calls}</p>
+              <Link to="?skip">Skip</Link>
+              <Link to="?reload">Reload</Link>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const message = page.locator("[data-message]");
+    await expect(message).toHaveText("Message: before");
+
+    // Updates both the shared and the `clientLoader` chunk
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace("Index: before", "Index: after"),
+    );
+    await expect(page.locator("[data-hmr]")).toHaveText("Index: after");
+    await expect(message).toHaveText("Message: before");
+
+    // Updates only the `clientLoader` chunk
+    await edit("app/message.ts", (contents) =>
+      contents.replace("Message: before", "Message: after"),
+    );
+    await expect(message).toHaveText("Message: after");
+    await expect(page).toHaveTitle("Index title");
+
+    const calls = page.locator("[data-calls]");
+    const callsAfterHmr = Number(await calls.textContent());
+    await page.getByRole("link", { name: "Skip" }).click();
+    await page.waitForURL(/\?skip$/);
+    await expect(calls).toHaveText(String(callsAfterHmr));
+    await page.getByRole("link", { name: "Reload" }).click();
+    await expect(calls).toHaveText(String(callsAfterHmr + 1));
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
 
   test("updates routes edited while an HMR revalidation is pending", async ({
     page,
