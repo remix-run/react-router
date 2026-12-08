@@ -437,24 +437,29 @@ function createRouterFromPayload({
     }
   });
 
+  type HMRRouteUpdate = {
+    routeModule: any;
+    hasAction: boolean;
+    hasComponent: boolean;
+    hasLoader: boolean;
+    hasClientMiddleware: boolean;
+  };
+  // The latest HMR update for each route. The router only commits HMR routes
+  // once a navigation lands, so each update rebuilds the committed routes
+  // with all of them
+  let hmrRouteUpdates = new Map<string, HMRRouteUpdate>();
   // Routes an HMR revalidation is refetching, whatever their
   // `shouldRevalidate` returns, so their updated elements render
   let hmrRevalidationRouteIds = new Set<string>();
 
   // @ts-expect-error
   globalVar.__reactRouterDataRouter._updateRoutesForHMR = (
-    routeUpdateByRouteId: Map<
-      string,
-      {
-        routeModule: any;
-        hasAction: boolean;
-        hasComponent: boolean;
-        hasLoader: boolean;
-        hasClientMiddleware: boolean;
-      }
-    >,
+    routeUpdateByRouteId: Map<string, HMRRouteUpdate>,
     revalidate = false,
   ) => {
+    routeUpdateByRouteId.forEach((routeUpdate, routeId) =>
+      hmrRouteUpdates.set(routeId, routeUpdate),
+    );
     const oldRoutes = (window as WindowWithRouterGlobals)
       .__reactRouterDataRouter.routes;
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
@@ -464,7 +469,7 @@ function createRouterFromPayload({
       parentId?: string,
     ): DataRouteObjectWithManifestInfo[] {
       return routes.map((route) => {
-        const routeUpdate = routeUpdateByRouteId.get(route.id);
+        const routeUpdate = hmrRouteUpdates.get(route.id);
 
         if (routeUpdate) {
           const {
@@ -474,6 +479,8 @@ function createRouterFromPayload({
             hasLoader,
             hasClientMiddleware,
           } = routeUpdate;
+          const { id } = route;
+          const { shouldRevalidate } = routeModule;
           const newRoute = createRouteFromServerManifest({
             clientAction: routeModule.clientAction,
             clientLoader: routeModule.clientLoader,
@@ -495,10 +502,9 @@ function createRouterFromPayload({
             meta: routeModule.meta,
             parentId: parentId,
             path: route.path,
-            shouldRevalidate: routeModule.shouldRevalidate
+            shouldRevalidate: shouldRevalidate
               ? (args) =>
-                  hmrRevalidationRouteIds.has(route.id) ||
-                  routeModule.shouldRevalidate(args)
+                  hmrRevalidationRouteIds.has(id) || shouldRevalidate(args)
               : undefined,
           });
           if (route.children) {
@@ -526,7 +532,8 @@ function createRouterFromPayload({
     if (revalidate) {
       let routeIds = Array.from(routeUpdateByRouteId.keys());
       routeIds.forEach((id) => hmrRevalidationRouteIds.add(id));
-      // Resolves once the revalidation lands, even if a later one interrupts it
+      // Resolves once the revalidation lands, even if a later revalidation or
+      // navigation interrupts it, which then refetches these routes instead
       globalVar.__reactRouterDataRouter
         .revalidate()
         .finally(() =>
