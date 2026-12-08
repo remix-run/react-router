@@ -1149,7 +1149,10 @@ export class RenderErrorBoundary extends React.Component<
   }
 }
 
-const errorRedirectHandledMap = new WeakMap<any, Promise<void>>();
+const errorRedirectHandledMap = new WeakMap<
+  any,
+  { promise: Promise<void>; settled: boolean }
+>();
 
 function RSCErrorHandler({
   children,
@@ -1169,7 +1172,13 @@ function RSCErrorHandler({
     let redirect = decodeRedirectErrorDigest(error.digest);
     if (redirect) {
       let existingRedirect = errorRedirectHandledMap.get(error);
-      if (existingRedirect) throw existingRedirect;
+      if (existingRedirect) {
+        // Once the redirect navigation has settled, don't throw the same
+        // resolved promise again or React will keep retrying this render
+        // forever. The new location will replace this subtree.
+        if (existingRedirect.settled) return null;
+        throw existingRedirect.promise;
+      }
 
       let parsed = parseToInfo(redirect.location, basename);
       let target = parsed.absoluteURL || parsed.to;
@@ -1187,13 +1196,20 @@ function RSCErrorHandler({
         if (parsed.isExternal || redirect.reloadDocument) {
           window.location.href = target;
         } else {
-          const redirectPromise: Promise<void> = Promise.resolve().then(() =>
-            window.__reactRouterDataRouter!.navigate(parsed.to, {
-              replace: redirect.replace,
-            }),
-          );
-          errorRedirectHandledMap.set(error, redirectPromise);
-          throw redirectPromise;
+          const handled = {
+            promise: Promise.resolve()
+              .then(() =>
+                window.__reactRouterDataRouter!.navigate(parsed.to, {
+                  replace: redirect.replace,
+                }),
+              )
+              .finally(() => {
+                handled.settled = true;
+              }),
+            settled: false,
+          };
+          errorRedirectHandledMap.set(error, handled);
+          throw handled.promise;
         }
       }
 
