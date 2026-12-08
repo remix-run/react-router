@@ -103,7 +103,7 @@
     "premove": "^4.0.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-test-renderer": "^19.2.7",
+    "react-test-renderer": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "undici": "^6.19.2",

@@ -8,6 +8,11 @@ import getPort from "get-port";
 
 import { implementations, js, setupRscTest, validateRSCHtml } from "./utils";
 
+// React's sanitized production Server Components error: React 19.2 spells it
+// out, React 19.3 ships it as minified error #441.
+const SANITIZED_RSC_ERROR =
+  /^(An error occurred in the Server Components render\.|Minified React error #441;)/;
+
 implementations.forEach((implementation) => {
   test.describe(`RSC (${implementation.name})`, () => {
     test.describe("Development", () => {
@@ -1002,6 +1007,11 @@ implementations.forEach((implementation) => {
                       id: "get-request",
                       path: "/get-request",
                       lazy: () => import("./routes/get-request/get-request"),
+                    },
+                    {
+                      id: "headers",
+                      path: "/headers",
+                      lazy: () => import("./routes/headers/home"),
                     },
                   ],
                 },
@@ -2076,6 +2086,44 @@ implementations.forEach((implementation) => {
                 return <p>{request.method}</p>;
               }
             `,
+
+            "src/routes/headers/home.actions.ts": js`
+              "use server";
+              import { unstable_responseHeaders, unstable_responseStatus } from "react-router";
+
+              export async function setCookie() {
+                unstable_responseHeaders().append("Set-Cookie", "from-server-function=1; Path=/");
+                unstable_responseStatus(400);
+              }
+            `,
+            "src/routes/headers/home.tsx": js`
+              import { unstable_responseHeaders, unstable_responseStatus } from "react-router";
+              import { setCookie } from "./home.actions";
+
+              export function loader({ request }) {
+                unstable_responseHeaders().set("X-Loader", "loader");
+                let status = new URL(request.url).searchParams.get("status");
+                if (status) unstable_responseStatus(Number(status));
+                return null;
+              }
+
+              export default function HeadersRoute() {
+                let renderError = "none";
+                try {
+                  unstable_responseHeaders();
+                } catch (error) {
+                  renderError = error.message;
+                }
+                return (
+                  <div>
+                    <p data-render-error>{renderError}</p>
+                    <form action={setCookie}>
+                      <button type="submit" data-submit>Set cookie</button>
+                    </form>
+                  </div>
+                );
+              }
+            `,
           },
         });
       });
@@ -2353,7 +2401,7 @@ implementations.forEach((implementation) => {
           test(`Supports Await component ${prop} rejection`, async ({
             page,
           }) => {
-            await page.goto(
+            const response = await page.goto(
               `http://localhost:${port}/await-component/reject?prop=${prop}`,
               {
                 waitUntil: "commit",
@@ -2366,9 +2414,10 @@ implementations.forEach((implementation) => {
               body: "reject",
             });
             const rejected = await page.waitForSelector("[data-rejected]");
-            expect(await rejected.innerText()).toContain(
-              "An error occurred in the Server Components render.",
-            );
+            const message = await rejected.innerText();
+            expect(message).toMatch(SANITIZED_RSC_ERROR);
+            expect(message).not.toContain("Async Error");
+            expect(await response!.text()).not.toContain("Async Error");
             validateRSCHtml(await page.content());
           });
         });
@@ -2477,6 +2526,37 @@ implementations.forEach((implementation) => {
           );
           const body = await response.text();
           expect(body).toContain("<p>POST</p>");
+        });
+
+        test("Supports unstable_responseHeaders and unstable_responseStatus in loaders and server functions", async ({
+          page,
+        }) => {
+          let notFoundResponse = await page.request.get(
+            `http://localhost:${port}/headers?status=404`,
+          );
+          expect(notFoundResponse.status()).toBe(404);
+          expect(await notFoundResponse.text()).toContain("data-render-error");
+
+          let documentResponse = await page.goto(
+            `http://localhost:${port}/headers`,
+          );
+          expect(documentResponse?.status()).toBe(200);
+          expect(documentResponse?.headers()["x-loader"]).toBe("loader");
+          await expect(page.locator("[data-render-error]")).toContainText(
+            "can't be changed after the response has been created",
+          );
+
+          let actionResponse = page.waitForResponse(
+            (response) => response.request().method() === "POST",
+          );
+          await page.click("[data-submit]");
+          expect((await actionResponse).status()).toBe(400);
+          expect(
+            (await (await actionResponse).allHeaders())["set-cookie"],
+          ).toContain("from-server-function=1");
+          await expect
+            .poll(() => page.evaluate(() => document.cookie))
+            .toContain("from-server-function=1");
         });
       });
 
@@ -2776,13 +2856,20 @@ implementations.forEach((implementation) => {
         test("Handles sanitized production errors in server components correctly", async ({
           page,
         }) => {
-          await page.goto(`http://localhost:${port}/sanitized-errors`);
+          const response = await page.goto(
+            `http://localhost:${port}/sanitized-errors`,
+          );
 
           // Verify error boundary is shown
           await page.waitForSelector("[data-error-title]");
           await page.waitForSelector("[data-error-message]");
-          expect(await page.locator("[data-error-message]").textContent()).toBe(
-            "An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details. A digest property is included on this error instance which may provide additional details about the nature of the error.",
+          const message = await page
+            .locator("[data-error-message]")
+            .textContent();
+          expect(message).toMatch(SANITIZED_RSC_ERROR);
+          expect(message).not.toContain("This error should be sanitized");
+          expect(await response!.text()).not.toContain(
+            "This error should be sanitized",
           );
 
           // Ensure this is using RSC
