@@ -1149,10 +1149,7 @@ export class RenderErrorBoundary extends React.Component<
   }
 }
 
-const errorRedirectHandledMap = new WeakMap<
-  any,
-  { promise: Promise<void>; settled: boolean }
->();
+const errorRedirectHandledMap = new WeakMap<any, Promise<void>>();
 
 function RSCErrorHandler({
   children,
@@ -1172,13 +1169,7 @@ function RSCErrorHandler({
     let redirect = decodeRedirectErrorDigest(error.digest);
     if (redirect) {
       let existingRedirect = errorRedirectHandledMap.get(error);
-      if (existingRedirect) {
-        // Once the redirect navigation has settled, don't throw the same
-        // resolved promise again or React will keep retrying this render
-        // forever. The new location will replace this subtree.
-        if (existingRedirect.settled) return null;
-        throw existingRedirect.promise;
-      }
+      if (existingRedirect) throw existingRedirect;
 
       let parsed = parseToInfo(redirect.location, basename);
       let target = parsed.absoluteURL || parsed.to;
@@ -1192,24 +1183,24 @@ function RSCErrorHandler({
         throw new Error("Invalid redirect location");
       }
 
-      if (isBrowser && !errorRedirectHandledMap.get(error)) {
+      if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
           window.location.href = target;
         } else {
-          const handled = {
-            promise: Promise.resolve()
-              .then(() =>
-                window.__reactRouterDataRouter!.navigate(parsed.to, {
-                  replace: redirect.replace,
-                }),
-              )
-              .finally(() => {
-                handled.settled = true;
+          const redirectPromise: Promise<void> = Promise.resolve()
+            .then(() =>
+              window.__reactRouterDataRouter!.navigate(parsed.to, {
+                replace: redirect.replace,
               }),
-            settled: false,
-          };
-          errorRedirectHandledMap.set(error, handled);
-          throw handled.promise;
+            )
+            .finally(() => {
+              // Rethrowing the settled promise makes React retry this render
+              // in a loop. Keep the current UI instead: the next location
+              // change resets this boundary.
+              errorRedirectHandledMap.set(error, new Promise(() => {}));
+            });
+          errorRedirectHandledMap.set(error, redirectPromise);
+          throw redirectPromise;
         }
       }
 
