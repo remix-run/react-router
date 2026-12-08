@@ -347,4 +347,29 @@ describe("location masking", () => {
       null,
     );
   });
+
+  it("leaves a mask without an explicit http(s) origin on the path handling", async () => {
+    let t = setup({
+      initialEntries: ["/"],
+      routes: [{ path: "/" }, { path: "/gallery" }],
+    });
+
+    await t.router.navigate("/gallery", { mask: "http:gallery/1" });
+    expect(t.router.state.location.mask?.pathname).toBe("/http:gallery/1");
+  });
+
+  it("rejects an absolute mask on another port", async () => {
+    let t = setup({
+      initialEntries: ["/"],
+      routes: [{ path: "/" }, { path: "/gallery" }],
+    });
+
+    await expect(
+      t.router.navigate("/gallery", {
+        mask: "http://localhost:3000/images/123",
+      }),
+    ).rejects.toThrow("External navigation is not allowed");
+    expect(t.router.state.location.pathname).toBe("/");
+    expect(t.history.push).not.toHaveBeenCalled();
+  });
 });

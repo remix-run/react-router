@@ -1946,6 +1946,48 @@ export function prependBasename({
 
 export const isAbsoluteUrl = (url: string) => ABSOLUTE_URL_REGEX.test(url);
 
+// Resolve a mask the way `<Link mask>` renders its href and `navigate()` writes
+// it to history, so both produce the same URL.  A relative mask pathname
+// resolves from the root; only a mask without a pathname (search or hash only)
+// keeps the current mask's pathname (without the basename).  The current mask's
+// search and hash are never inherited.  The basename is then prepended.
+export function resolveMask(
+  mask: To,
+  currentMaskPathname: string | undefined,
+  basename: string,
+): Path {
+  let path = resolveTo(
+    trimAbsoluteMask(mask, basename) ?? mask,
+    [],
+    currentMaskPathname ?? "/",
+    true,
+  );
+  if (basename !== "/") {
+    path.pathname = prependBasename({ basename, pathname: path.pathname });
+  }
+  return path;
+}
+
+// Trim an explicit http(s) mask URL to its path, search and hash so it resolves
+// like a path mask, stripping the basename when it already has it so it isn't
+// prepended twice.  Anything else returns `null` and resolves as a path.
+function trimAbsoluteMask(mask: To, basename: string): Path | null {
+  if (typeof mask !== "string" || !/^https?:\/\//i.test(mask)) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(mask);
+  } catch {
+    return null;
+  }
+  return {
+    pathname: stripBasename(url.pathname, basename) ?? url.pathname,
+    search: url.search,
+    hash: url.hash,
+  };
+}
+
 /**
  * Returns a resolved {@link Path} object relative to the given pathname.
  *
