@@ -27,7 +27,7 @@ env:
 
 jobs:
   test:
-    name: "Node ${{ matrix.node }}"
+    name: "Node ${{ matrix.node }}${{ matrix.react && format(' / React {0}', matrix.react) || '' }}"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -35,6 +35,11 @@ jobs:
         node:
           - 22.22
           - 24
+        react: [""]
+        include:
+          # The catalog pins the oldest React we support; also test the latest
+          - node: 24
+            react: "19.3.1"
 
     steps:
       - name: Checkout repo
@@ -57,7 +62,14 @@ jobs:
           echo "::remove-matcher owner=eslint-stylish::"
 
       - name: Install deps
+        if: matrix.react == ''
         run: pnpm install --frozen-lockfile
+
+      - name: Install deps with React ${{ matrix.react }}
+        if: matrix.react != ''
+        env:
+          REACT_VERSION: ${{ matrix.react }}
+        run: scripts/use-react-version.sh "$REACT_VERSION"
 
       - name: Build
         run: pnpm build
