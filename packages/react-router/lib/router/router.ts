@@ -540,6 +540,11 @@ export interface StaticHandler {
             filterMatchesToLoad?: (match: DataRouteMatch) => boolean;
           },
         ) => Promise<StaticHandlerContext | Response>,
+        opts?: {
+          // `query` returns an error the router caught instead of running the
+          // route handlers
+          isErrorRender?: boolean;
+        },
       ) => MaybePromise<Response>;
       normalizePath?: (request: Request) => Path;
     },
@@ -4501,7 +4506,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     } else if (!matches) {
       let error = getInternalRouterError(404, { pathname: location.pathname });
@@ -4522,7 +4529,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     }
 
@@ -4648,8 +4657,9 @@ export function createStaticHandler(
                   ? routeId
                   : findNearestBoundary(matches, routeId).route.id,
               );
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             } else {
               // We never even got to the handlers, so we've got no data -
@@ -4681,8 +4691,9 @@ export function createStaticHandler(
                 loaderHeaders: {},
                 _match: match,
               };
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             }
           },

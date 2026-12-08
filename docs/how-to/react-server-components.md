@@ -499,9 +499,10 @@ Using Server Components in loaders can be helpful for incremental adoption of RS
 
 Treat every Server Function as a public endpoint. The client controls both the
 Server Function identifier and request URL, so do not rely on route middleware
-for authentication or authorization. Server Functions must perform their own
-access control and input validation; use a route `action` when access control
-should be middleware-driven.
+for authentication or authorization (see [Middleware and
+revalidation](#middleware-and-revalidation)). Server Functions must perform
+their own access control and input validation; use a route `action` when access
+control should be middleware-driven.
 
 </docs-warning>
 
@@ -555,6 +556,14 @@ export async function AddToFavoritesForm({
 ```
 
 Note that after server functions are called, React Router will automatically revalidate the route and update the UI with the new server content. You don't have to mess around with any cache invalidation.
+
+#### Middleware and revalidation
+
+Calling a Server Function sends a `POST` to the current URL. React Router matches that URL and runs the server `middleware` of the matched routes, from the root route to the leaf route, and calls the Server Function where the route handlers would run, inside the leaf route's `next()`. In the same request, it then runs the matched loaders and renders the route's Server Components, so the Server Function's result and the updated UI come back in a single response.
+
+Middleware runs so that this re-render gets the same `context`, headers and cookies as any other request for the page. Because the Server Function runs inside that middleware chain, values middleware provides through [`AsyncLocalStorage`][asynclocalstorage] before calling `next()` are available to it too. `clientMiddleware` doesn't run for Server Function calls.
+
+When middleware returns or throws before calling `next()`, or the URL matches no route, React Router responds without calling the Server Function, just as it would skip a route `action`.
 
 #### Setting Response Headers and Status
 
@@ -982,6 +991,7 @@ The default RSC Framework entry does not generate a nonce. Only generate one whe
 [react-server-functions-doc]: https://react.dev/reference/rsc/server-functions
 [use-client-docs]: https://react.dev/reference/rsc/use-client
 [use-server-docs]: https://react.dev/reference/rsc/use-server
+[asynclocalstorage]: https://nodejs.org/api/async_context.html#class-asynclocalstorage
 [route-module]: ../start/framework/route-module
 [framework-mode]: ../start/modes#framework
 [custom-framework]: ../start/data/custom

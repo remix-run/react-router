@@ -1213,16 +1213,17 @@ async function generateRenderResponse(
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
       normalizePath: (r) => getNormalizedPath(r),
-      async generateMiddlewareResponse(query) {
+      async generateMiddlewareResponse(query, { isErrorRender } = {}) {
         // If this is an RSC server action, process that and then call query as a
         // revalidation.  If this is a RR Form/Fetcher submission,
         // `processServerAction` will fall through as a no-op and we'll pass the
         // POST `request` to `query` and process our action there.
         let formState: ReactFormState | undefined;
         let skipRevalidation = false;
-        // A middleware error can invoke this callback again after the route
-        // action has already consumed the POST body.
-        if (isSubmission && !handledSubmission) {
+        // Error renders don't reach the route handlers, so there's no
+        // submission to process. Middleware that doesn't await `next()` can
+        // reach the handlers twice, so process the submission at most once.
+        if (isSubmission && !isErrorRender && !handledSubmission) {
           handledSubmission = true;
           ctx.runningAction = true;
           let result = await processServerAction(
