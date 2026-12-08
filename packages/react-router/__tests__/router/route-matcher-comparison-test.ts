@@ -634,6 +634,23 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         routeIds: ["parent", "c"],
         params: { p: "x", c: "y" },
       });
+
+      // The same cycle with a nested child in place of the layout
+      routePattern.update([
+        {
+          path: ":p?",
+          id: "parent",
+          children: [
+            { path: ":d", id: "d", children: [{ path: ":e/:f", id: "ef" }] },
+            { path: ":a/:b/:c", id: "abc" },
+            { path: ":u?/:v", id: "uv" },
+          ],
+        },
+      ]);
+      expect(summarizeMatches(routePattern.match("/x/y/z"))).toEqual({
+        routeIds: ["parent", "uv"],
+        params: { p: "x", u: "y", v: "z" },
+      });
     });
 
     it("doesn't match unpaired surrogates and matches line breaks in splats", () => {

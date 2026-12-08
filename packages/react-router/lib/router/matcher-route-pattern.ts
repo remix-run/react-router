@@ -168,9 +168,8 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     let decoded = decodePath(pathname);
     let lookupPathname = pathname;
     if (!canDecode(pathname)) {
-      // The default matcher matches a pathname it can't decode as is, so
-      // have the trie read every `%` literally
-      decoded = pathname;
+      // The default matcher matches a pathname it can't decode as is (and so
+      // does `decodePath`), so have the trie read every `%` literally
       lookupPathname = pathname.replace(/%/g, "%25");
     }
     let url = new URL("http://reactrouter.local");
@@ -476,9 +475,10 @@ function compareMatches<RouteObjectType extends RouteObject = RouteObject>(
 // repeatedly take the first match that no other remaining match goes before,
 // or the first one if they all do.
 //
-// Variants of one route always go in variant order, and whatever goes before
-// a later variant also goes before the route's first remaining one, so only
-// that first one per route needs comparing.
+// Variants of one route always go in variant order, and when a later variant
+// of a route goes before another match, so does its first remaining one. So
+// only the first remaining variant of each route needs comparing, and at most
+// one of those goes first.
 function* orderTies<RouteObjectType extends RouteObject = RouteObject>(
   ties: Match<string, OrderedBranch<RouteObjectType>>[],
 ): Generator<Match<string, OrderedBranch<RouteObjectType>>> {
@@ -502,13 +502,14 @@ function* orderTies<RouteObjectType extends RouteObject = RouteObject>(
   }));
   while (queues.length > 0) {
     let heads = queues.map(({ variants, next }) => variants[next].data);
-    let first = heads.filter((a) =>
+    let index = heads.findIndex((a) =>
       heads.every((b) => b === a || !goesBefore(b, a)),
     );
-    let head = (first.length > 0 ? first : heads).reduce((a, b) =>
-      b.order < a.order ? b : a,
-    );
-    let index = heads.indexOf(head);
+    if (index === -1) {
+      index = heads.indexOf(
+        heads.reduce((a, b) => (b.order < a.order ? b : a)),
+      );
+    }
     let queue = queues[index];
     yield queue.variants[queue.next++];
     if (queue.next === queue.variants.length) {

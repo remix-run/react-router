@@ -176,8 +176,9 @@ children `:a/:b` and `:c` matches `/x/y` with `{ a: "x", b: "y" }`. Otherwise
 it fills earlier optional segments first and prefers children over their
 parents.
 
-These rules can contradict each other when an optional parent has a pathless
-layout next to two sibling routes:
+These rules can contradict each other when equally specific matches end at
+different depths below an optional parent, such as a pathless layout's child
+next to two sibling routes:
 
 ```ts
 const routes = [
@@ -198,7 +199,9 @@ All three children match `/x/y` equally: `:a/:b` goes before its later sibling
 depends on the order in which it sorts its routes, and it matches `:a/:b`. The
 new matcher takes the first match that no other tied match goes before, and
 when there is none, the one that fills earlier optional segments first, so it
-matches `:c` with `{ p: "x", c: "y" }`.
+matches `:c` with `{ p: "x", c: "y" }`. The same happens without a layout, with a nested
+child in its place: `:p?` with children `:d` (with a child `:e/:f`), `:a/:b/:c`
+and `:u?/:v` matches `/x/y/z` with `:u?/:v` instead of `:a/:b/:c`.
 
 If you use `patchRoutesOnNavigation`, the most specific partial match may be in
 a different branch than the route you're looking for, such as `/acme` for
