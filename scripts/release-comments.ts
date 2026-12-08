@@ -1,13 +1,19 @@
 // 1. get all tags sorted by creation date
 // 2. get all commits between current and last tag that changed ./packages using `git`
 // 3. check if commit is a PR and get the number,title,body using `gh`
-// 4. get issues that are linked in the PR using `gh api`
-// 5. comment on PRs and issues with the release version using `gh issue comment` and `gh pr comment`
-// 6. close issues that are referenced in the PRs using `gh issue close`
+// 4. skip PRs reverted within the release, along with their reverts
+// 5. get issues that are linked in the PR using `gh api`
+// 6. comment on PRs and issues with the release version using `gh issue comment` and `gh pr comment`
+// 7. close issues that are referenced in the PRs using `gh issue close`
 
 import semver from "semver";
 import { parseArgs } from "node:util";
 import { logAndExec } from "./utils/process.ts";
+import {
+  type Commit,
+  filterRevertedPrs,
+  getIssuesClosedViaBody,
+} from "./utils/release-comments.ts";
 
 let PACKAGE_NAME = "react-router"; // Package name used in git tags: react-router@x.x.x
 let DIRECTORY_TO_CHECK = "packages/.";
@@ -15,6 +21,8 @@ let GITHUB_REPOSITORY = "remix-run/react-router";
 let PR_LABELS_TO_REMOVE = "awaiting release";
 let ISSUE_LABELS_TO_REMOVE = "awaiting release";
 let ISSUE_LABELS_TO_KEEP_OPEN = "🗺 Roadmap";
+
+let isIssueCache = new Map<number, boolean>();
 
 let { values } = parseArgs({
   strict: true,
@@ -48,7 +56,13 @@ let { latest, previous } = findBoundingTags(RELEASE);
 let gitCommits = getCommits(previous, latest);
 
 // Find any PRs associated with those commits
-let prs = await findMergedPRs(gitCommits, latest);
+let mergedPrs = await findMergedPRs(gitCommits, latest);
+
+// Skip PRs reverted within this release, and their reverts
+let { prs, reverted } = filterRevertedPrs(mergedPrs);
+for (let { original, revert } of reverted) {
+  debug(`> skipping PR #${original} and its revert #${revert}`);
+}
 
 let plural = prs.length > 1 ? "s" : "";
 debug(
@@ -100,12 +114,12 @@ function findBoundingTags(release?: string) {
   return { previous, latest };
 }
 
-function getCommits(from: Tag, to: Tag): Array<string> {
+function getCommits(from: Tag, to: Tag): Array<Commit> {
   let stdout = logAndExec(
     [
       "git",
       "log",
-      "--pretty=format:%H",
+      "--pretty=format:%H%x1f%s%x1f%b%x1e",
       `${from.raw}...${to.raw}`,
       DIRECTORY_TO_CHECK!,
     ],
@@ -114,7 +128,13 @@ function getCommits(from: Tag, to: Tag): Array<string> {
 
   invariant(stdout.trim() !== "", "No commits found between tags");
 
-  let gitCommits = stdout.split("\n");
+  let gitCommits = stdout
+    .split("\x1e")
+    .filter((entry) => entry.trim() !== "")
+    .map((entry): Commit => {
+      let [sha, subject, body] = entry.trim().split("\x1f");
+      return { sha, subject, body };
+    });
   debug(`> commitCount: ${gitCommits.length}`);
   return gitCommits;
 }
@@ -210,6 +230,7 @@ async function commentOnIssue(issue: number, latest: Tag) {
 
 type MergedPR = {
   number: number;
+  commit: Commit;
   issues: Array<number>;
 };
 
@@ -218,32 +239,10 @@ type Tag = {
   raw: string;
 };
 
-function getIssuesClosedViaBody(prBody: string): Array<number> {
-  if (!prBody) return [];
-
-  /**
-   * This regex matches for one of github's issue references for auto linking an issue to a PR
-   * as that only happens when the PR is sent to the default branch of the repo
-   * https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword
-   */
-  let regex =
-    /(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)(:)?\s#([0-9]+)/gi;
-
-  let matches = prBody.match(regex);
-  if (!matches) return [];
-
-  let issuesMatch = matches.map((match) => {
-    let [, issueNumber] = match.split(" #");
-    return parseInt(issueNumber, 10);
-  });
-
-  return issuesMatch;
-}
-
 type PRResult = { number: number; title: string; url: string; body: string };
 
 async function findMergedPRs(
-  commits: Array<string>,
+  commits: Array<Commit>,
   tag: Tag,
 ): Promise<MergedPR[]> {
   let result = await Promise.all(
@@ -254,7 +253,7 @@ async function findMergedPRs(
           "pr",
           "list",
           "--search",
-          commit,
+          commit.sha,
           "--state",
           "merged",
           "--json",
@@ -277,7 +276,7 @@ async function findMergedPRs(
       }
 
       let linkedIssues = getIssuesLinkedToPullRequest(pr.url);
-      let issuesClosedViaBody = getIssuesClosedViaBody(pr.body);
+      let issuesClosedViaBody = getIssuesClosedViaBody(pr.body).filter(isIssue);
 
       debug(
         JSON.stringify({ pr: pr.number, linkedIssues, issuesClosedViaBody }),
@@ -287,6 +286,7 @@ async function findMergedPRs(
 
       return {
         number: pr.number,
+        commit,
         issues: [...uniqueIssues],
       };
     }),
@@ -339,6 +339,32 @@ function getIssuesLinkedToPullRequest(prHtmlUrl: string): Array<number> {
   return (
     parsed as ReferencedIssueResult
   ).data.resource.closingIssuesReferences.nodes.map((node) => node.number);
+}
+
+// Issues and PRs share numbers, so a closing keyword can point at a PR
+function isIssue(number: number): boolean {
+  let cached = isIssueCache.get(number);
+  if (cached !== undefined) return cached;
+
+  let result = false;
+  try {
+    let stdout = logAndExec(
+      [
+        "gh",
+        "api",
+        `repos/${GITHUB_REPOSITORY}/issues/${number}`,
+        "--jq",
+        'has("pull_request")',
+      ],
+      true,
+    );
+    result = stdout === "false";
+  } catch (err) {
+    debug(`⚠️ Unable to look up #${number}: ${String(err)}`);
+  }
+  if (!result) debug(`> skipping #${number}: not an issue`);
+  isIssueCache.set(number, result);
+  return result;
 }
 
 type IssueLabelsResult = {
