@@ -62,15 +62,22 @@ RSC Framework Mode uses a different Vite plugin than non-RSC Framework Mode, cur
 
 This new Vite plugin also has a peer dependency on the experimental `@vitejs/plugin-rsc` plugin. Note that the `@vitejs/plugin-rsc` plugin should be placed after the React Router RSC plugin in your Vite config.
 
+Unlike the non-RSC React Router Vite plugin, the RSC plugin doesn't include React Fast Refresh, so you also need [`@vitejs/plugin-react`][vite-plugin-react].
+
 ```tsx filename=vite.config.ts
 import { defineConfig } from "vite";
 import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+import react from "@vitejs/plugin-react";
 import rsc from "@vitejs/plugin-rsc";
 
 export default defineConfig({
-  plugins: [reactRouterRSC(), rsc()],
+  plugins: [reactRouterRSC(), react(), rsc()],
 });
 ```
+
+### HMR
+
+Editing a route component or client component updates it in place and keeps its state. Editing a route module that also exports something other than components to the client, such as `meta`, `shouldRevalidate` or `clientLoader`, reloads the page instead.
 
 ### Build Output
 
@@ -996,6 +1003,7 @@ The default RSC Framework entry does not generate a nonce. Only generate one whe
 [framework-mode]: ../start/modes#framework
 [custom-framework]: ../start/data/custom
 [vite-plugin-rsc]: https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc
+[vite-plugin-react]: https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react
 [match-rsc-server-request]: ../api/rsc/matchRSCServerRequest
 [route-rsc-server-request]: ../api/rsc/routeRSCServerRequest
 [rsc-static-router]: ../api/rsc/RSCStaticRouter

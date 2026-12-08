@@ -353,24 +353,28 @@ ${result}`;
         hasComponent: ${JSON.stringify(hasComponent)},
         hasErrorBoundary: ${JSON.stringify(hasErrorBoundary)},
         hasLoader: ${JSON.stringify(hasLoader)},
+        hasClientAction: ${JSON.stringify(staticExports.includes("clientAction"))},
         hasClientLoader: ${JSON.stringify(staticExports.includes("clientLoader"))},
         hasClientMiddleware: ${JSON.stringify(staticExports.includes("clientMiddleware"))},
       });\n` +
           `\nif (import.meta.hot) {\n` +
           `  import.meta.hot.accept((mod) => {
           if (typeof __reactRouterDataRouter === "object") {
+            // An added client export can be in a route chunk the page hasn't
+            // loaded, which HMR can't update
+            if (["hasClientAction", "hasClientLoader", "hasClientMiddleware"].some(
+              (key) => mod.ReactRouterHMRMeta___[key] !== ReactRouterHMRMeta___[key]
+            )) {
+              import.meta.hot.invalidate("Route client exports changed");
+              return;
+            }
+
             __reactRouterDataRouter._updateRoutesForHMR(new Map([[${JSON.stringify(routeId)}, {
               routeModule: mod,
               ...mod.ReactRouterHMRMeta___,
             }]]));
 
-            if (${
-              chunk === "shared"
-                ? // Without Fast Refresh, an updated component only renders
-                  // once the route's element is refetched
-                  "!mod.default || !window.__vite_plugin_react_preamble_installed__ || "
-                : ""
-            }mod.clientLoader || (
+            if (${chunk === "shared" ? "!mod.default || " : ""}mod.clientLoader || (
               mod.ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasLoader
             )) {
               __reactRouterDataRouter.revalidate();
