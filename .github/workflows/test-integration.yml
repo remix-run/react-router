@@ -20,6 +20,7 @@ on:
       - "pnpm-workspace.yaml"
       - "build.utils.ts"
       - "build.utils.d.ts"
+      - "scripts/use-react-version.sh"
       - "!**/*.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -31,6 +32,7 @@ on:
       - "pnpm-workspace.yaml"
       - "build.utils.ts"
       - "build.utils.d.ts"
+      - "scripts/use-react-version.sh"
       - "!**/*.md"
 
 concurrency:
@@ -95,6 +97,18 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
+
+  # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
+  integration-chromium-react-latest:
+    name: "Chromium (24, React 19.3.1)"
+    needs: changes
+    if: github.repository == 'remix-run/react-router'
+    uses: ./.github/workflows/test-integration-run.yml
+    with:
+      os: "ubuntu-latest"
+      node_version: "24"
+      browser: "chromium"
+      react_version: "19.3.1"
 
   # dev/full add Node 22/Chromium
   integration-chromium-node-22:
