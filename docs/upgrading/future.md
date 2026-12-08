@@ -174,8 +174,24 @@ first.
 If you use `patchRoutesOnNavigation`, the most specific partial match may be in
 a different branch than the route you're looking for, such as `/acme` for
 `/acme/projects/website/issues` alongside `/:org/projects/:project`. When the
-routes you patch for one partial match don't match the URL, the router calls
-`patchRoutesOnNavigation` again with the next partially matching branch.
+routes you patch for one partial match don't match the URL, or only match it
+with a dynamic or catch-all (`*`) route that another partially matching branch
+could still beat, the router calls `patchRoutesOnNavigation` again with the
+next partially matching branch. It passes each branch at most once.
+
+A few unusual pathnames also match differently:
+
+- A backslash (`%5C`) is always part of a segment. The legacy matcher collapses
+  a backslash next to a slash when it joins parent and child paths, which can
+  hand part of the pathname to two routes (`/%5C/x` matches `:p` with a `:q/x`
+  child, with both params set to `\`). The new matcher doesn't match these.
+- Under a URL with an empty segment (`//`) or a backslash where a layout's
+  index route can't match, the legacy matcher matches the layout alone. The new
+  matcher doesn't.
+- A splat matches encoded line breaks (`/files/a%0Ab` for `files/*`). The
+  legacy matcher's splat stops at them.
+- A pathname with an unpaired UTF-16 surrogate, which is only possible when you
+  pass a string to the router yourself, doesn't match.
 
 Once you enable this flag, use the `router.match()` when you need to match a
 location (this is currently marked private and will become stable at the same

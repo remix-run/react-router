@@ -47,6 +47,7 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       routes: DataRouteObject[],
       pathname: string,
       expected: MatchSummary | null,
+      allowPartial = false,
     ) {
       let v6Regex = new V6RegExMatcher("/");
       let routePattern = new RoutePatternDataRouteMatcher("/");
@@ -54,10 +55,12 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       v6Regex.update(routes);
       routePattern.update(routes);
 
-      expect(summarizeMatches(v6Regex.match(pathname))).toStrictEqual(expected);
-      expect(summarizeMatches(routePattern.match(pathname))).toStrictEqual(
-        expected,
-      );
+      expect(
+        summarizeMatches(v6Regex.match(pathname, allowPartial)),
+      ).toStrictEqual(expected);
+      expect(
+        summarizeMatches(routePattern.match(pathname, allowPartial)),
+      ).toStrictEqual(expected);
     }
 
     it("static segments rank above dynamic segments", () => {
@@ -300,6 +303,37 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         routeIds: ["language", "index"],
         params: {},
       });
+      assertSameBehavior(
+        [routes[0], { ...routes[1], children: [{ path: "", id: "empty" }] }],
+        "/foo",
+        { routeIds: ["language", "empty"], params: {} },
+      );
+    });
+
+    it("matches children that add no segments under a splat parent", () => {
+      assertSameBehavior(
+        [
+          {
+            path: "/:lang?/files/*",
+            id: "files",
+            children: [{ path: "/files/*/", id: "child" }],
+          },
+        ],
+        "/files",
+        { routeIds: ["files", "child"], params: { "*": "" } },
+      );
+      assertSameBehavior(
+        [
+          {
+            path: "/files/:lang?/*",
+            id: "files",
+            children: [{ path: "", id: "empty" }],
+          },
+        ],
+        "/files/en/a",
+        { routeIds: ["files", "empty"], params: { lang: "en", "*": "a" } },
+        true,
+      );
     });
 
     it("matches encoded dot segments and backslashes as written", () => {
@@ -327,6 +361,25 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         "/%5Cx/child",
         null,
       );
+      assertSameBehavior(
+        [
+          {
+            path: "/:name?",
+            id: "name",
+            children: [{ path: "child", id: "child" }],
+          },
+        ],
+        "/%5C/child",
+        null,
+      );
+    });
+
+    it("matches pathnames without a leading slash or with malformed encoding like the default", () => {
+      assertSameBehavior([{ path: "/:p?", id: "p" }], "users", null);
+      assertSameBehavior([{ path: "/:p?", id: "p" }], "/a%E0%A4%A", {
+        routeIds: ["p"],
+        params: { p: "a%E0%A4%A" },
+      });
     });
 
     it("keeps empty segments within a route path", () => {
@@ -461,6 +514,21 @@ describe("V6 regex and route-pattern matcher comparison", () => {
         routeIds: ["static-prefix"],
         params: { "*": "one/two/three" },
       });
+    });
+
+    it("doesn't match unpaired surrogates and matches line breaks in splats", () => {
+      let routePattern = new RoutePatternDataRouteMatcher("/");
+      routePattern.update([{ path: "/files/*", id: "files" }]);
+
+      expect(routePattern.match("/files/a\uD800")).toBeNull();
+      expect(summarizeMatches(routePattern.match("/files/a%0Ab"))).toEqual({
+        routeIds: ["files"],
+        params: { "*": "a\nb" },
+      });
+
+      let v6Regex = new V6RegExMatcher("/");
+      v6Regex.update([{ path: "/files/*", id: "files" }]);
+      expect(v6Regex.match("/files/a%0Ab")).toBeNull();
     });
 
     it("ranks optional segment variants by positional specificity", () => {

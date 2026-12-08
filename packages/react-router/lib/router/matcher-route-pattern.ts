@@ -120,8 +120,7 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
   *matchDiscoveryCandidates(
     locationArg: Partial<Location> | string,
   ): Generator<RouteMatch<string, DataRouteObject>[]> {
-    let best: Match | undefined;
-    for ([best] of this.#matchAll(locationArg, false)) break;
+    let [best] = this.#matchAll(locationArg, false).next().value ?? [];
 
     for (let [match, matches] of this.#matchAll(locationArg, true)) {
       // Routes discovered below a partial match can make the rest of the
@@ -155,11 +154,24 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
       typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
     let pathname = stripBasename(location.pathname || "/", this.#basename);
 
-    if (pathname == null) {
+    // Like the default matcher, a pathname without a leading slash doesn't
+    // match. The trie can't encode unpaired UTF-16 surrogates (`\uD800`).
+    if (
+      pathname == null ||
+      !pathname.startsWith("/") ||
+      !isWellFormed(pathname)
+    ) {
       return;
     }
 
     let decoded = decodePath(pathname);
+    let lookupPathname = pathname;
+    if (isMalformed(pathname)) {
+      // The default matcher matches a pathname it can't decode as is, so
+      // have the trie read every `%` literally
+      decoded = pathname;
+      lookupPathname = pathname.replace(/%/g, "%25");
+    }
     let url = new URL("http://reactrouter.local");
     // Every route pattern accepts one trailing slash. Look up the pathname with
     // exactly one, so a terminal splat can match an empty segment (/files for
@@ -168,7 +180,7 @@ export class RoutePatternDataRouteMatcher implements DataRouteMatcher {
     // Setting `url.pathname` would resolve dot segments (`/a/%2e%2e/b` -> `/b`)
     // and turn `\` into `/`, so the trie reads the pathname as given instead.
     Object.defineProperty(url, "pathname", {
-      value: pathname.replace(/\/*$/, "/"),
+      value: lookupPathname.replace(/\/*$/, "/"),
     });
     invariant(
       this.#state,
@@ -523,6 +535,24 @@ function convertRoutePatternMatchToRouteMatches<
   }
 
   return matches;
+}
+
+function isWellFormed(value: string): boolean {
+  try {
+    encodeURI(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isMalformed(value: string): boolean {
+  try {
+    decodeURIComponent(value);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 // `decodePath` keeps encoded slashes as `%2F` so they don't split segments;
