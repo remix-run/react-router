@@ -575,9 +575,9 @@ export async function setTheme(formData: FormData) {
 }
 ```
 
-`unstable_responseHeaders()` also works in loaders, actions, resource routes, and middleware (before calling `next()`). Its calls are applied to the final response, and `Set-Cookie` headers are always appended. Headers React Router manages, such as `Content-Type` and `Location`, can't be set, and writes throw once the response has been created, including while server components render.
+`unstable_responseHeaders()` also works in loaders, actions, resource routes, and middleware (before calling `next()`). Its calls are applied to the response React Router creates for the route, so middleware sees them on the response from `next()`, and its changes stay on that response when it returns it. A fresh `Response`, `data()`, or redirect that middleware returns or throws, before or after `next()`, keeps its own headers and status and doesn't get them, unless middleware copies them from the response `next()` returns. Error responses React Router renders get them, with the error's status: for a thrown `Error`, or for a non-redirect `Response` or `data()` thrown on a UI route, which renders the route's `ErrorBoundary`. `Set-Cookie` headers are always appended, so `set` and `delete` on `Set-Cookie` only affect the cookies set through `unstable_responseHeaders()`. Headers React Router manages, such as `Content-Type` and `Location`, can't be set, and writes throw once the response has been created, including while server components render.
 
-Use `unstable_responseStatus()` the same way to set the response status, for example when a form submission fails validation. It replaces the status React Router would use, but doesn't apply to redirects.
+Use `unstable_responseStatus()` the same way to set the response status, for example when a form submission fails validation. It replaces the status React Router would use for the route's response, but doesn't apply to redirects, to errors (when a loader, action, or middleware throws, the error's status is used), or to a `Response` that middleware returns or throws, which keeps its own status.
 
 ```tsx
 "use server";
