@@ -70,6 +70,7 @@ import {
   prependBasename,
   resolveTo,
   stripBasename,
+  trimAbsoluteMask,
   RouterContextProvider,
   getRoutePattern,
   removeDoubleSlashes,
@@ -5497,6 +5498,9 @@ function normalizeMask(
   if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
     throw new Error("External navigation is not allowed");
   }
+  // A cross-origin absolute mask is rejected by the caller, which validates
+  // the original mask against the router's origin
+  mask = trimAbsoluteMask(mask, basename) ?? mask;
 
   let maskPath = resolveTo(
     typeof mask === "string"

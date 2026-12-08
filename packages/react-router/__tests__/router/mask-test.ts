@@ -347,4 +347,51 @@ describe("location masking", () => {
       null,
     );
   });
+
+  it.each([
+    ["/", "http://localhost/images/123?size=lg#top", "/images/123"],
+    ["/app", "http://localhost/app/images/123?size=lg#top", "/app/images/123"],
+    ["/app", "http://localhost/images/123?size=lg#top", "/app/images/123"],
+  ])(
+    "trims a same-origin absolute mask to its path (basename %s, mask %s)",
+    async (basename, mask, expectedPathname) => {
+      let t = setup({
+        basename,
+        initialEntries: [basename],
+        routes: [
+          {
+            path: "/",
+            children: [{ id: "gallery", path: "gallery", loader: true }],
+          },
+        ],
+      });
+
+      let A = await t.navigate("/gallery?photo=123", { mask });
+      await A.loaders.gallery.resolve("GALLERY DATA");
+
+      expect(t.router.state.location.mask).toEqual({
+        pathname: expectedPathname,
+        search: "?size=lg",
+        hash: "#top",
+      });
+    },
+  );
+
+  it("rejects a cross-origin absolute mask", async () => {
+    let t = setup({
+      initialEntries: ["/"],
+      routes: [{ path: "/" }, { path: "/gallery" }],
+    });
+
+    for (let mask of [
+      "https://example.com/images/123",
+      "http://localhost:3000/images/123",
+    ]) {
+      await expect(t.router.navigate("/gallery", { mask })).rejects.toThrow(
+        "External navigation is not allowed",
+      );
+    }
+    expect(t.router.state.location.pathname).toBe("/");
+    expect(t.history.push).not.toHaveBeenCalled();
+  });
 });

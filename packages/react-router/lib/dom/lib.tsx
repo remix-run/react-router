@@ -43,6 +43,7 @@ import {
   parseToInfo,
   resolveTo,
   stripBasename,
+  trimAbsoluteMask,
 } from "../router/utils";
 import { ABSOLUTE_URL_REGEX } from "../router/url";
 import { validateDocumentNavigationTarget } from "../router/navigation";
@@ -1250,6 +1251,11 @@ export interface LinkProps extends Omit<
    * This feature relies on `history.state` and is thus only intended for SPA uses
    * and SSR renders will not respect the masking.
    *
+   * An absolute URL mask (i.e. `https://example.com/images/1`) is trimmed to its
+   * path, search and hash, without the `basename` if it already has one. It
+   * must have the same origin as the app: navigating with a cross-origin mask
+   * throws an error.
+   *
    * ```tsx
    * // routes/gallery.tsx
    * export function clientLoader({ request }: Route.LoaderArgs) {
@@ -1355,8 +1361,10 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     if (mask) {
       // Inlined version of the `useHref` logic operating off the masked location
       // instead of the current location
+      // An absolute mask URL renders as its path on the server and client alike,
+      // and navigate() rejects a cross-origin one when the link is clicked
       let resolved = resolveTo(
-        mask,
+        trimAbsoluteMask(mask, basename) ?? mask,
         [],
         location.mask ? location.mask.pathname : "/",
         true,
@@ -2206,7 +2214,8 @@ ScrollRestoration.displayName = "ScrollRestoration";
  * behavior for the navigation. When not specified, loaders revalidate
  * according to the router's standard revalidation behavior.
  * @param options.mask Masked location to display in the browser instead
- * of the router location. Defaults to `undefined`.
+ * of the router location. An absolute URL is trimmed to its path and must be
+ * same-origin. Defaults to `undefined`.
  * @param options.useTransitions Wraps the navigation in
  * [`React.startTransition`](https://react.dev/reference/react/startTransition)
  * for concurrent rendering. Defaults to `false`.
