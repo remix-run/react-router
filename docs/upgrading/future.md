@@ -33,6 +33,8 @@ npm install react-router@8 @react-router/{dev,node,etc.}@8
 
 ## Future Flags
 
+_No future flags yet_
+
 ## Other Planned Breaking Changes
 
 _No known planned breaking changes yet_
