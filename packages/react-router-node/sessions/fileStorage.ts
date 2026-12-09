@@ -142,6 +142,7 @@ export function createFileSessionStorage<Data = SessionData, FlashData = Data>({
         : createSession<Data, FlashData>();
     },
     async commitSession(session, options) {
+      // A rejected id must create a new file instead of persisting in the cookie.
       return storage.commitSession(
         isValidSessionId(session.id) ? session : { ...session, id: "" },
         options,
