@@ -41,6 +41,7 @@ find packages -path '*/.changes/*.md' -not -name README.md -not -name .gitkeep -
    - Add `scripts/changes/whats-changed.md` only for features, future flag stabilizations, unstable flags, migration guidance, breaking bug fixes, or complex behavior that needs long-form text or examples
    - Do not add it for ordinary bug fixes, dependency cleanup, internal refactors, or release bullets that are already clear
    - If adding it, write the body only; the release script adds `### What's Changed` when missing
+   - Suffix the `####` heading of any section about an unstable feature (RSC modes, `unstable_*` APIs or flags) with ` (unstable)`, i.e. `#### Setting Response Headers and Status in RSC (unstable)`. Don't add it to sections about stabilizing an API
 
 6. Validate:
 
@@ -101,6 +102,12 @@ Explain what changed, who it affects, and how to adopt it.
 // Optional short example
 ```
 ````
+
+For an unstable feature, suffix the heading with ` (unstable)`:
+
+```markdown
+#### Feature Name (unstable)
+```
 
 Do not duplicate every bullet from Minor/Patch/Unstable Changes. Let generated change files carry ordinary PR-level details.
 
