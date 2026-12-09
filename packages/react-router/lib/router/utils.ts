@@ -1335,7 +1335,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
 // An absolute child path must start with its parent path at a segment
 // boundary, so `/users` is not a child of `/user`. `/files*` is the legacy
 // form of `/files/*`.
-function isAbsoluteChildPath(path: string, parentPath: string) {
+export function isAbsoluteChildPath(path: string, parentPath: string) {
   let rest = path.slice(parentPath.length);
   return (
     path.startsWith(parentPath) &&
@@ -1452,7 +1452,7 @@ function computeScore(path: string, index: boolean | undefined): number {
     );
 }
 
-function compareIndexes(a: number[], b: number[]): number {
+export function compareIndexes(a: number[], b: number[]): number {
   let siblings =
     a.length === b.length && a.slice(0, -1).every((n, i) => n === b[i]);
 
