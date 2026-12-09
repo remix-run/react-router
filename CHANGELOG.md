@@ -17,7 +17,7 @@ We manage release notes in this file instead of the paginated Github Releases Pa
 
 - [React Router Releases](#react-router-releases)
   - [v8.5.4](#v854)
-    - [Setting Response Headers and Status in RSC](#setting-response-headers-and-status-in-rsc)
+    - [Setting Response Headers and Status in RSC (unstable)](#setting-response-headers-and-status-in-rsc-unstable)
   - [v8.5.3](#v853)
   - [v8.5.2](#v852)
   - [v8.5.1](#v851)
@@ -132,7 +132,7 @@ Date: 2026-12-09
 
 ### What's Changed
 
-#### Setting Response Headers and Status in RSC
+#### Setting Response Headers and Status in RSC (unstable)
 
 RSC Server Functions don't return a `Response`, so until now there was no way to set a cookie or a 4xx status from one without redirecting. This release adds two unstable APIs for RSC Data and RSC Framework modes: `unstable_responseHeaders()` and `unstable_responseStatus()`. They set the headers and status on the response React Router creates for the request, which also carries the revalidated UI.
 
@@ -223,7 +223,7 @@ Both APIs also work in loaders, actions, resource routes, and middleware (before
 - `react-router` - Fix a tab freeze on React 19.3 when a server component throws `redirect()` inside a `<Suspense>` boundary during a client-side navigation in RSC Framework and RSC Data modes ([#15884](https://github.com/remix-run/react-router/pull/15884))
 - `@react-router/dev` - Fix generated route IDs in RSC Framework Mode to match Framework Mode, so `useRouteLoaderData` and `unstable_useRoute` can find routes by ID ([#15593](https://github.com/remix-run/react-router/pull/15593))
 - `@react-router/dev` - Reload the page in RSC Framework Mode when HMR adds or removes a route's `clientLoader`, `clientAction` or `clientMiddleware`, instead of continuing without it ([#15895](https://github.com/remix-run/react-router/pull/15895))
-- `@react-router/serve` - Fix `react-router-serve` exiting at startup for an API-only (`ssr: "unstable_api-only"`) build whose `routeDiscovery` config sets `mode: "lazy"` without a `manifestPath` ([#15902](https://github.com/remix-run/react-router/pull/15902))
+- `@react-router/serve` - Fix `react-router-serve` exiting at startup for an API-only (`ssr: "unstable_api-only"`) build whose `routeDiscovery` config sets `mode: "lazy"` without a `manifestPath` ([#15841](https://github.com/remix-run/react-router/pull/15841))
 
 **Full Changelog**: [`v8.5.3...v8.5.4`](https://github.com/remix-run/react-router/compare/react-router@8.5.3...react-router@8.5.4)
 
