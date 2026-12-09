@@ -7,7 +7,7 @@ import dedent from "dedent";
 import { test } from "./helpers/fixtures";
 import * as Stream from "./helpers/stream";
 import { viteMajorTemplates } from "./helpers/templates";
-import { build } from "./helpers/vite";
+import { build, reactRouterServe } from "./helpers/vite";
 
 const tsx = dedent;
 function configFor(options = "{}") {
@@ -861,6 +861,83 @@ for (const template of viteMajorTemplates) {
       expect(inactive.stderr.toString()).toContain(
         'The "future.unstable_externalReactPlugin" flag requires "@vitejs/plugin-react"',
       );
+    });
+
+    test("keeps consumer route API transforms in the legacy child compiler", async ({
+      page,
+      edit,
+      cwd,
+    }) => {
+      await edit({
+        "vite.config.ts": `import { reactRouter } from '@react-router/dev/vite';
+          export default {plugins:[{
+            name:'react-router:route-exports:consumer',
+            enforce:'pre',
+            transform(code,id) {
+              if(id.endsWith('/app/routes/generated.tsx')) {
+                return code + ';export const loader=()=>({message:"generated loader"});'
+                  + 'export const meta=()=>[{title:"generated route"}];';
+              }
+            },
+          },reactRouter()]};`,
+        "app/routes/_index.tsx": tsx`
+          import { Link } from "react-router";
+          export default function Index() {
+            return <Link to="/generated">Generated</Link>;
+          }
+        `,
+        "app/routes/generated.tsx": tsx`
+          export default function Generated({ loaderData }) {
+            return <h1>{loaderData?.message ?? "no data"}</h1>;
+          }
+        `,
+      });
+      const result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const port = await getPort();
+      const stop = await reactRouterServe({ cwd, port });
+      try {
+        await page.goto(`http://localhost:${port}`);
+        await page.getByRole("link", { name: "Generated" }).click();
+        await expect(page.getByRole("heading")).toHaveText("generated loader");
+        await expect(page).toHaveTitle("generated route");
+      } finally {
+        await stop();
+      }
+    });
+
+    test("leaves consumer virtual modules alone when external React is disabled", async ({
+      page,
+      edit,
+      cwd,
+    }) => {
+      await edit({
+        "vite.config.ts": `import {reactRouter} from '@react-router/dev/vite';
+          export default {plugins:[reactRouter(),{
+            name:'consumer-runtime',
+            enforce:'post',
+            resolveId(id) {
+              if(id==='virtual:react-router/route-hmr') return '\\0consumer-runtime';
+            },
+            load(id) {
+              if(id==='\\0consumer-runtime') return 'export const message="consumer runtime";';
+            },
+          }]};`,
+        "app/routes/_index.tsx": tsx`
+          import { message } from "virtual:react-router/route-hmr";
+          export default function Index() { return <h1>{message}</h1>; }
+        `,
+      });
+      const result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const port = await getPort();
+      const stop = await reactRouterServe({ cwd, port });
+      try {
+        await page.goto(`http://localhost:${port}`);
+        await expect(page.getByRole("heading")).toHaveText("consumer runtime");
+      } finally {
+        await stop();
+      }
     });
 
     test("external React is opt-in and changing the flag restarts the pipeline", async ({

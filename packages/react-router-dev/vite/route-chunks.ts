@@ -4,6 +4,7 @@ import { type Cache, getOrSetFromCache } from "./cache";
 import {
   type Babel,
   type NodePath,
+  parse,
   parseRouteJavaScript,
   traverse,
   generate,
@@ -30,16 +31,21 @@ export function codeToAst(
   cache: Cache,
   cacheKey: string,
   withTokens = false,
+  jsx = false,
 ): Babel.File {
   const { tokens, ...ast } = getOrSetFromCache(
     cache,
-    `${cacheKey}::codeToAst${withTokens ? "::tokens" : ""}`,
+    `${cacheKey}::codeToAst${withTokens ? "::tokens" : ""}${jsx ? "::jsx" : ""}`,
     code,
-    () => parseRouteJavaScript(code, { tokens: withTokens }),
+    () =>
+      jsx
+        ? parseRouteJavaScript(code, { tokens: withTokens })
+        : parse(code, { sourceType: "module", tokens: withTokens }),
   );
   // Preserve-format generation needs tokens, whose types contain functions.
   // Share those read-only and clone only the mutable AST nodes.
-  return { ...structuredClone(ast), tokens };
+  const cloned = structuredClone(ast);
+  return tokens ? { ...cloned, tokens } : cloned;
 }
 
 function assertNodePath(
@@ -92,33 +98,38 @@ function getExportDependencies(
   code: string,
   cache: Cache,
   cacheKey: string,
+  jsx = false,
 ): ExportDependencies {
   return getOrSetFromCache(
     cache,
-    `${cacheKey}::getExportDependencies`,
+    `${cacheKey}::getExportDependencies${jsx ? "::jsx" : ""}`,
     code,
     () => {
       let exportDependencies: ExportDependencies = new Map();
-      let ast = codeToAst(code, cache, cacheKey);
+      let ast = codeToAst(code, cache, cacheKey, false, jsx);
       // Classic JSX uses its factory implicitly. React imports can be shared
       // across chunks; explicit pragmas may also refer to local bindings.
       let jsxFactories = new Set<string>();
-      for (let node of ast.program.body) {
-        if (!t.isImportDeclaration(node) || node.source.value !== "react")
-          continue;
-        for (let specifier of node.specifiers) {
-          if (
-            !t.isImportSpecifier(specifier) ||
-            (t.isIdentifier(specifier.imported) &&
-              ["createElement", "Fragment"].includes(specifier.imported.name))
-          ) {
-            jsxFactories.add(specifier.local.name);
+      if (jsx) {
+        for (let node of ast.program.body) {
+          if (!t.isImportDeclaration(node) || node.source.value !== "react")
+            continue;
+          for (let specifier of node.specifiers) {
+            if (
+              !t.isImportSpecifier(specifier) ||
+              (t.isIdentifier(specifier.imported) &&
+                ["createElement", "Fragment"].includes(specifier.imported.name))
+            ) {
+              jsxFactories.add(specifier.local.name);
+            }
           }
         }
-      }
-      for (let comment of ast.comments ?? []) {
-        for (let match of comment.value.matchAll(/@jsx(?:Frag)?\s+([\w$]+)/g)) {
-          jsxFactories.add(match[1]);
+        for (let comment of ast.comments ?? []) {
+          for (let match of comment.value.matchAll(
+            /@jsx(?:Frag)?\s+([\w$]+)/g,
+          )) {
+            jsxFactories.add(match[1]);
+          }
         }
       }
 
@@ -551,13 +562,19 @@ export function hasChunkableExport(
   exportName: string,
   cache: Cache,
   cacheKey: string,
+  jsx = false,
 ): boolean {
   return getOrSetFromCache(
     cache,
-    `${cacheKey}::hasChunkableExport::${exportName}`,
+    `${cacheKey}::hasChunkableExport::${exportName}${jsx ? "::jsx" : ""}`,
     code,
     () => {
-      let exportDependencies = getExportDependencies(code, cache, cacheKey);
+      let exportDependencies = getExportDependencies(
+        code,
+        cache,
+        cacheKey,
+        jsx,
+      );
       let dependencies = exportDependencies.get(exportName);
 
       // If there are no dependencies, the export wasn't found in the file.
@@ -636,20 +653,26 @@ export function getChunkedExport(
   generateOptions: GeneratorOptions = {},
   cache: Cache,
   cacheKey: string,
+  jsx = false,
 ): GeneratorResult | undefined {
   return getOrSetFromCache(
     cache,
     `${cacheKey}::getChunkedExport::${exportName}::${JSON.stringify(
       generateOptions,
-    )}`,
+    )}${jsx ? "::jsx" : ""}`,
     code,
     () => {
       // If we already know the export isn't chunkable, we can bail out early.
-      if (!hasChunkableExport(code, exportName, cache, cacheKey)) {
+      if (!hasChunkableExport(code, exportName, cache, cacheKey, jsx)) {
         return undefined;
       }
 
-      let exportDependencies = getExportDependencies(code, cache, cacheKey);
+      let exportDependencies = getExportDependencies(
+        code,
+        cache,
+        cacheKey,
+        jsx,
+      );
       let dependencies = exportDependencies.get(exportName);
       invariant(dependencies, "Expected export to have dependencies");
 
@@ -663,6 +686,7 @@ export function getChunkedExport(
         cache,
         cacheKey,
         "experimental_preserveFormat" in generateOptions,
+        jsx,
       );
 
       // Filter the AST body to only include statements that are part of the
@@ -800,16 +824,17 @@ export function omitChunkedExports(
   generateOptions: GeneratorOptions = {},
   cache: Cache,
   cacheKey: string,
+  jsx = false,
 ): GeneratorResult | undefined {
   return getOrSetFromCache(
     cache,
     `${cacheKey}::omitChunkedExports::${exportNames.join(
       ",",
-    )}::${JSON.stringify(generateOptions)}`,
+    )}::${JSON.stringify(generateOptions)}${jsx ? "::jsx" : ""}`,
     code,
     () => {
       const isChunkable = (exportName: string): boolean =>
-        hasChunkableExport(code, exportName, cache, cacheKey);
+        hasChunkableExport(code, exportName, cache, cacheKey, jsx);
 
       const isOmitted = (exportName: string): boolean =>
         exportNames.includes(exportName) && isChunkable(exportName);
@@ -817,7 +842,12 @@ export function omitChunkedExports(
       const isRetained = (exportName: string): boolean =>
         !isOmitted(exportName);
 
-      let exportDependencies = getExportDependencies(code, cache, cacheKey);
+      let exportDependencies = getExportDependencies(
+        code,
+        cache,
+        cacheKey,
+        jsx,
+      );
 
       let allExportNames = Array.from(exportDependencies.keys());
       let omittedExportNames = allExportNames.filter(isOmitted);
@@ -854,6 +884,7 @@ export function omitChunkedExports(
         cache,
         cacheKey,
         "experimental_preserveFormat" in generateOptions,
+        jsx,
       );
 
       let omittedStatementsArray = Array.from(omittedStatements);
@@ -1013,6 +1044,7 @@ export function detectRouteChunks(
   code: string,
   cache: Cache,
   cacheKey: string,
+  jsx = false,
 ): {
   hasRouteChunks: boolean;
   hasRouteChunkByExportName: Record<RouteChunkExportName, boolean>;
@@ -1021,7 +1053,7 @@ export function detectRouteChunks(
   const hasRouteChunkByExportName = Object.fromEntries(
     routeChunkExportNames.map((exportName) => [
       exportName,
-      hasChunkableExport(code, exportName, cache, cacheKey),
+      hasChunkableExport(code, exportName, cache, cacheKey, jsx),
     ]),
   ) as Record<RouteChunkExportName, boolean>;
 
@@ -1056,6 +1088,7 @@ export function getRouteChunkCode(
   cache: Cache,
   cacheKey: string,
   generateOptions: GeneratorOptions = {},
+  jsx = false,
 ): GeneratorResult | undefined {
   if (chunkName === mainChunkName) {
     return omitChunkedExports(
@@ -1064,10 +1097,18 @@ export function getRouteChunkCode(
       generateOptions,
       cache,
       cacheKey,
+      jsx,
     );
   }
 
-  return getChunkedExport(code, chunkName, generateOptions, cache, cacheKey);
+  return getChunkedExport(
+    code,
+    chunkName,
+    generateOptions,
+    cache,
+    cacheKey,
+    jsx,
+  );
 }
 
 const routeChunkQueryStringPrefix = "?route-chunk=";

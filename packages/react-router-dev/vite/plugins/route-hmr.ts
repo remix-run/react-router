@@ -52,10 +52,10 @@ export function routeHmrPlugin({
     name: "react-router:route-hmr",
     enforce: "post",
     resolveId(id) {
-      if (id === runtimeId) return resolvedRuntimeId;
+      if (isEnabled() && id === runtimeId) return resolvedRuntimeId;
     },
     async load(id) {
-      if (id === resolvedRuntimeId)
+      if (isEnabled() && id === resolvedRuntimeId)
         return readFile(nodeRequire.resolve("./static/route-hmr.mjs"), "utf8");
     },
     transform(code, id, options) {

@@ -18,12 +18,15 @@ describe("route chunks", () => {
         export function HydrateFallback() { return <Spinner />; }
         export default function Route() { return <Page />; }
       `;
-      expect(hasChunkableExport(code, "HydrateFallback", ...cache)).toBe(true);
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        true,
+      );
       const chunk = getChunkedExport(
         code,
         "HydrateFallback",
         {},
         ...cache,
+        true,
       )?.code;
       expect(chunk).toContain('import { Spinner } from "./components"');
       expect(chunk).toContain("<Spinner />");
@@ -40,7 +43,9 @@ describe("route chunks", () => {
         export function HydrateFallback() { return <Shared />; }
         export default function Route() { return <Shared />; }
       `;
-      expect(hasChunkableExport(code, "HydrateFallback", ...cache)).toBe(false);
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        false,
+      );
     });
 
     test.each([
@@ -51,12 +56,14 @@ describe("route chunks", () => {
       const code = `${imports}
         export function HydrateFallback() { return <><p>Loading</p></>; }
         export default function Route() { return <p>Page</p>; }`;
-      expect(hasChunkableExport(code, "HydrateFallback", ...cache)).toBe(true);
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        true,
+      );
       expect(
-        getChunkedExport(code, "HydrateFallback", {}, ...cache)?.code,
+        getChunkedExport(code, "HydrateFallback", {}, ...cache, true)?.code,
       ).toContain(imports.replace("/** @jsx h */ ", ""));
       expect(
-        omitChunkedExports(code, ["HydrateFallback"], {}, ...cache)?.code,
+        omitChunkedExports(code, ["HydrateFallback"], {}, ...cache, true)?.code,
       ).toContain(name);
     });
 
@@ -72,9 +79,27 @@ describe("route chunks", () => {
         "HydrateFallback",
         {},
         ...cache,
+        true,
       )?.code;
       expect(chunk).toContain("/** @jsxImportSource custom */");
       expect(chunk).not.toContain("./data");
+    });
+
+    test("does not copy JSX pragmas into compiled loader chunks", () => {
+      const code = dedent`
+        /** @jsxRuntime classic */
+        import * as React from "react";
+        export const clientLoader = () => 1;
+        export default function Route() {
+          return React.createElement("p", null, "Page");
+        }
+      `;
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache)?.code,
+      ).not.toContain("@jsxRuntime");
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache, true)?.code,
+      ).toContain("@jsxRuntime");
     });
 
     test.each(["route.js", "route.jsx", "route.tsx"])(

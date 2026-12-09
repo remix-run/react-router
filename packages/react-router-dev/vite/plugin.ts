@@ -1611,17 +1611,19 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
                   plugin !== null &&
                   "name" in plugin &&
                   plugin.name !== "react-router" &&
-                  (plugin.name !== "react-router:route-source" ||
-                    reactIntegration!.external) &&
-                  !plugin.name.startsWith("react-router:route-exports") &&
+                  plugin.name !== "react-router:route-exports" &&
+                  (!reactIntegration!.external ||
+                    plugin.name !== "react-router:route-exports:external") &&
                   plugin.name !== "react-router:hmr-updates" &&
-                  plugin.name !== "react-router:route-hmr" &&
+                  (!reactIntegration!.external ||
+                    plugin.name !== "react-router:route-hmr") &&
                   plugin.name !== "react-router:validate-plugin-order",
               )
               // Capture route source in its configured position, after source
               // compilers like MDX and before React instrumentation. Remove
               // server hooks to avoid conflicts with the main dev server.
               .map((plugin) =>
+                reactIntegration!.external &&
                 plugin.name === "react-router:route-source"
                   ? routeSourcePlugin({
                       isRoute: (id) =>
@@ -3442,7 +3444,12 @@ async function detectRouteChunksIfEnabled(
     normalizeRelativeFilePath(id, ctx.reactRouterConfig) +
     (typeof input === "string" ? "" : "?read");
 
-  return detectRouteChunks(code, cache, cacheKey);
+  return detectRouteChunks(
+    code,
+    cache,
+    cacheKey,
+    ctx.reactRouterConfig.future.unstable_externalReactPlugin,
+  );
 }
 
 async function getRouteChunkIfEnabled(
@@ -3463,11 +3470,18 @@ async function getRouteChunkIfEnabled(
     normalizeRelativeFilePath(id, ctx.reactRouterConfig) +
     (typeof input === "string" ? "" : "?read");
 
-  return getRouteChunkCode(code, chunkName, cache, cacheKey, {
-    sourceMaps: true,
-    sourceFileName: path.basename(id.split("?")[0]),
-    ...generatorOptions,
-  });
+  return getRouteChunkCode(
+    code,
+    chunkName,
+    cache,
+    cacheKey,
+    {
+      sourceMaps: true,
+      sourceFileName: path.basename(id.split("?")[0]),
+      ...generatorOptions,
+    },
+    ctx.reactRouterConfig.future.unstable_externalReactPlugin,
+  );
 }
 
 function validateRouteChunks({
