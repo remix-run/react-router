@@ -18,7 +18,10 @@ import { normalizeSlashes } from "./normalizeSlashes";
 export async function flatRoutes(
   options: {
     /**
-     * An array of [minimatch](https://www.npmjs.com/package/minimatch) globs that match files to ignore.
+     * An array of [minimatch](https://www.npmjs.com/package/minimatch) globs
+     * for routes to ignore. Paths are relative to the app directory, including
+     * when `rootDirectory` is set. Folder routes are matched by their folder
+     * path.
      * Defaults to `[]`.
      */
     ignoredRouteFiles?: string[];

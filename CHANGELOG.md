@@ -16,6 +16,10 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   <summary>Table of Contents</summary>
 
 - [React Router Releases](#react-router-releases)
+  - [v8.5.4](#v854)
+    - [Setting Response Headers and Status in RSC (unstable)](#setting-response-headers-and-status-in-rsc-unstable)
+  - [v8.5.3](#v853)
+  - [v8.5.2](#v852)
   - [v8.5.1](#v851)
     - [`<Await unstable_promise>`](#await-unstable_promise)
   - [v8.5.0](#v850)
@@ -121,6 +125,221 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   - [v7.0.0](#v700)
 
 </details>
+
+## v8.5.4
+
+Date: 2026-12-09
+
+### What's Changed
+
+#### Setting Response Headers and Status in RSC (unstable)
+
+RSC Server Functions don't return a `Response`, so until now there was no way to set a cookie or a 4xx status from one without redirecting. This release adds two unstable APIs for RSC Data and RSC Framework modes: `unstable_responseHeaders()` and `unstable_responseStatus()`. They set the headers and status on the response React Router creates for the request, which also carries the revalidated UI.
+
+```tsx
+"use server";
+
+import {
+  unstable_responseHeaders,
+  unstable_responseStatus,
+} from "react-router";
+import { themeCookie } from "./cookies.server.ts";
+
+export async function setTheme(formData: FormData) {
+  let theme = formData.get("theme");
+  if (typeof theme !== "string") {
+    unstable_responseStatus(400);
+    return { error: "Theme is required" };
+  }
+  unstable_responseHeaders().append(
+    "Set-Cookie",
+    await themeCookie.serialize(theme),
+  );
+}
+```
+
+Both APIs also work in loaders, actions, resource routes, and middleware (before calling `next()`). They don't apply to a fresh `Response` that middleware returns or throws, and they can't set headers React Router manages, such as `Content-Type` and `Location`. See [Setting Response Headers and Status](https://reactrouter.com/how-to/react-server-components#setting-response-headers-and-status) for the full rules.
+
+### Patch Changes
+
+- `react-router` - Throw the documented error when an absolute child route path shares only a string prefix with its parent path (i.e. `/users` nested under `/user`) instead of silently matching it at `/user/s` ([#15863](https://github.com/remix-run/react-router/pull/15863))
+  - When the parent routes have no optional segments, an absolute child path with optional segments now throws the same error when none of its variants fits its parent path (i.e. `/not/users/:id?` nested under `/users`), instead of being silently discarded
+- `react-router` - Don't rethrow a route's initial server loader error from a later `serverLoader()` call when `clientLoader.hydrate` is `true` ([#15865](https://github.com/remix-run/react-router/pull/15865))
+- `react-router` - Pass fetcher submissions to `shouldRevalidate` through consecutive redirects, as navigations already do ([#15866](https://github.com/remix-run/react-router/pull/15866))
+  - When a `fetcher.submit` action redirects to a location whose loader or revalidating fetcher redirects again, `shouldRevalidate` on the next location now receives the fetcher's `formMethod`/`formData`
+  - A 307/308 redirect from a loader after a `<Form>` or fetcher submission redirect no longer re-submits that submission to the redirect target; it loads the target with a `GET`
+- `react-router` - Fix navigations stuck in a `loading` state with an `Expected fetcher` error after a fetcher redirect ([#15870](https://github.com/remix-run/react-router/pull/15870))
+  - When a fetcher action or loader redirects and the same fetcher key is loaded or submitted again before that redirect navigation completes, the redirect no longer marks the new call's fetcher as done, and later navigations no longer reject with `Expected fetcher: <key>`
+  - When a fetcher's loader redirects during `router.revalidate()`/`useRevalidator().revalidate()`, the redirect navigation now completes instead of staying in `loading` forever
+- `react-router` - Stop a navigation interrupted while awaiting `getContext`, so it no longer commits after the newer navigation or leaves `navigation.state` stuck at `"loading"` ([#15718](https://github.com/remix-run/react-router/pull/15718))
+- `react-router` - Fix `<Link mask>` and `navigate(to, { mask })` writing a different URL to the address bar than the link's `href` when using a `basename` or a relative mask ([#15875](https://github.com/remix-run/react-router/pull/15875))
+  - Relative masks resolve from the root, the same way as the `href`, and the `basename` is prepended before the URL is written to history
+  - A same-origin absolute mask URL (i.e. `http://localhost/app/images/1`) is trimmed to its path, search and hash, without the `basename` if it already has one, instead of becoming `/http:/localhost/...`; navigating with a cross-origin mask throws
+  - An object mask (i.e. `{ pathname: "/images/2" }`) no longer inherits the current mask's search and hash in `navigate()`, matching the `href` `<Link>` renders and how `to` resolves
+  - `useLocation().mask` no longer includes the `basename` after a back/forward navigation to a masked history entry
+  - A search- or hash-only mask without a current mask now writes the root URL (i.e. `/app?image=2`), matching the `href` it renders, instead of keeping the current pathname
+- `react-router` - Reload the page when a manifest mismatch target only differs by its hash ([#15840](https://github.com/remix-run/react-router/pull/15840))
+  - Fetcher discovery on a URL with a hash previously assigned `location.href` to the current document, which only moved the fragment and left the old build in place
+- `react-router` - Align `createMemoryHistory().createURL()` with browser and static history URL creation ([#15836](https://github.com/remix-run/react-router/pull/15836))
+  - Treat leading `//` and `\\` as path separators instead of a protocol-relative host, so data routers in memory environments build loader/action request URLs with the expected pathname
+  - Encode trailing spaces at the end of the supplied URL instead of trimming them
+- `react-router` - Remove a route's `loaderData` when its middleware throws after `next()` ([#15865](https://github.com/remix-run/react-router/pull/15865))
+- `react-router` - Use filenames for file fields in `text/plain` form submissions ([#15854](https://github.com/remix-run/react-router/pull/15854))
+- `react-router` - Preserve falsy `location.state` values in `createBrowserHistory()` and `createHashHistory()` ([#15821](https://github.com/remix-run/react-router/pull/15821))
+  - Use nullish coalescing when reading `history.state.usr` so falsy values (`false`, `0`, `""`, `NaN`) are not coerced to `null` across `<BrowserRouter>`, `<HashRouter>`, `createBrowserRouter()`, `createHashRouter()`, and `<HydratedRouter>`
+- `react-router` - Revalidate all selected loaders when the page URL contains a stale `_routes` parameter ([#15849](https://github.com/remix-run/react-router/pull/15849))
+  - Fixes a missing loader result after submitting a form or fetcher following a middleware redirect
+- `react-router` - Fix unmatched navigations crashing when multiple top-level routes have no root layout route ([#15650](https://github.com/remix-run/react-router/pull/15650))
+  - Preserve the synthetic 404 match when synchronizing route elements so unmatched navigations and revalidations reach the default error boundary
+- `react-router` - Skip revalidation after an action throws `data()` with a 4xx/5xx status, matching actions that throw or return a `Response` and exposing the status as `actionStatus` to `shouldRevalidate` ([#15837](https://github.com/remix-run/react-router/pull/15837))
+- `@react-router/dev` - Don't watch files in the `reactRouter` Vite plugin's child compiler during `vite preview` and prerendering, which previously watched the build output and slowed down large prerenders ([#15539](https://github.com/remix-run/react-router/pull/15539))
+- `@react-router/dev` - Pick up edited `.env` values when the Vite dev server restarts, which previously kept the old values because they had already been written to `process.env` ([#15859](https://github.com/remix-run/react-router/pull/15859))
+  - Prerendering now loads the `.env` files for the build's `--mode` only, instead of also filling in values from `.env.production`
+- `@react-router/dev` - Skip type generation during `vite preview` in Framework and RSC Framework modes, and during prerendering in Framework Mode ([#15856](https://github.com/remix-run/react-router/pull/15856))
+- `@react-router/dev` - Avoid broken route chunks when exported function or class declarations are shared by multiple route exports ([#15336](https://github.com/remix-run/react-router/pull/15336))
+- `@react-router/express` - Fix request URL ports behind Express proxies by using the port from `X-Forwarded-Host` when Express trusts the connection. The proxy must include any non-default public port in `X-Forwarded-Host` so that the request URL matches the action origin. ([#15760](https://github.com/remix-run/react-router/pull/15760))
+- `@react-router/fs-routes` - Keep ordinary filenames that end in `_index`, such as `search_index.tsx`, from being treated as index routes ([#15879](https://github.com/remix-run/react-router/pull/15879))
+
+### Unstable Changes
+
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- `react-router` - Reload the document when an RSC server function returns a rerender from a different client version ([#15342](https://github.com/remix-run/react-router/pull/15342))
+- `react-router` - Fix an "Element type is invalid" error in RSC when loader data pushes a client route `Component`, `ErrorBoundary` or `HydrateFallback` past React Flight's row size limit ([#15664](https://github.com/remix-run/react-router/pull/15664))
+- `react-router` - Align RSC Server Function error behavior with route actions ([#15893](https://github.com/remix-run/react-router/pull/15893))
+- `react-router` - Skip rendering an RSC route's server `Component` when the route has a `loader`, has no `clientLoader`, holds an error, and has no entry in `loaderData` ([#15391](https://github.com/remix-run/react-router/pull/15391))
+  - The client renders the applicable error boundary instead, so this avoids a wasted server render and a secondary error passed to `onError`
+- `react-router` - Keep earlier HMR updates and newly discovered routes in RSC Framework Mode when another HMR update arrives before a navigation ([#15895](https://github.com/remix-run/react-router/pull/15895))
+- `react-router` - Fix RSC requests failing with `TypeError: immutable` when middleware returns a Flight response from `fetch()` ([#15729](https://github.com/remix-run/react-router/pull/15729))
+- `react-router` - Don't render the server Component of a route without a `loader` that holds an error in RSC Framework and RSC Data modes, such as when its middleware throws ([#15865](https://github.com/remix-run/react-router/pull/15865))
+  - The route fetches its element on a later navigation that matches it
+- `react-router` - Add `unstable_responseHeaders()` and `unstable_responseStatus()` for setting the response headers and status from RSC server functions, loaders, actions, resource routes, and middleware ([#15729](https://github.com/remix-run/react-router/pull/15729))
+  - Server functions can set cookies without redirecting, and return a 4xx status when a submission fails
+  - Header calls are applied to the response React Router creates for the route, so middleware sees them after `next()`, and `Set-Cookie` headers are always appended
+  - A fresh `Response`, `data()`, or redirect that middleware returns or throws, before or after `next()`, doesn't get the headers unless middleware copies them from the response `next()` returns, while error responses React Router renders do
+  - The status replaces the one React Router would use for the route's response, except for redirects, errors, and responses middleware returns or throws
+  - Headers React Router manages, such as `Content-Type` and `Location`, can't be set, and both APIs throw once the response has been created
+  - `unstable_getRequest()` now also works in RSC resource routes
+- `react-router` - Fix a tab freeze on React 19.3 when a server component throws `redirect()` inside a `<Suspense>` boundary during a client-side navigation in RSC Framework and RSC Data modes ([#15884](https://github.com/remix-run/react-router/pull/15884))
+- `@react-router/dev` - Fix generated route IDs in RSC Framework Mode to match Framework Mode, so `useRouteLoaderData` and `unstable_useRoute` can find routes by ID ([#15593](https://github.com/remix-run/react-router/pull/15593))
+- `@react-router/dev` - Reload the page in RSC Framework Mode when HMR adds or removes a route's `clientLoader`, `clientAction` or `clientMiddleware`, instead of continuing without it ([#15895](https://github.com/remix-run/react-router/pull/15895))
+- `@react-router/serve` - Fix `react-router-serve` exiting at startup for an API-only (`ssr: "unstable_api-only"`) build whose `routeDiscovery` config sets `mode: "lazy"` without a `manifestPath` ([#15841](https://github.com/remix-run/react-router/pull/15841))
+
+**Full Changelog**: [`v8.5.3...v8.5.4`](https://github.com/remix-run/react-router/compare/react-router@8.5.3...react-router@8.5.4)
+
+## v8.5.3
+
+Date: 2026-11-24
+
+### Patch Changes
+
+- `react-router` - Forward all `NavigateOptions` from `<RouterProvider>`'s `navigator.push()` and `navigator.replace()` to `router.navigate()` ([#15781](https://github.com/remix-run/react-router/pull/15781))
+  - Options such as `mask`, `defaultShouldRevalidate`, `flushSync`, and `viewTransition` now reach the router from `<Link>`, `useNavigate()`, and `useSearchParams()` inside descendant `<Routes>` in Data and Framework modes
+- `react-router` - Prevent fetcher action revalidation from completing a navigation with stale route matches while lazy route discovery is pending ([#15731](https://github.com/remix-run/react-router/pull/15731))
+- `react-router` - Fix a circular type error when arrow function route components access `matches` from `Route.ComponentProps` ([#15163](https://github.com/remix-run/react-router/pull/15163))
+  - Use the current route's `loaderData` type directly so TypeScript can resolve `matches` without evaluating the component's own props again
+- `react-router` - Fix `useBlocker` blocking a second time when the destination route updates search params in a mount effect ([#15538](https://github.com/remix-run/react-router/pull/15538))
+- `react-router` - Read `encType` and `formEncType` case-insensitively in `<Form>` and `useSubmit` ([#15776](https://github.com/remix-run/react-router/pull/15776))
+  - Submit `Multipart/Form-Data` as `multipart/form-data`
+- `react-router` - Restore the router location of a masked hash history entry on back and forward navigation ([#15771](https://github.com/remix-run/react-router/pull/15771))
+- `react-router` - Prevent `<HydratedRouter>` from re-rendering the previous route during navigation ([#15823](https://github.com/remix-run/react-router/pull/15823))
+  - Avoid a loop with `<Navigate state={...} replace>` that could exceed Safari's limit on `history.replaceState()` calls
+- `react-router` - Keep the current route's `actionData` while a submission to another route is loading ([#15716](https://github.com/remix-run/react-router/pull/15716))
+- `react-router` - Reject excessively large optional route path combinations in `matchPath`. Each pattern may contain up to 12 optional (`?`) markers. ([#15827](https://github.com/remix-run/react-router/pull/15827))
+- `react-router` - Let the browser handle clicks on links with a `download` attribute ([#15815](https://github.com/remix-run/react-router/pull/15815))
+  - Apply this behavior to `<Link download>` and custom links built with `useLinkClickHandler`
+- `react-router` - Suppress nonce hydration warnings when using `<ServerRouter nonce>` ([#15721](https://github.com/remix-run/react-router/pull/15721))
+  - Cover critical CSS and HTML link descriptors rendered by `<Links>`
+  - Cover developer scripts rendered by the default root error boundary and hydrate fallback
+- `react-router` - Fix blocked back/forward navigations in a memory router landing on the wrong history entry when the requested delta goes past the first or last entry ([#15779](https://github.com/remix-run/react-router/pull/15779))
+- `react-router` - Preserve `caseSensitive` on client routes in Framework Mode and `createRoutesStub()` ([#15808](https://github.com/remix-run/react-router/pull/15808))
+  - Forward `route.caseSensitive` in `createClientRoutes()` so client hydration, client-side navigation, lazy route discovery, and HMR match `createServerRoutes()` and `createStaticHandlerDataRoutes()`
+  - Forward `route.caseSensitive` in `createRoutesStub()`
+- `react-router` - Preserve loader data for the current routes when a background fetcher finishes during a navigation ([#15806](https://github.com/remix-run/react-router/pull/15806))
+  - Keep layout content visible when the navigation reuses that data
+- `react-router` - Discard invalid persisted scroll positions so new positions can be saved when the page is hidden ([#15794](https://github.com/remix-run/react-router/pull/15794))
+- `react-router` - Fix `session.unset()` to remove both regular and flashed values for the given key ([#15811](https://github.com/remix-run/react-router/pull/15811))
+  - Accept flash-only keys in typed sessions
+- `react-router` - Keep `NavLink` inactive in the prerendered Framework SPA fallback and set its active state from the browser URL after hydration ([#15818](https://github.com/remix-run/react-router/pull/15818))
+- `react-router` - Handle leading double slashes in static router `encodeLocation()` ([#15805](https://github.com/remix-run/react-router/pull/15805))
+  - Prevent `TypeError: Invalid URL` during SSR in `<ServerRouter>`, `<StaticRouterProvider>`, and `<StaticRouter>`, including when rendering query-only or hash-only `<NavLink>` destinations on double-slash request URLs
+- `react-router` - Fix unhandled single-fetch stream completion rejections while preserving errors for callers awaiting completion or deferred values ([#15765](https://github.com/remix-run/react-router/pull/15765))
+- `react-router` - Treat session cookies with an invalid payload shape as empty sessions ([#15809](https://github.com/remix-run/react-router/pull/15809))
+  - Pass only nonempty string session IDs to storage adapters
+  - Accept only non-array objects as data for cookie-backed sessions
+- `@react-router/architect` - Preserve binary response bodies and text byte order marks in `sendReactRouterResponse` ([#15814](https://github.com/remix-run/react-router/pull/15814))
+  - Preserve binary bodies even when their content type is absent from `binaryTypes`
+  - Preserve a leading byte order mark in text bodies
+- `@react-router/dev` - Keep the dev server running when a route has an invalid export with `ssr: false` and `prerender` ([#15591](https://github.com/remix-run/react-router/pull/15591))
+  - Report the invalid export as a Vite error
+- `@react-router/dev` - Allow `.server` imports in Vitest tests that run in Node with the default middleware-mode server ([#15563](https://github.com/remix-run/react-router/pull/15563))
+  - Continue checking `.server` imports in Browser Mode and when the test runner's Vite server listens, such as single-project runs with `--ui` or `--api`
+- `@react-router/dev` - Fix a circular type error when arrow function route components access `matches` ([#15163](https://github.com/remix-run/react-router/pull/15163))
+  - Generate the current route's entry in `Matches` with `loaderData` directly to avoid a circular reference to the route module
+- `@react-router/dev` - Allow web workers to import JSX modules, including components that use hooks, during development ([#15635](https://github.com/remix-run/react-router/pull/15635))
+
+### Unstable Changes
+
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- `react-router` - Report RSC loader, action, and middleware errors through `unstable_matchRSCServerRequest`'s `onError` handler ([#15598](https://github.com/remix-run/react-router/pull/15598))
+  - Log request errors with `console.error` by default unless the request was aborted
+  - Report middleware errors that occur after a form action consumes the request body
+  - Avoid duplicate logging when rendering the default error boundary during SSR in RSC Data and RSC Framework modes
+- `react-router` - Avoid false 404s in RSC Framework and RSC Data modes when navigating while eager route discovery is still streaming route definitions ([#15801](https://github.com/remix-run/react-router/pull/15801))
+- `react-router` - Improve handling of invalid requests in RSC Framework and RSC Data modes ([#15828](https://github.com/remix-run/react-router/pull/15828))
+
+**Full Changelog**: [`v8.5.2...v8.5.3`](https://github.com/remix-run/react-router/compare/react-router@8.5.2...react-router@8.5.3)
+
+## v8.5.2
+
+Date: 2026-11-18
+
+### Patch Changes
+
+- `react-router` - Keep navigation metadata consistent after a submission action throws an error ([#15621](https://github.com/remix-run/react-router/pull/15621))
+  - Use the committed history action for loader `dataStrategy` navigation types and loading navigation history actions
+- `react-router` - Cancel the discarded response body for `HEAD` requests, so a resource route streaming a file no longer leaks its file descriptor ([#15634](https://github.com/remix-run/react-router/pull/15634))
+  - Keep observing nested deferred promise rejections after cancelling a data response so they cannot crash the server
+- `react-router` - Preserve streamed `<Suspense>` boundaries during hydration in development ([#15382](https://github.com/remix-run/react-router/pull/15382))
+  - Wrap the critical CSS reset in `React.startTransition` to prevent React 19 from silently discarding the server HTML and rendering the boundary on the client
+- `react-router` - Fix submissions to root form actions containing search parameters or a hash when a `basename` is configured ([#15725](https://github.com/remix-run/react-router/pull/15725))
+- `react-router` - Fix `href()` to throw for `null` required parameters and omit `null` splat parameters without a trailing slash, matching the behavior for `undefined` and the defined types ([#15754](https://github.com/remix-run/react-router/pull/15754))
+- `react-router` - Fix generated `MetaArgs.matches` types to stop at the current route instead of appending an unknown, possibly undefined tail ([#15697](https://github.com/remix-run/react-router/pull/15697))
+- `react-router` - Improve path generation and URL validation across `href()`, `generatePath()`, links, forms, fetchers, and redirects ([#15785](https://github.com/remix-run/react-router/pull/15785))
+- `react-router` - Stop `redirect()`, `redirectDocument()` and `replace()` from setting `status: 302` on the `ResponseInit` passed to them ([#15753](https://github.com/remix-run/react-router/pull/15753))
+  - Later responses created from the same init object no longer get status 302, and a frozen init no longer throws
+- `react-router` - Clear an `<Await>` render error when it receives a new `resolve` value, so the error element no longer stays on screen after navigating to a route whose data renders fine ([#15695](https://github.com/remix-run/react-router/pull/15695))
+- `react-router` - Run `clientMiddleware` during RSC client navigations and preserve it when route components update via HMR ([#15763](https://github.com/remix-run/react-router/pull/15763))
+- `react-router` - Handle `HEAD` resource responses consistently in RSC Framework and RSC Data modes ([#15783](https://github.com/remix-run/react-router/pull/15783))
+- `react-router` - Fix initial rendering of RSC routes with a `clientLoader` and no `HydrateFallback` ([#15763](https://github.com/remix-run/react-router/pull/15763))
+- `react-router` - Fix `<ScrollRestoration>` throwing an uncaught error before hydration when `sessionStorage` is unavailable ([#15566](https://github.com/remix-run/react-router/pull/15566))
+  - The inline restore script already logged the storage error, but its cleanup call accessed `sessionStorage` again and threw (e.g. Chrome with "Block all cookies", sandboxed cross-origin iframes)
+  - The error is still logged with `console.error`; only the second, uncaught throw is removed
+- `react-router` - Fix `useBlocker` leaving behind a stale blocker that keeps blocking navigation after its component is hidden and shown again with `<Activity>`, or after the router is recreated ([#15710](https://github.com/remix-run/react-router/pull/15710))
+- `@react-router/architect` - Fix the request URL when the `Host` header is an IPv6 address (e.g., `[::1]:3333`), which made `new URL()` throw ([#15660](https://github.com/remix-run/react-router/pull/15660))
+- `@react-router/architect` - Fix `sendReactRouterResponse` throwing `TypeError: immutable` when a `fetch()` response sets cookies ([#15714](https://github.com/remix-run/react-router/pull/15714))
+- `@react-router/cloudflare` - Improve handling of invalid sessions in Workers KV session storage ([#15772](https://github.com/remix-run/react-router/pull/15772))
+- `@react-router/dev` - Cache client route chunk analysis using normalized route paths and disable dependency optimization in the child compiler, including explicitly included dependencies ([#15329](https://github.com/remix-run/react-router/pull/15329))
+- `@react-router/dev` - Serialize concurrent type generation to prevent filesystem races between `react-router dev` and `react-router typegen` ([#15293](https://github.com/remix-run/react-router/pull/15293))
+  - Report a timeout with cleanup instructions if the typegen lock cannot be acquired within 30 seconds
+- `@react-router/dev` - Pass route component props to exports declared with export specifiers ([#15544](https://github.com/remix-run/react-router/pull/15544))
+  - Pass props such as `loaderData` and `params` to `default`, `ErrorBoundary`, and `HydrateFallback` exports
+  - Support re-exports such as `export { default } from "./component"` and local aliases such as `export { Page as default }`
+- `@react-router/dev` - Improve handling of prerendered redirect destinations in Framework Mode and unstable RSC Framework Mode ([#15786](https://github.com/remix-run/react-router/pull/15786))
+- `@react-router/dev` - Declare an empty source map for the placeholder chunk of a route export that can't be split, so Rollup no longer warns that `react-router:split-route-modules` dropped the source map ([#15520](https://github.com/remix-run/react-router/pull/15520))
+- `@react-router/dev` - Preserve RSC client middleware when route components update via HMR ([#15763](https://github.com/remix-run/react-router/pull/15763))
+- `@react-router/dev` - Fix RSC Framework Mode builds failing with "Vite RSC assets manifest not found" when using `@vitejs/plugin-rsc` 0.5.36 or later ([#15672](https://github.com/remix-run/react-router/pull/15672))
+  - Preserve client version checks when the client build uses `write: false`
+- `@react-router/dev` - Avoid adding `isbot` to dependencies when `ssr: false` ([#15668](https://github.com/remix-run/react-router/pull/15668))
+- `@react-router/node` - Keep handling errors from a cancelled Node stream until it closes, so a `HEAD` request for a file that fails to open no longer crashes the process ([#15634](https://github.com/remix-run/react-router/pull/15634))
+- `@react-router/node` - Release the reader acquired by `readableStreamToString` when consumption finishes or fails ([#15592](https://github.com/remix-run/react-router/pull/15592))
+  - Allow callers to acquire a reader again afterward
+- `create-react-router` - Allow project scaffolding to complete when `git add` or the initial `git commit` fails ([#15737](https://github.com/remix-run/react-router/pull/15737))
+- `create-react-router` - Derive the generated package name from the project directory basename ([#15698](https://github.com/remix-run/react-router/pull/15698))
+  - Handle absolute paths, trailing separators, and paths entered at the directory prompt
+
+**Full Changelog**: [`v8.5.1...v8.5.2`](https://github.com/remix-run/react-router/compare/react-router@8.5.1...react-router@8.5.2)
 
 ## v8.5.1
 

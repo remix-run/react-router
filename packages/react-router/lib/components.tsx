@@ -76,6 +76,7 @@ import {
   useRoutesImpl,
 } from "./hooks";
 import { FrameworkContext } from "./dom/ssr/components";
+import type { RouteDiscoveryRuntime } from "./dom/ssr/route-discovery";
 import type { ViewTransition } from "./dom/global";
 import { warnOnce } from "./server-runtime/warnings";
 import type { ClientInstrumentation } from "./router/instrumentation";
@@ -695,14 +696,15 @@ export function RouterProvider({
       go: (n) => router.navigate(n),
       push: (to, state, opts) =>
         router.navigate(to, {
-          state,
-          preventScrollReset: opts?.preventScrollReset,
+          ...opts,
+          replace: opts?.replace === false ? false : undefined,
+          state: state !== undefined ? state : opts?.state,
         }),
       replace: (to, state, opts) =>
         router.navigate(to, {
+          ...opts,
           replace: true,
-          state,
-          preventScrollReset: opts?.preventScrollReset,
+          state: state !== undefined ? state : opts?.state,
         }),
     };
   }, [router]);
@@ -770,6 +772,12 @@ export function RouterProvider({
     [state.fetchers],
   );
 
+  // Read this outside of `MemoizedDataRoutes` so `FrameworkContext` updates
+  // (i.e., on every `<HydratedRouter>` location change) don't bypass the memo
+  // and re-render the route tree with stale router state
+  let discoveryRuntime =
+    React.useContext(FrameworkContext)?.routeDiscoveryRuntime;
+
   // The fragment and {null} here are important!  We need them to keep React 18's
   // useId happy when we are server-rendering since we may have a <script> here
   // containing the hydrated server-side staticContext (from StaticRouterProvider).
@@ -797,6 +805,7 @@ export function RouterProvider({
                       state={state}
                       isStatic={false}
                       onError={onError}
+                      discoveryRuntime={discoveryRuntime}
                     />
                   </Router>
                 </ViewTransitionContext.Provider>
@@ -846,12 +855,14 @@ export function DataRoutes({
   state,
   isStatic,
   onError,
+  discoveryRuntime,
 }: {
   routes: DataRouteObject[];
   manifest: RouteManifest;
   state: RouterState;
   isStatic: boolean;
   onError?: ClientOnErrorFunction;
+  discoveryRuntime?: RouteDiscoveryRuntime;
 }): React.ReactElement | null {
   let dataRouterContext = React.useContext(DataRouterContext);
 
@@ -860,8 +871,6 @@ export function DataRoutes({
     "You must render this element inside a <DataRouterContext.Provider> element",
   );
 
-  let discoveryRuntime =
-    React.useContext(FrameworkContext)?.routeDiscoveryRuntime;
   React.useEffect(() => {
     // This effect runs after the initialized route tree commits and its hooks
     // register. Descendants still suspended behind their own boundaries do not
@@ -1478,6 +1487,14 @@ export function Router({
       return null;
     }
 
+    let trailingMask = mask;
+    if (mask && basename !== "/") {
+      let trailingMaskPathname = stripBasename(mask.pathname, basename);
+      if (trailingMaskPathname != null) {
+        trailingMask = { ...mask, pathname: trailingMaskPathname };
+      }
+    }
+
     return {
       location: {
         pathname: trailingPathname,
@@ -1485,7 +1502,7 @@ export function Router({
         hash,
         state,
         key,
-        mask,
+        mask: trailingMask,
       },
       navigationType,
     };
@@ -2135,7 +2152,7 @@ export function renderMatches(
   return _renderMatches(matches);
 }
 
-function useRouteComponentProps() {
+export function useRouteComponentProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2147,15 +2164,6 @@ function useRouteComponentProps() {
 export type RouteComponentProps = ReturnType<typeof useRouteComponentProps>;
 type RouteComponentType = React.ComponentType<RouteComponentProps>;
 
-export function WithComponentProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useRouteComponentProps();
-  return React.cloneElement(children, props);
-}
-
 export function withComponentProps(Component: RouteComponentType) {
   return function WithComponentProps() {
     const props = useRouteComponentProps();
@@ -2163,7 +2171,7 @@ export function withComponentProps(Component: RouteComponentType) {
   };
 }
 
-function useHydrateFallbackProps() {
+export function useHydrateFallbackProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2174,15 +2182,6 @@ function useHydrateFallbackProps() {
 export type HydrateFallbackProps = ReturnType<typeof useHydrateFallbackProps>;
 type HydrateFallbackType = React.ComponentType<HydrateFallbackProps>;
 
-export function WithHydrateFallbackProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useHydrateFallbackProps();
-  return React.cloneElement(children, props);
-}
-
 export function withHydrateFallbackProps(HydrateFallback: HydrateFallbackType) {
   return function WithHydrateFallbackProps() {
     const props = useHydrateFallbackProps();
@@ -2190,7 +2189,7 @@ export function withHydrateFallbackProps(HydrateFallback: HydrateFallbackType) {
   };
 }
 
-function useErrorBoundaryProps() {
+export function useErrorBoundaryProps() {
   return {
     params: useParams(),
     loaderData: useLoaderData(),
@@ -2201,15 +2200,6 @@ function useErrorBoundaryProps() {
 
 export type ErrorBoundaryProps = ReturnType<typeof useErrorBoundaryProps>;
 type ErrorBoundaryType = React.ComponentType<ErrorBoundaryProps>;
-
-export function WithErrorBoundaryProps({
-  children,
-}: {
-  children: React.ReactElement;
-}) {
-  const props = useErrorBoundaryProps();
-  return React.cloneElement(children, props);
-}
 
 export function withErrorBoundaryProps(ErrorBoundary: ErrorBoundaryType) {
   return function WithErrorBoundaryProps() {

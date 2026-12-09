@@ -318,8 +318,15 @@ export {
 export { RSCDefaultRootErrorBoundary as UNSAFE_RSCDefaultRootErrorBoundary } from "./lib/rsc/errorBoundaries";
 
 // Re-export of RSC types
-import type { getRequest, matchRSCServerRequest } from "./lib/rsc/server.rsc";
+import type {
+  getRequest,
+  matchRSCServerRequest,
+  responseHeaders,
+  responseStatus,
+} from "./lib/rsc/server.rsc";
 export declare const unstable_getRequest: typeof getRequest;
+export declare const unstable_responseHeaders: typeof responseHeaders;
+export declare const unstable_responseStatus: typeof responseStatus;
 export declare const unstable_matchRSCServerRequest: typeof matchRSCServerRequest;
 
 export type {
@@ -383,11 +390,8 @@ export {
 /** @internal */
 export {
   hydrationRouteProperties as UNSAFE_hydrationRouteProperties,
-  WithComponentProps as UNSAFE_WithComponentProps,
   withComponentProps as UNSAFE_withComponentProps,
-  WithHydrateFallbackProps as UNSAFE_WithHydrateFallbackProps,
   withHydrateFallbackProps as UNSAFE_withHydrateFallbackProps,
-  WithErrorBoundaryProps as UNSAFE_WithErrorBoundaryProps,
   withErrorBoundaryProps as UNSAFE_withErrorBoundaryProps,
 } from "./lib/components";
 
