@@ -1,5 +1,5 @@
 import * as React from "react";
-import { RSCRouterContext } from "../context";
+import { RSCErrorAlreadyReportedContext, RSCRouterContext } from "../context";
 import { FrameworkContext } from "../dom/ssr/components";
 import type { FrameworkContextObject } from "../dom/ssr/entry";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
@@ -10,17 +10,22 @@ import { shouldHydrateRouteLoader } from "../dom/ssr/routes";
 import type { RSCPayload } from "./server.rsc";
 import { createRSCRouteModules } from "./route-modules";
 import { isRouteErrorResponse, type DataRouteObject } from "../router/utils";
-import { hasInvalidProtocol } from "../router/router";
+import {
+  createDataRouteMatcher,
+  hasInvalidProtocol,
+  type StaticHandlerContext,
+} from "../router/router";
 import {
   decodeRedirectErrorDigest,
   decodeRouteErrorResponseDigest,
 } from "../errors";
-import { escapeHtml } from "../dom/ssr/markup";
+import { escapeAttribute } from "../dom/ssr/markup";
 
 const defaultManifestPath = "/__manifest";
 
 type DecodedPayload = Promise<RSCPayload> & {
   _deepestRenderedBoundaryId?: string | null;
+  _isErrorRender?: boolean;
   formState: Promise<any>;
 };
 
@@ -278,7 +283,7 @@ export async function routeRSCServerRequest({
 
           controller.enqueue(
             new TextEncoder().encode(
-              `<meta http-equiv="refresh" content="0;url=${escapeHtml(renderRedirect.location)}"/>`,
+              `<meta http-equiv="refresh" content="0;url=${escapeAttribute(renderRedirect.location)}"/>`,
             ),
           );
         }
@@ -349,6 +354,7 @@ export async function routeRSCServerRequest({
           );
 
           return Object.defineProperties(payloadPromise, {
+            _isErrorRender: { value: true },
             _deepestRenderedBoundaryId: {
               get() {
                 return deepestRenderedBoundaryId;
@@ -424,7 +430,7 @@ export async function routeRSCServerRequest({
 
             controller.enqueue(
               new TextEncoder().encode(
-                `<meta http-equiv="refresh" content="0;url=${escapeHtml(retryRedirect.location)}"/>`,
+                `<meta http-equiv="refresh" content="0;url=${escapeAttribute(retryRedirect.location)}"/>`,
               ),
             );
           }
@@ -560,7 +566,28 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     }
   }
 
-  const context = {
+  const routes = payload.matches.reduceRight((previous, match) => {
+    const route: DataRouteObject = {
+      id: match.id,
+      action: match.hasAction || !!match.clientAction,
+      element: match.element,
+      errorElement: match.errorElement,
+      handle: match.handle,
+      hydrateFallbackElement: match.hydrateFallbackElement,
+      index: match.index,
+      loader: match.hasLoader || !!match.clientLoader,
+      path: match.path,
+      shouldRevalidate: match.shouldRevalidate,
+    };
+    if (previous.length > 0) {
+      route.children = previous;
+    }
+    return [route];
+  }, [] as DataRouteObject[]);
+  const dataRouteMatcher = createDataRouteMatcher({}, payload.basename || "/");
+  dataRouteMatcher.update(routes);
+
+  const context: StaticHandlerContext = {
     get _deepestRenderedBoundaryId() {
       return decoded._deepestRenderedBoundaryId ?? null;
     },
@@ -575,6 +602,7 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     loaderHeaders: {},
     location: payload.location,
     statusCode: 200,
+    _match: (locationArg) => dataRouteMatcher.match(locationArg),
     matches: payload.matches.map((match) => ({
       params: match.params,
       pathname: match.pathname,
@@ -591,27 +619,7 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     })),
   };
 
-  const router = createStaticRouter(
-    payload.matches.reduceRight((previous, match) => {
-      const route: DataRouteObject = {
-        id: match.id,
-        action: match.hasAction || !!match.clientAction,
-        element: match.element,
-        errorElement: match.errorElement,
-        handle: match.handle,
-        hydrateFallbackElement: match.hydrateFallbackElement,
-        index: match.index,
-        loader: match.hasLoader || !!match.clientLoader,
-        path: match.path,
-        shouldRevalidate: match.shouldRevalidate,
-      };
-      if (previous.length > 0) {
-        route.children = previous;
-      }
-      return [route];
-    }, [] as DataRouteObject[]),
-    context,
-  );
+  const router = createStaticRouter(routes, context);
 
   const frameworkContext: FrameworkContextObject = {
     future: {},
@@ -643,11 +651,16 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     <RSCRouterContext.Provider value={true}>
       <RSCRouterGlobalErrorBoundary location={payload.location}>
         <FrameworkContext.Provider value={frameworkContext}>
-          <StaticRouterProvider
-            context={context}
-            router={router}
-            hydrate={false}
-          />
+          {/* Initial route errors are handled by matchRSCServerRequest. */}
+          <RSCErrorAlreadyReportedContext.Provider
+            value={payload.errors != null && !decoded._isErrorRender}
+          >
+            <StaticRouterProvider
+              context={context}
+              router={router}
+              hydrate={false}
+            />
+          </RSCErrorAlreadyReportedContext.Provider>
         </FrameworkContext.Provider>
       </RSCRouterGlobalErrorBoundary>
     </RSCRouterContext.Provider>

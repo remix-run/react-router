@@ -345,12 +345,89 @@ describe("express createRemixRequest", () => {
     expect(remixRequest.url).toBe("http://example.com:8443/foo/bar");
   });
 
+  it.each([
+    ["loopback", "http://example.com/foo/bar"],
+    ["linklocal", "http://localhost:3000/foo/bar"],
+  ])(
+    "selects the host and port with trust proxy set to %s",
+    async (trust, url) => {
+      let app = express();
+      app.set("trust proxy", trust);
+      app.use((req, res) => {
+        res.send(createRemixRequest(req, res).url);
+      });
+
+      let response = await supertest(app)
+        .get("/foo/bar")
+        .set("Host", "localhost:3000")
+        .set("X-Forwarded-Host", "example.com");
+
+      expect(response.text).toBe(url);
+    },
+  );
+
+  it.each(["[::1]", "[fd00:1234::1]"])(
+    "reads the port after the IPv6 host %s",
+    async (hostname) => {
+      let expressRequest = createRequest({
+        url: "/foo/bar",
+        method: "GET",
+        protocol: "http",
+        hostname,
+        headers: {
+          Host: `${hostname}:3000`,
+        },
+      });
+      let expressResponse = createResponse();
+
+      let remixRequest = createRemixRequest(expressRequest, expressResponse);
+
+      expect(remixRequest.url).toBe(`http://${hostname}:3000/foo/bar`);
+    },
+  );
+
+  it("reads the x-forwarded-host port after an IPv6 host when trust proxy is enabled", async () => {
+    let app = express();
+    app.set("trust proxy", true);
+    let expressRequest = createRequest({
+      app,
+      url: "/foo/bar",
+      method: "GET",
+      protocol: "http",
+      hostname: "[fd00:1234::1]",
+      headers: {
+        Host: "localhost:3000",
+        "x-forwarded-host": "[fd00:1234::1]:8443",
+      },
+    });
+    let expressResponse = createResponse();
+
+    let remixRequest = createRemixRequest(expressRequest, expressResponse);
+
+    expect(remixRequest.url).toBe("http://[fd00:1234::1]:8443/foo/bar");
+  });
+
+  it("does not take the port from a later forwarded host", async () => {
+    let app = express();
+    app.set("trust proxy", true);
+    app.use((req, res) => {
+      res.send(createRemixRequest(req, res).url);
+    });
+
+    let response = await supertest(app)
+      .get("/foo/bar")
+      .set("Host", "localhost")
+      .set("X-Forwarded-Host", "[::1], proxy.example:8443");
+
+    expect(response.text).toBe("http://[::1]/foo/bar");
+  });
+
   it("ignores invalid characters in host values", async () => {
     let expressRequest = createRequest({
       url: "/foo/bar",
       method: "GET",
       protocol: "http",
-      hostname: "localhost/invalid",
+      hostname: "custom.example/invalid",
       headers: {
         Host: "localhost:3000",
       },
@@ -359,7 +436,7 @@ describe("express createRemixRequest", () => {
 
     let remixRequest = createRemixRequest(expressRequest, expressResponse);
 
-    expect(remixRequest.url).toBe("http://localhost:3000/foo/bar");
+    expect(remixRequest.url).toBe("http://custom.example:3000/foo/bar");
   });
 
   it("falls back for invalid host values", async () => {
@@ -369,7 +446,7 @@ describe("express createRemixRequest", () => {
       protocol: "http",
       hostname: "/invalid",
       headers: {
-        Host: "localhost:3000",
+        Host: "example.com:3000",
       },
     });
     let expressResponse = createResponse();

@@ -48,7 +48,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   );
 }
 
-function runFixtureProcess(fixtureName: string) {
+function runFixtureProcess(
+  fixtureName: string,
+  nodeArgs: string[] = [],
+  fixtureArgs: string[] = [],
+) {
   let fixture = path.join(
     path.dirname(fileURLToPath(import.meta.url)),
     "fixtures",
@@ -56,7 +60,13 @@ function runFixtureProcess(fixtureName: string) {
   );
   let result = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", "--no-warnings", fixture],
+    [
+      "--experimental-strip-types",
+      "--no-warnings",
+      ...nodeArgs,
+      fixture,
+      ...fixtureArgs,
+    ],
     { encoding: "utf8", timeout: 5_000 },
   );
 
@@ -140,9 +150,41 @@ describe("writeReadableStreamToWritable", () => {
       survivedProcess,
     );
   });
+
+  it("does not retain each chunk while waiting for the next one", () => {
+    expect(
+      runFixtureProcess("stream-race-memory.ts", ["--expose-gc"], ["readable"]),
+    ).toEqual(survivedProcess);
+  });
+
+  it("does not crash when a producer closes the writable and rejects synchronously", () => {
+    expect(
+      runFixtureProcess(
+        "stream-synchronous-producer-error.ts",
+        ["--unhandled-rejections=strict"],
+        ["readable"],
+      ),
+    ).toEqual(survivedProcess);
+  });
 });
 
 describe("writeAsyncIterableToWritable", () => {
+  it("does not retain each chunk while waiting for the next one", () => {
+    expect(
+      runFixtureProcess("stream-race-memory.ts", ["--expose-gc"], ["iterable"]),
+    ).toEqual(survivedProcess);
+  });
+
+  it("does not crash when a producer closes the writable and rejects synchronously", () => {
+    expect(
+      runFixtureProcess(
+        "stream-synchronous-producer-error.ts",
+        ["--unhandled-rejections=strict"],
+        ["iterable"],
+      ),
+    ).toEqual(survivedProcess);
+  });
+
   it("respects writable backpressure", async () => {
     let highWaterMark = 16;
     let chunkSize = 8;
@@ -183,6 +225,14 @@ describe("writeAsyncIterableToWritable", () => {
 
     await expect(withTimeout(writePromise, 100)).rejects.toThrow(
       "Writable closed before stream finished",
+    );
+  });
+});
+
+describe("createReadableStreamFromReadable", () => {
+  it("does not crash when cancelling a file that fails to open", () => {
+    expect(runFixtureProcess("stream-cancelled-missing-file.ts")).toEqual(
+      survivedProcess,
     );
   });
 });

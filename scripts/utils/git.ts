@@ -57,6 +57,8 @@ export function tagExists(tag: string): boolean {
 /**
  * Gets the git SHA of the commit that introduced a file (the add commit),
  * so subsequent edits don't steal credit from the PR that introduced it.
+ * Follows renames (i.e. `patch.foo.md` -> `unstable.foo.md`) so a rename
+ * doesn't steal credit either.
  * Falls back to HEAD if the file has no git history (e.g., untracked or newly staged).
  */
 export function getFileSha(filePath: string): string {
@@ -65,6 +67,7 @@ export function getFileSha(filePath: string): string {
     let sha = execGit([
       "log",
       "-1",
+      "--follow",
       "--diff-filter=A",
       "--format=%H",
       "--",
