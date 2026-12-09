@@ -17,6 +17,7 @@ import {
   isMutationMethod,
   isResponse,
   isRedirectResponse,
+  isRedirectStatusCode,
   type StaticHandler,
   type StaticHandlerContext,
 } from "../router/router";
@@ -62,13 +63,15 @@ import {
 import type {
   Await as AwaitType,
   Outlet as OutletType,
-  WithComponentProps as WithComponentPropsType,
-  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
-  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
   RouteComponentProps,
   ErrorBoundaryProps,
   HydrateFallbackProps,
 } from "../components";
+import type {
+  WithComponentProps as WithComponentPropsType,
+  WithErrorBoundaryProps as WithErrorBoundaryPropsType,
+  WithHydrateFallbackProps as WithHydrateFallbackPropsType,
+} from "./with-props";
 
 import {
   createRedirectErrorDigest,
@@ -84,10 +87,79 @@ const WithErrorBoundaryProps: typeof WithErrorBoundaryPropsType =
 const WithHydrateFallbackProps: typeof WithHydrateFallbackPropsType =
   UNSAFE_WithHydrateFallbackProps;
 
+// Headers React Router manages on RSC responses. Letting apps set these could
+// break the protocol (e.g. a stale Content-Length truncates the HTML document).
+const RESERVED_RESPONSE_HEADERS = new Set([
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "location",
+  "react-router-resource",
+  "transfer-encoding",
+]);
+
+type HeaderOperation =
+  | { type: "set" | "append"; name: string; value: string }
+  | { type: "delete"; name: string };
+
+class ResponseHeaders extends Headers {
+  locked = false;
+  operations: HeaderOperation[] = [];
+
+  append(name: string, value: string) {
+    this.assertWritable(name);
+    super.append(name, value);
+    this.record({ type: "append", name, value });
+  }
+
+  set(name: string, value: string) {
+    this.assertWritable(name);
+    super.set(name, value);
+    this.record({ type: "set", name, value });
+  }
+
+  delete(name: string) {
+    this.assertWritable(name);
+    super.delete(name);
+    this.record({ type: "delete", name });
+  }
+
+  private record(operation: HeaderOperation) {
+    // Cookies are applied from the final Set-Cookie values instead
+    if (operation.name.toLowerCase() !== "set-cookie") {
+      this.operations.push(operation);
+    }
+  }
+
+  private assertWritable(name: string) {
+    if (this.locked) {
+      throw new Error(responseCreatedMessage);
+    }
+    let lowerName = name.toLowerCase();
+    if (
+      RESERVED_RESPONSE_HEADERS.has(lowerName) ||
+      lowerName.startsWith("x-remix-")
+    ) {
+      throw new Error(
+        `The "${name}" header is managed by React Router and can't be set ` +
+          "with unstable_responseHeaders().",
+      );
+    }
+  }
+}
+
+const responseCreatedMessage =
+  "The response headers and status can't be changed after the response has " +
+  "been created. Call unstable_responseHeaders() and " +
+  "unstable_responseStatus() in a server function, loader, action, or " +
+  "middleware (before calling next()), not while rendering server components.";
+
 type ServerContext = {
+  headers: ResponseHeaders;
   redirect?: Response;
   request: Request;
   runningAction: boolean;
+  status?: number;
 };
 
 const globalVar = (typeof globalThis !== "undefined" ? globalThis : global) as {
@@ -105,6 +177,161 @@ export function getRequest() {
       "getRequest must be called from within a React Server render context",
     );
   return ctx.request;
+}
+
+/**
+ * Returns the outgoing response headers for the current request. Use it to
+ * set headers, such as `Set-Cookie`, from server functions, loaders, actions,
+ * resource routes, and middleware (before calling `next()`). It doesn't
+ * contain the incoming request headers. Use `unstable_getRequest()` for those.
+ *
+ * `set`, `append`, and `delete` calls are applied in order, on top of its
+ * other headers, to the response React Router creates for the route, so
+ * middleware sees them on the response from `next()`, and its changes stay
+ * on that response when it returns it. A fresh `Response`, `data()`, or
+ * redirect that middleware returns or throws, before or after `next()`, keeps
+ * its own headers and status and doesn't get them, unless middleware copies
+ * them from the response `next()` returns. Error responses React Router
+ * renders get them, with the error's status: for a thrown `Error`, or for a
+ * non-redirect `Response` or `data()` thrown on a UI route, which renders the
+ * route's `ErrorBoundary`. `Set-Cookie` headers are always appended, so `set`
+ * and `delete` on `Set-Cookie` only affect the cookies set through
+ * `unstable_responseHeaders()`.
+ *
+ * Headers React Router manages, such as `Content-Type`, `Content-Length`, and
+ * `Location`, can't be set. Writes throw once the response has been created,
+ * which includes while server components render.
+ *
+ * @example
+ * "use server";
+ * import { unstable_responseHeaders } from "react-router";
+ * import { themeCookie } from "./cookies.server";
+ *
+ * export async function setTheme(formData: FormData) {
+ *   let theme = String(formData.get("theme"));
+ *   unstable_responseHeaders().append(
+ *     "Set-Cookie",
+ *     await themeCookie.serialize(theme),
+ *   );
+ * }
+ *
+ * @name unstable_responseHeaders
+ * @public
+ * @category RSC
+ * @mode data
+ * @mode framework
+ * @returns The outgoing response {@link Headers} for the current request.
+ */
+export function responseHeaders(): Headers {
+  return getWritableContext("unstable_responseHeaders()").headers;
+}
+
+/**
+ * Sets the status of the response for the current request. Use it from server
+ * functions, loaders, actions, resource routes, and middleware (before calling
+ * `next()`), for example to return a 4xx status when a form submission fails
+ * validation.
+ *
+ * The status replaces the one React Router would use for the route's
+ * response. It doesn't apply to redirects, to errors (when a loader, action, or
+ * middleware throws, the error's status is used), or to a `Response` that
+ * middleware returns or throws, which keeps its own status. Use `redirect()` to
+ * redirect.
+ *
+ * Throws once the response has been created, which includes while server
+ * components render.
+ *
+ * @example
+ * "use server";
+ * import { unstable_responseStatus } from "react-router";
+ *
+ * export async function subscribe(formData: FormData) {
+ *   if (!formData.get("email")) {
+ *     unstable_responseStatus(400);
+ *     return { error: "Email is required" };
+ *   }
+ *   // ...
+ * }
+ *
+ * @name unstable_responseStatus
+ * @public
+ * @category RSC
+ * @mode data
+ * @mode framework
+ * @param status The HTTP status code, from 200 to 599 excluding redirects and
+ * statuses without a body (204, 205).
+ */
+export function responseStatus(status: number): void {
+  let ctx = getWritableContext("unstable_responseStatus()");
+  if (
+    !Number.isInteger(status) ||
+    status < 200 ||
+    status > 599 ||
+    (status >= 300 && status < 400) ||
+    // React Router always sends a body, which these statuses can't have
+    status === 204 ||
+    status === 205
+  ) {
+    throw new Error(
+      `Invalid status ${status} passed to unstable_responseStatus(). Use a ` +
+        "status from 200 to 599, except 204, 205, and 3xx statuses. Use " +
+        "redirect() for redirects.",
+    );
+  }
+  ctx.status = status;
+}
+
+function getWritableContext(name: string) {
+  const ctx = ServerStorage.getStore();
+
+  if (!ctx)
+    throw new Error(
+      `${name} must be called from within a React Server render context`,
+    );
+  // The storage is shared through `globalThis`, so the request may be handled
+  // by another copy of React Router that doesn't support this API
+  if (!ctx.headers)
+    throw new Error(
+      `${name} isn't supported by the copy of React Router handling this ` +
+        "request. Make sure only one copy of react-router is installed.",
+    );
+  if (ctx.headers.locked) throw new Error(responseCreatedMessage);
+  return ctx;
+}
+
+// Applies the status to a resource route's response, unless it is a redirect
+function applyContextStatus(ctx: ServerContext, response: Response) {
+  if (
+    ctx.status === undefined ||
+    ctx.status === response.status ||
+    isRedirectStatusCode(response.status)
+  ) {
+    return response;
+  }
+  return new Response(response.body, {
+    status: ctx.status,
+    headers: response.headers,
+  });
+}
+
+// Applies the staged headers to a response React Router created for the
+// route. Responses middleware returns or throws don't get them. Writes throw
+// from then on.
+function applyContextHeaders(ctx: ServerContext, response: Response) {
+  ctx.headers.locked = true;
+  for (let cookie of ctx.headers.getSetCookie()) {
+    response.headers.append("Set-Cookie", cookie);
+  }
+  for (let operation of ctx.headers.operations) {
+    if (operation.type === "delete") {
+      response.headers.delete(operation.name);
+    } else if (operation.type === "append") {
+      response.headers.append(operation.name, operation.value);
+    } else {
+      response.headers.set(operation.name, operation.value);
+    }
+  }
+  return response;
 }
 
 export const redirect: typeof baseRedirect = (...args) => {
@@ -238,7 +465,14 @@ export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
   clientMiddleware?: MiddlewareFunction<any>[];
-  element?: React.ReactElement | false;
+  element?: React.ReactElement | false | null;
+  /**
+   * Set when the server skipped this route's server Component because the
+   * route holds an error (`element` is `null`).  The client keeps the route's
+   * `loaderData` missing so it fetches the element on a later navigation.
+   * @private
+   */
+  _elementSkipped?: true;
   errorElement?: React.ReactElement;
   handle?: any;
   hasAction: boolean;
@@ -405,7 +639,8 @@ export type RouteDiscovery =
  * @param opts.clientVersion A version derived from the client build output used
  * to detect stale clients during lazy route discovery.
  * @param opts.onError An optional error handler that will be called with any
- * errors that occur during the request processing.
+ * errors that occur during the request processing. Defaults to logging errors
+ * with `console.error` unless the request was aborted.
  * @param opts.request The [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
  * to match against.
  * @param opts.requestContext An instance of {@link RouterContextProvider}
@@ -466,6 +701,15 @@ export async function matchRSCServerRequest({
 
   let url = new URL(request.url);
 
+  onError ??= (error: unknown) => {
+    if (!request.signal.aborted) {
+      console.error(
+        // @ts-expect-error This is "private" from users but intended for internal use
+        isRouteErrorResponse(error) && error.error ? error.error : error,
+      );
+    }
+  };
+
   basename = basename || "/";
   let normalizedPath = url.pathname;
   if (url.pathname.endsWith("/_.rsc")) {
@@ -524,6 +768,11 @@ export async function matchRSCServerRequest({
     await Promise.all(matches.map((m) => explodeLazyRoute(m.route)));
   }
 
+  const ctx: ServerContext = {
+    headers: new ResponseHeaders(),
+    request: routerRequest,
+    runningAction: false,
+  };
   const leafMatch = matches?.[matches.length - 1];
   if (
     !isDataRequest &&
@@ -531,17 +780,23 @@ export async function matchRSCServerRequest({
     !leafMatch.route.Component &&
     !leafMatch.route.ErrorBoundary
   ) {
-    let response = await generateResourceResponse(
-      routerRequest,
-      staticHandler,
-      leafMatch.route.id,
-      requestContext,
-      onError,
+    let response = await ServerStorage.run(ctx, () =>
+      generateResourceResponse(
+        ctx,
+        routerRequest,
+        staticHandler,
+        leafMatch.route.id,
+        requestContext,
+        onError,
+      ),
     );
+    // Middleware can return its own response without React Router creating one
+    ctx.headers.locked = true;
     return normalizeResourceResponse(request, response);
   }
 
   let response = await generateRenderResponse(
+    ctx,
     routerRequest,
     staticHandler,
     basename,
@@ -558,9 +813,17 @@ export async function matchRSCServerRequest({
     routeDiscovery,
     clientVersion,
   );
+  // Middleware can return its own response without React Router creating one
+  ctx.headers.locked = true;
   // The front end uses this to know whether a 4xx/5xx status came from app code
-  // or never reached the origin server
-  response.headers.set("X-Remix-Response", "yes");
+  // or never reached the origin server. Middleware can return a `fetch()`
+  // response, whose headers are immutable, so that one is copied.
+  try {
+    response.headers.set("X-Remix-Response", "yes");
+  } catch {
+    response = new Response(response.body, response);
+    response.headers.set("X-Remix-Response", "yes");
+  }
   return normalizeResourceResponse(request, response);
 }
 
@@ -821,6 +1084,7 @@ async function processServerAction(
 }
 
 async function generateResourceResponse(
+  ctx: ServerContext,
   request: Request,
   staticHandler: StaticHandler,
   routeId: string,
@@ -834,7 +1098,10 @@ async function generateResourceResponse(
       async generateMiddlewareResponse(queryRoute) {
         try {
           let response = await queryRoute(request);
-          return tagResourceResponse(response);
+          return applyContextHeaders(
+            ctx,
+            applyContextStatus(ctx, tagResourceResponse(response)),
+          );
         } catch (error) {
           return generateErrorResponse(error);
         }
@@ -864,7 +1131,8 @@ async function generateResourceResponse(
       response = new Response("Internal Server Error", { status: 500 });
     }
 
-    return tagResourceResponse(response);
+    // The error's status wins over `unstable_responseStatus()`
+    return applyContextHeaders(ctx, tagResourceResponse(response));
   }
 }
 
@@ -879,6 +1147,7 @@ function tagResourceResponse(response: Response) {
 }
 
 async function generateRenderResponse(
+  ctx: ServerContext,
   request: Request,
   staticHandler: StaticHandler,
   basename: string | undefined,
@@ -901,10 +1170,19 @@ async function generateRenderResponse(
   routeDiscovery: RouteDiscovery | undefined,
   clientVersion: string | undefined,
 ): Promise<Response> {
+  if (isMutationMethod(request.method)) {
+    try {
+      throwIfPotentialCSRFAttack(request, allowedActionOrigins);
+    } catch (error) {
+      onError?.(error);
+      // Pass the rejection through SSR without rendering application code.
+      return tagResourceResponse(new Response("Bad Request", { status: 400 }));
+    }
+  }
+
   // If this is a RR submission, we just want the `actionData` but don't want
   // to call any loaders or render any components back in the response - that
   // will happen in the subsequent revalidation request
-  let statusCode = 200;
   let url = new URL(request.url);
   let isSubmission = isMutationMethod(request.method);
   let routeIdsToLoad =
@@ -913,10 +1191,18 @@ async function generateRenderResponse(
       : null;
 
   let actionResult: Promise<unknown> | undefined;
-  const ctx: ServerContext = {
-    request,
-    runningAction: false,
+  let handledSubmission = false;
+  // Server components render after the response is created, so
+  // `unstable_responseHeaders()` can't affect it from there
+  let encodeResponse = generateResponse;
+  generateResponse = (match, options) => {
+    ctx.headers.locked = true;
+    return encodeResponse(match, options);
   };
+  // React Router's responses for the route get the staged headers, including
+  // the error responses it renders
+  let generateRouteResponse: typeof generateResponse = (match, options) =>
+    applyContextHeaders(ctx, generateResponse(match, options));
 
   const result = await ServerStorage.run(ctx, () =>
     staticHandler.query(request, {
@@ -927,72 +1213,61 @@ async function generateRenderResponse(
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
       normalizePath: (r) => getNormalizedPath(r),
-      async generateMiddlewareResponse(query) {
+      async generateMiddlewareResponse(query, { isErrorRender } = {}) {
         // If this is an RSC server action, process that and then call query as a
         // revalidation.  If this is a RR Form/Fetcher submission,
         // `processServerAction` will fall through as a no-op and we'll pass the
         // POST `request` to `query` and process our action there.
         let formState: ReactFormState | undefined;
         let skipRevalidation = false;
-        let potentialCSRFAttackError: unknown | undefined;
-        if (isMutationMethod(request.method)) {
-          try {
-            throwIfPotentialCSRFAttack(request, allowedActionOrigins);
-          } catch (error) {
-            onError?.(error);
-            potentialCSRFAttackError = error;
-            request = new Request(request.url, {
-              method: "GET",
-              headers: request.headers,
-              signal: request.signal,
-            });
+        // Error renders don't reach the route handlers, so there's no
+        // submission to process. Middleware that doesn't await `next()` can
+        // reach the handlers twice, so process the submission at most once.
+        if (isSubmission && !isErrorRender && !handledSubmission) {
+          handledSubmission = true;
+          ctx.runningAction = true;
+          let result = await processServerAction(
+            request,
+            basename,
+            decodeReply,
+            loadServerAction,
+            decodeAction,
+            decodeFormState,
+            onError,
+            temporaryReferences,
+          ).finally(() => {
+            ctx.runningAction = false;
+          });
+
+          if (isResponse(result)) {
+            return generateRedirectResponse(
+              result,
+              actionResult,
+              basename,
+              isDataRequest,
+              generateRouteResponse,
+              temporaryReferences,
+              result === ctx.redirect
+                ? undefined
+                : (ctx.redirect as unknown as Response)?.headers,
+            );
           }
 
-          if (!potentialCSRFAttackError) {
-            ctx.runningAction = true;
-            let result = await processServerAction(
-              request,
+          skipRevalidation = result?.skipRevalidation ?? false;
+          actionResult = result?.actionResult;
+          formState = result?.formState;
+          request = result?.revalidationRequest ?? request;
+
+          if (ctx.redirect) {
+            return generateRedirectResponse(
+              ctx.redirect,
+              actionResult,
               basename,
-              decodeReply,
-              loadServerAction,
-              decodeAction,
-              decodeFormState,
-              onError,
+              isDataRequest,
+              generateRouteResponse,
               temporaryReferences,
-            ).finally(() => {
-              ctx.runningAction = false;
-            });
-
-            if (isResponse(result)) {
-              return generateRedirectResponse(
-                result,
-                actionResult,
-                basename,
-                isDataRequest,
-                generateResponse,
-                temporaryReferences,
-                result === ctx.redirect
-                  ? undefined
-                  : (ctx.redirect as unknown as Response)?.headers,
-              );
-            }
-
-            skipRevalidation = result?.skipRevalidation ?? false;
-            actionResult = result?.actionResult;
-            formState = result?.formState;
-            request = result?.revalidationRequest ?? request;
-
-            if (ctx.redirect) {
-              return generateRedirectResponse(
-                ctx.redirect,
-                actionResult,
-                basename,
-                isDataRequest,
-                generateResponse,
-                temporaryReferences,
-                undefined,
-              );
-            }
+              undefined,
+            );
           }
         }
 
@@ -1007,24 +1282,30 @@ async function generateRenderResponse(
             actionResult,
             basename,
             isDataRequest,
-            generateResponse,
+            generateRouteResponse,
             temporaryReferences,
             ctx.redirect?.headers,
           );
         }
 
-        if (potentialCSRFAttackError) {
-          staticContext.errors ??= {};
-          staticContext.errors[staticContext.matches[0].route.id] =
-            potentialCSRFAttackError;
-          staticContext.statusCode = 400;
+        if (staticContext.errors) {
+          Object.values(staticContext.errors).forEach((error) => {
+            // @ts-expect-error This is "private" from users but intended for internal use
+            if (!isRouteErrorResponse(error) || error.error) {
+              onError?.(error);
+            }
+          });
         }
 
         return generateStaticContextResponse(
           staticHandler,
           basename,
-          generateResponse,
-          statusCode,
+          generateRouteResponse,
+          // The error's status wins over `unstable_responseStatus()`, as it
+          // does in Framework Mode
+          staticContext.errors
+            ? staticContext.statusCode
+            : (ctx.status ?? staticContext.statusCode),
           routeIdsToLoad,
           isDataRequest,
           isSubmission,
@@ -1150,8 +1431,6 @@ async function generateStaticContextResponse(
   routeDiscovery: RouteDiscovery | undefined,
   clientVersion: string | undefined,
 ): Promise<Response> {
-  statusCode = staticContext.statusCode ?? statusCode;
-
   if (staticContext.errors) {
     staticContext.errors = Object.fromEntries(
       Object.entries(staticContext.errors).map(([key, error]) => [
@@ -1346,22 +1625,40 @@ async function getRSCRouteMatch({
   const actionData = staticContext.actionData?.[route.id];
   const params = match.params;
   // TODO: DRY this up once it's fully fleshed out
-  let element: React.ReactElement | undefined = undefined;
+  let element: React.ReactElement | null | undefined = undefined;
+  let elementSkipped = false;
   let shouldLoadRoute = !routeIdsToLoad || routeIdsToLoad.includes(route.id);
   // Only bother rendering Server Components for routes that we're surfacing,
   // so nothing at/below an error boundary and prune routes if included in
   // `routeIdsToLoad`.  This is specifically important when a middleware
   // or loader throws and we don't have any `loaderData` to pass through as
   // props leading to render-time errors of the server component
-  if (Component && shouldLoadRoute) {
+  if (
+    Component &&
+    shouldLoadRoute &&
+    !isClientReference(Component) &&
+    route.clientLoader == null &&
+    staticContext.errors != null &&
+    route.id in staticContext.errors &&
+    !(route.id in staticContext.loaderData)
+  ) {
+    // A route that holds an error but has no `loaderData` entry (its loader or
+    // middleware threw, or it caught a descendant's error) shows the applicable
+    // error boundary, so skip rendering its server Component.  The client keeps
+    // the route's `loaderData` missing so it fetches its element on a later
+    // navigation that matches it.  Routes with a `clientLoader` keep their
+    // element since it may recover from the error, and client Components don't
+    // render here.  `null` instead of `undefined` avoids the missing element
+    // warning for a leaf route initialized from this payload.
+    element = null;
+    elementSkipped = true;
+  } else if (Component && shouldLoadRoute) {
     element = !isBelowErrorBoundary
       ? React.createElement(
           Layout,
           null,
           isClientReference(Component)
-            ? React.createElement(WithComponentProps, {
-                children: React.createElement(Component),
-              })
+            ? React.createElement(WithComponentProps, { Component })
             : React.createElement(Component, {
                 loaderData,
                 actionData,
@@ -1384,7 +1681,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(ErrorBoundary)
           ? React.createElement(WithErrorBoundaryProps, {
-              children: React.createElement(ErrorBoundary),
+              Component: ErrorBoundary,
             })
           : React.createElement(ErrorBoundary, {
               loaderData,
@@ -1400,7 +1697,7 @@ async function getRSCRouteMatch({
         null,
         isClientReference(HydrateFallback)
           ? React.createElement(WithHydrateFallbackProps, {
-              children: React.createElement(HydrateFallback),
+              Component: HydrateFallback,
             })
           : React.createElement(HydrateFallback, {
               loaderData,
@@ -1419,6 +1716,7 @@ async function getRSCRouteMatch({
     clientLoader: route.clientLoader,
     clientMiddleware: route.clientMiddleware,
     element,
+    ...(elementSkipped ? { _elementSkipped: true as const } : {}),
     errorElement,
     handle: route.handle,
     hasAction: !!route.action,

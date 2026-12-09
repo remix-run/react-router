@@ -3,7 +3,7 @@ import {
   Action as NavigationType,
   createLocation,
   createPath,
-  createBrowserURLImpl,
+  createURLImpl,
   invariant,
   parsePath,
   warning,
@@ -70,6 +70,7 @@ import {
   prependBasename,
   resolveTo,
   stripBasename,
+  resolveMask,
   RouterContextProvider,
   getRoutePattern,
   removeDoubleSlashes,
@@ -539,6 +540,11 @@ export interface StaticHandler {
             filterMatchesToLoad?: (match: DataRouteMatch) => boolean;
           },
         ) => Promise<StaticHandlerContext | Response>,
+        opts?: {
+          // `query` returns an error the router caught instead of running the
+          // route handlers
+          isErrorRender?: boolean;
+        },
       ) => MaybePromise<Response>;
       normalizePath?: (request: Request) => Path;
     },
@@ -1239,6 +1245,8 @@ export function createRouter(init: RouterInit): Router {
   // -- Stateful internal variables to manage navigations --
   // Current navigation in progress (to be committed in completeNavigation)
   let pendingAction: NavigationType = NavigationType.Pop;
+  // The latest action's commit data, without data preserved for the loading UI.
+  let pendingActionData: RouterState["actionData"] | undefined;
   // Distance from the committed UI while one or more POPs are pending.
   let pendingPopstateDelta = 0;
   let pendingDiscoveryCancellation: Promise<void> | undefined;
@@ -1291,6 +1299,10 @@ export function createRouter(init: RouterInit): Router {
   // the globally incrementing load when a fetcher load lands after a completed
   // navigation
   let pendingNavigationLoadId = -1;
+  // The signal of a navigation whose loader phase is awaiting lazy route
+  // discovery. Its matches are not known yet, so fetcher action revalidation
+  // must not match or complete it until discovery finishes.
+  let pendingNavigationDiscoverySignal: AbortSignal | null = null;
 
   // Fetchers that triggered data reloads as a result of their actions
   let fetchReloadIds = new Map<string, number>();
@@ -1468,7 +1480,10 @@ export function createRouter(init: RouterInit): Router {
     // get references to the latest elements here
     if (newState.matches) {
       newState.matches = newState.matches.map((m) => {
-        let route = manifest[m.route.id]! as RouteObject;
+        let route = manifest[m.route.id] as RouteObject | undefined;
+        if (!route) {
+          return m;
+        }
         let matchRoute = m.route as RouteObject;
         if (
           matchRoute.element !== route.element ||
@@ -1558,19 +1573,18 @@ export function createRouter(init: RouterInit): Router {
       state.navigation.state === "loading" &&
       location.state?._isRedirect !== true;
 
+    let actionDataForCommit =
+      newState.actionData || (isActionReload ? pendingActionData : undefined);
     let actionData: RouteData | null;
-    if (newState.actionData) {
-      if (Object.keys(newState.actionData).length > 0) {
-        actionData = newState.actionData;
+    if (actionDataForCommit) {
+      if (Object.keys(actionDataForCommit).length > 0) {
+        actionData = actionDataForCommit;
       } else {
         // Empty actionData -> clear prior actionData due to an action error
         actionData = null;
       }
-    } else if (isActionReload) {
-      // Keep the current data if we're wrapping up the action reload
-      actionData = state.actionData;
     } else {
-      // Clear actionData on any other completed navigations
+      // Clear actionData when this navigation has no action result to commit.
       actionData = null;
     }
 
@@ -1690,6 +1704,7 @@ export function createRouter(init: RouterInit): Router {
   function resetPendingNavigation() {
     pendingPopstateDelta = 0;
     pendingAction = NavigationType.Pop;
+    pendingActionData = undefined;
     pendingPreventScrollReset = false;
     pendingViewTransitionEnabled = false;
     isUninterruptedRevalidation = false;
@@ -1753,24 +1768,7 @@ export function createRouter(init: RouterInit): Router {
     // If mask is provided, normalize and create a separate path for the router
     let maskPath: Path | undefined;
     if (opts?.mask) {
-      let partialPath =
-        typeof opts.mask === "string"
-          ? parsePath(opts.mask)
-          : {
-              ...state.location.mask,
-              ...opts.mask,
-            };
-      maskPath = {
-        pathname: partialPath.pathname ?? "",
-        search: partialPath.search ?? "",
-        hash: partialPath.hash ?? "",
-      };
-
-      if (PROTOCOL_RELATIVE_URL_REGEX.test(maskPath.pathname)) {
-        throw new Error("External navigation is not allowed");
-      } else if (maskPath.pathname.startsWith("\\")) {
-        maskPath.pathname = maskPath.pathname.replace(/^\\+/, "/");
-      }
+      maskPath = normalizeMask(opts.mask, state.location.mask, basename);
 
       validateNavigationTarget(
         typeof opts.mask === "string" ? opts.mask : createPath(opts.mask),
@@ -1978,6 +1976,9 @@ export function createRouter(init: RouterInit): Router {
     pendingNavigationController && pendingNavigationController.abort();
     pendingNavigationController = null;
     pendingAction = historyAction;
+    if (!opts?.overrideNavigation) {
+      pendingActionData = undefined;
+    }
     isUninterruptedRevalidation =
       (opts && opts.startUninterruptedRevalidation) === true;
 
@@ -2072,6 +2073,9 @@ export function createRouter(init: RouterInit): Router {
     let scopedContext = init.getContext
       ? await init.getContext()
       : new RouterContextProvider();
+    if (request.signal.aborted) {
+      return;
+    }
     let pendingActionResult: PendingActionResult | undefined;
 
     if (opts && opts.pendingError) {
@@ -2147,6 +2151,11 @@ export function createRouter(init: RouterInit): Router {
         request.url,
         request.signal,
       );
+    }
+
+    if (pendingActionResult) {
+      pendingActionData =
+        getActionDataForCommit(pendingActionResult).actionData;
     }
 
     // Call loaders
@@ -2493,6 +2502,8 @@ export function createRouter(init: RouterInit): Router {
     // If the children() function threw then, we want to proceed with the
     // partial matches it discovered.
     if (isFogOfWar) {
+      // Install before notifying subscribers, which may start a new navigation.
+      pendingNavigationDiscoverySignal = request.signal;
       if (shouldUpdateNavigationState) {
         let actionData = getUpdatedActionData(pendingActionResult);
         updateState(
@@ -2511,6 +2522,9 @@ export function createRouter(init: RouterInit): Router {
         location.pathname,
         request.signal,
       );
+      if (pendingNavigationDiscoverySignal === request.signal) {
+        pendingNavigationDiscoverySignal = null;
+      }
 
       if (
         (future.unstable_customRouteDiscovery && request.signal.aborted) ||
@@ -2704,6 +2718,8 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          // Keep sending fetcher submissions through for shouldRevalidate
+          fetcherSubmission,
           replace,
         },
       );
@@ -2722,6 +2738,7 @@ export function createRouter(init: RouterInit): Router {
         true,
         dataStrategyInitiator,
         {
+          fetcherSubmission,
           replace,
         },
       );
@@ -2770,10 +2787,13 @@ export function createRouter(init: RouterInit): Router {
     pendingActionResult: PendingActionResult | undefined,
   ): Record<string, RouteData> | null | undefined {
     if (pendingActionResult && !isErrorResult(pendingActionResult[1])) {
+      // Keep the data of routes that are still rendered during the `loading`
+      // state. The final commit replaces it with the new action's data only.
       // This is cast to `any` currently because `RouteData`uses any and it
       // would be a breaking change to use any.
       // TODO: (v9) change `RouteData` to use `unknown` instead of `any`
       return {
+        ...state.actionData,
         [pendingActionResult[0]]: pendingActionResult[1].data as any,
       };
     } else if (state.actionData) {
@@ -2808,7 +2828,6 @@ export function createRouter(init: RouterInit): Router {
     opts?: RouterFetchOptions,
   ) {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
-    abortFetcher(key);
 
     let flushSync = (opts && opts.flushSync) === true;
 
@@ -2831,6 +2850,12 @@ export function createRouter(init: RouterInit): Router {
       init.history.createURL("/"),
       "reject",
     );
+
+    // Abort the previous call after validation, so a rejected call leaves it
+    // to settle the fetcher, and before awaiting getContext(), so it can't
+    // redirect
+    abortFetcher(key);
+
     let matches = dataRouteMatcher.match(normalizedPath);
 
     let fogOfWar = checkFogOfWar(matches, normalizedPath);
@@ -2874,6 +2899,10 @@ export function createRouter(init: RouterInit): Router {
       : new RouterContextProvider();
     let preventScrollReset = (opts && opts.preventScrollReset) === true;
 
+    // This call owns the fetcher now, so a redirect navigation started by the
+    // previous call must no longer skip revalidating it or mark it done
+    fetchRedirectIds.delete(key);
+
     if (submission && isMutationMethod(submission.formMethod)) {
       await handleFetcherAction(
         key,
@@ -2907,6 +2936,12 @@ export function createRouter(init: RouterInit): Router {
       preventScrollReset,
       submission,
     );
+  }
+
+  function isNavigationAwaitingDiscovery() {
+    // An aborted discovery callback may never settle. Only the active
+    // navigation's discovery should prevent matching or completing it.
+    return pendingNavigationDiscoverySignal?.aborted === false;
   }
 
   // Call the action for the matched fetcher.submit(), and then handle redirects,
@@ -3088,18 +3123,21 @@ export function createRouter(init: RouterInit): Router {
     // it was submitting. Restore it now that the mutation has completed.
     isRevalidationRequired = true;
 
-    // Start the data load for current matches, or the next location if we're
-    // in the middle of a navigation
-    let nextLocation = state.navigation.location || state.location;
+    // While a navigation awaits discovery, revalidate the displayed page.
+    // Keep its URL and matches together so data strategies request the same
+    // routes on the server. The navigation loads its own routes after discovery.
+    let revalidationLocation = !isNavigationAwaitingDiscovery()
+      ? state.navigation.location
+      : undefined;
+    let nextLocation = revalidationLocation || state.location;
     let revalidationRequest = createClientSideRequest(
       init.history,
       nextLocation,
       abortController.signal,
     );
-    let matches =
-      state.navigation.state !== "idle"
-        ? dataRouteMatcher.match(state.navigation.location)
-        : state.matches;
+    let matches = revalidationLocation
+      ? dataRouteMatcher.match(revalidationLocation)
+      : state.matches;
 
     invariant(matches, "Didn't find any matches after fetcher action");
 
@@ -3273,10 +3311,13 @@ export function createRouter(init: RouterInit): Router {
 
     // If we are currently in a navigation loading state and this fetcher is
     // more recent than the navigation, we want the newer data so abort the
-    // navigation and complete it with the fetcher data
+    // navigation and complete it with the fetcher data. A navigation that is
+    // still awaiting discovery has no matches to complete with, and it bumps
+    // its load id only afterwards, so leave it to finish on its own.
     if (
       state.navigation.state === "loading" &&
-      loadId > pendingNavigationLoadId
+      loadId > pendingNavigationLoadId &&
+      !isNavigationAwaitingDiscovery()
     ) {
       invariant(pendingAction, "Expected pending action");
       pendingNavigationController && pendingNavigationController.abort();
@@ -3300,7 +3341,7 @@ export function createRouter(init: RouterInit): Router {
         loaderData: mergeLoaderData(
           state.loaderData,
           loaderData,
-          matches,
+          state.matches,
           errors,
         ),
         fetchers: finalFetchers,
@@ -3535,7 +3576,7 @@ export function createRouter(init: RouterInit): Router {
       } else if (isAbsoluteUrl(location)) {
         // We skip `history.createURL` here for absolute URLs because we don't
         // want to inherit the current `window.location` base URL
-        const url = createBrowserURLImpl(routerWindow, location, true);
+        const url = createURLImpl(location, routerWindow, true);
         isDocumentReload =
           // Hard reload if it's an absolute URL to a new origin
           url.origin !== routerWindow.location.origin ||
@@ -3575,14 +3616,16 @@ export function createRouter(init: RouterInit): Router {
       submission = getSubmissionFromNavigation(state.navigation);
     }
 
-    // If this was a 307/308 submission we want to preserve the HTTP method and
-    // re-submit the GET/POST/PUT/PATCH/DELETE as a submission navigation to the
-    // redirected location
+    // If a 307/308 redirected a submission request, we want to preserve the
+    // HTTP method and re-submit the POST/PUT/PATCH/DELETE as a submission
+    // navigation to the redirected location.  A 307/308 from a loader keeps
+    // its GET, even when a prior submission is still carried along for
+    // shouldRevalidate.
     let activeSubmission = submission || fetcherSubmission;
     if (
       redirectPreserveMethodStatusCodes.has(redirect.response.status) &&
-      activeSubmission &&
-      isMutationMethod(activeSubmission.formMethod)
+      isMutationMethod(request.method) &&
+      activeSubmission
     ) {
       await startNavigation(redirectNavigationType, redirectLocation, {
         submission: {
@@ -3894,8 +3937,10 @@ export function createRouter(init: RouterInit): Router {
     let didUpdateFetchers = false;
     for (let key of fetchRedirectIds) {
       let fetcher = fetchers.get(key);
-      invariant(fetcher, `Expected fetcher: ${key}`);
-      if (fetcher.state === "loading") {
+      if (!fetcher) {
+        // Idle fetchers are pruned from state.fetchers, so this one is done
+        fetchRedirectIds.delete(key);
+      } else if (fetcher.state === "loading") {
         fetchRedirectIds.delete(key);
         doneKeys.push(key);
         didUpdateFetchers = true;
@@ -4461,7 +4506,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     } else if (!matches) {
       let error = getInternalRouterError(404, { pathname: location.pathname });
@@ -4482,7 +4529,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     }
 
@@ -4596,10 +4645,9 @@ export function createStaticHandler(
               // If we had loaderData for the route that threw, clear it out
               // to align server/client behavior.  Client side middleware uses
               // dataStrategy and a given route can only have one result, so the
-              // error overwrites any prior loader data.
-              if (routeId in renderedStaticContext.loaderData) {
-                renderedStaticContext.loaderData[routeId] = undefined;
-              }
+              // error overwrites any prior loader data.  Remove the key, as for
+              // a loader error, so the route reloads on the next navigation.
+              delete renderedStaticContext.loaderData[routeId];
 
               let staticContext = getStaticContextFromError(
                 dataRoutes,
@@ -4609,8 +4657,9 @@ export function createStaticHandler(
                   ? routeId
                   : findNearestBoundary(matches, routeId).route.id,
               );
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             } else {
               // We never even got to the handlers, so we've got no data -
@@ -4642,8 +4691,9 @@ export function createStaticHandler(
                 loaderHeaders: {},
                 _match: match,
               };
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             }
           },
@@ -5446,6 +5496,27 @@ function normalizeTo(
   return createPath(path);
 }
 
+function normalizeMask(
+  mask: To,
+  currentMask: Path | undefined,
+  basename: string,
+): Path {
+  let maskPathname =
+    typeof mask === "string" ? parsePath(mask).pathname : mask.pathname;
+  if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
+    throw new Error("External navigation is not allowed");
+  }
+  // A cross-origin absolute mask is rejected by the caller, which validates
+  // the original mask against the router's origin
+  return resolveMask(
+    mask,
+    currentMask
+      ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
+      : undefined,
+    basename,
+  );
+}
+
 // Normalize navigation options by converting formMethod=GET formData objects to
 // URLSearchParams so they behave identically to links with query params
 function normalizeNavigateOptions(
@@ -5492,10 +5563,10 @@ function normalizeNavigateOptions(
           : opts.body instanceof FormData ||
               opts.body instanceof URLSearchParams
             ? // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plain-text-form-data
-              Array.from(opts.body.entries()).reduce(
-                (acc, [name, value]) => `${acc}${name}=${value}\n`,
-                "",
-              )
+              Array.from(opts.body.entries()).reduce((acc, [name, value]) => {
+                let fieldValue = typeof value === "string" ? value : value.name;
+                return `${acc}${name}=${fieldValue}\n`;
+              }, "")
             : String(opts.body);
 
       return {
@@ -7087,7 +7158,7 @@ async function convertDataStrategyResultToDataResult(
       return {
         type: ResultType.error,
         error: dataWithResponseInitToErrorResponse(result),
-        statusCode: isRouteErrorResponse(result) ? result.status : undefined,
+        statusCode: result.init?.status,
         headers: result.init?.headers
           ? new Headers(result.init.headers)
           : undefined,
@@ -7498,7 +7569,7 @@ function getActionDataForCommit(
 // Find the nearest error boundary, looking upwards from the leaf route (or the
 // route specified by routeId) for the closest ancestor error boundary,
 // defaulting to the root match
-function findNearestBoundary(
+export function findNearestBoundary(
   matches: DataRouteMatch[],
   routeId?: string,
 ): DataRouteMatch {

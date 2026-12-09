@@ -1,5 +1,42 @@
 # `@react-router/dev`
 
+## v8.5.4
+
+### Patch Changes
+
+- Don't watch files in the `reactRouter` Vite plugin's child compiler during `vite preview` and prerendering, which previously watched the build output and slowed down large prerenders ([#15539](https://github.com/remix-run/react-router/pull/15539))
+- Pick up edited `.env` values when the Vite dev server restarts, which previously kept the old values because they had already been written to `process.env` ([#15859](https://github.com/remix-run/react-router/pull/15859))
+  - Prerendering now loads the `.env` files for the build's `--mode` only, instead of also filling in values from `.env.production`
+- Skip type generation during `vite preview` in Framework and RSC Framework modes, and during prerendering in Framework Mode ([#15856](https://github.com/remix-run/react-router/pull/15856))
+- Avoid broken route chunks when exported function or class declarations are shared by multiple route exports ([#15336](https://github.com/remix-run/react-router/pull/15336))
+
+### Unstable Changes
+
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- Fix generated route IDs in RSC Framework Mode to match Framework Mode, so `useRouteLoaderData` and `unstable_useRoute` can find routes by ID ([#15593](https://github.com/remix-run/react-router/pull/15593))
+- Reload the page in RSC Framework Mode when HMR adds or removes a route's `clientLoader`, `clientAction` or `clientMiddleware`, instead of continuing without it ([#15895](https://github.com/remix-run/react-router/pull/15895))
+- Updated dependencies:
+  - [`react-router@8.5.4`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.4)
+  - [`@react-router/node@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.4)
+  - [`@react-router/serve@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/serve@8.5.4)
+
+## v8.5.3
+
+### Patch Changes
+
+- Keep the dev server running when a route has an invalid export with `ssr: false` and `prerender` ([#15591](https://github.com/remix-run/react-router/pull/15591))
+  - Report the invalid export as a Vite error
+- Allow `.server` imports in Vitest tests that run in Node with the default middleware-mode server ([#15563](https://github.com/remix-run/react-router/pull/15563))
+  - Continue checking `.server` imports in Browser Mode and when the test runner's Vite server listens, such as single-project runs with `--ui` or `--api`
+- Fix a circular type error when arrow function route components access `matches` ([#15163](https://github.com/remix-run/react-router/pull/15163))
+  - Generate the current route's entry in `Matches` with `loaderData` directly to avoid a circular reference to the route module
+- Allow web workers to import JSX modules, including components that use hooks, during development ([#15635](https://github.com/remix-run/react-router/pull/15635))
+- Updated dependencies:
+  - [`react-router@8.5.3`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.3)
+  - [`@react-router/node@8.5.3`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.3)
+  - [`@react-router/serve@8.5.3`](https://github.com/remix-run/react-router/releases/tag/@react-router/serve@8.5.3)
+
 ## v8.5.2
 
 ### Patch Changes

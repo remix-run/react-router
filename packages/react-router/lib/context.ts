@@ -57,6 +57,7 @@ export const DataRouterNavigationContext =
 DataRouterNavigationContext.displayName = "DataRouterNavigation";
 
 export const RSCRouterContext = React.createContext<boolean>(false);
+export const RSCErrorAlreadyReportedContext = React.createContext(false);
 
 export function useIsRSCRouterContext(): boolean {
   return React.useContext(RSCRouterContext);
@@ -101,7 +102,7 @@ export const AwaitContextProvider = (
 export interface NavigateOptions {
   /** Replace the current entry in the history stack instead of pushing a new one */
   replace?: boolean;
-  /** Masked URL */
+  /** Masked URL. An absolute URL is trimmed to its path and must be same-origin */
   mask?: To;
   /** Adds persistent client side routing state to the next location */
   state?: any;

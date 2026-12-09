@@ -6,7 +6,11 @@ import {
   IDLE_FETCHER,
   IDLE_NAVIGATION,
 } from "../../lib/router/router";
-import { ErrorResponseImpl } from "../../lib/router/utils";
+import {
+  ErrorResponseImpl,
+  redirect,
+  RouterContextProvider,
+} from "../../lib/router/utils";
 
 import {
   cleanup,
@@ -4262,6 +4266,149 @@ describe("fetchers", () => {
           bar: "BAR",
         },
       });
+    });
+  });
+
+  describe("fetchRedirectIds cleanup", () => {
+    it("does not mark a fetcher done when its earlier redirect lands", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let AR = await A.actions.foo.redirect("/bar");
+
+      let B = await t.fetch("/baz", key);
+      await AR.loaders.root.resolve("ROOT*");
+      await AR.loaders.bar.resolve("BAR");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/bar" },
+        navigation: { state: "idle" },
+        loaderData: { root: "ROOT*", bar: "BAR" },
+      });
+      expect(t.fetchers[key].state).toBe("loading");
+
+      await B.loaders.baz.resolve("BAZ");
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "BAZ" });
+    });
+
+    it("still marks a fetcher done when its redirect lands after a rejected call", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let AR = await A.actions.foo.redirect("/bar");
+
+      await expect(
+        t.router.fetch(key, "root", "/\t/example.com/path"),
+      ).rejects.toThrow("External navigation is not allowed");
+      expect(t.router.getFetcher(key).state).toBe("loading");
+
+      await AR.loaders.root.resolve("ROOT*");
+      await AR.loaders.bar.resolve("BAR");
+      expect(t.router.state.location.pathname).toBe("/bar");
+      expect(t.router.getFetcher(key).state).toBe("idle");
+    });
+
+    it("still marks a fetcher done when its redirect lands after a call's getContext rejects", async () => {
+      let key = "key";
+      let dfd = createDeferred();
+      let contextError: Error | null = null;
+      let router = createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        routes: [
+          { id: "root", path: "/" },
+          { id: "foo", path: "/foo", action: () => redirect("/bar") },
+          { id: "bar", path: "/bar", loader: () => dfd.promise },
+          { id: "baz", path: "/baz", loader: () => "BAZ" },
+        ],
+        hydrationData: { loaderData: {} },
+        getContext: () =>
+          contextError
+            ? Promise.reject(contextError)
+            : new RouterContextProvider(),
+      });
+      router.initialize();
+
+      router.fetch(key, "root", "/foo", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await tick();
+      expect(router.state.navigation.state).toBe("loading");
+
+      contextError = new Error("No context");
+      await expect(router.fetch(key, "root", "/baz")).rejects.toThrow(
+        "No context",
+      );
+      expect(router.getFetcher(key).state).toBe("loading");
+
+      await dfd.resolve("BAR");
+      expect(router.state.location.pathname).toBe("/bar");
+      expect(router.getFetcher(key).state).toBe("idle");
+      router.dispose();
+    });
+
+    it("completes a navigation after a resubmitted fetcher went idle before its redirect landed", async () => {
+      let t = initializeTest();
+      let key = "key";
+      let A = await t.fetch("/foo", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await A.actions.foo.redirect("/bar");
+
+      // A changed search revalidates the root loader after the action
+      let B = await t.navigate("/foo?a", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let C = await t.fetch("/baz", key, {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      await C.actions.baz.resolve("BAZ");
+      await C.loaders.root.resolve("ROOT*");
+      await C.loaders.foo.resolve("FOO*");
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "BAZ" });
+
+      await B.actions.foo.resolve("ACTION");
+      await B.loaders.root.resolve("ROOT**");
+      await B.loaders.foo.resolve("FOO**");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/foo" },
+        navigation: { state: "idle" },
+        actionData: { foo: "ACTION" },
+        loaderData: { root: "ROOT**", foo: "FOO**" },
+      });
+    });
+
+    it("completes the redirect navigation when a fetcher redirects during router.revalidate()", async () => {
+      let t = setup({
+        routes: TASK_ROUTES,
+        initialEntries: ["/"],
+        hydrationData: { loaderData: { root: "ROOT", index: "INDEX" } },
+      });
+      let key = "key";
+      let A = await t.fetch("/tasks/1", key);
+      await A.loaders.tasksId.resolve("TASKS 1");
+      expect(t.router.state.fetchers.has(key)).toBe(false);
+
+      let B = await t.revalidate("navigation", "tasksId");
+      await B.loaders.root.resolve("ROOT*");
+      await B.loaders.index.resolve("INDEX*");
+      let C = await B.loaders.tasksId.redirect("/tasks");
+      await C.loaders.root.resolve("ROOT**");
+      await C.loaders.tasks.resolve("TASKS");
+      expect(t.router.state).toMatchObject({
+        location: { pathname: "/tasks" },
+        navigation: { state: "idle" },
+        loaderData: { root: "ROOT**", tasks: "TASKS" },
+      });
+      expect(t.fetchers[key]).toMatchObject({ state: "idle", data: "TASKS 1" });
     });
   });
 
