@@ -4,7 +4,7 @@
 
 ### Unstable Changes
 
-⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
 
 - Fix `react-router-serve` exiting at startup for an API-only (`ssr: "unstable_api-only"`) build whose `routeDiscovery` config sets `mode: "lazy"` without a `manifestPath` ([#15841](https://github.com/remix-run/react-router/pull/15841))
 

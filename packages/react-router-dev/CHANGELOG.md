@@ -12,7 +12,7 @@
 
 ### Unstable Changes
 
-⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
 
 - Fix generated route IDs in RSC Framework Mode to match Framework Mode, so `useRouteLoaderData` and `unstable_useRoute` can find routes by ID ([#15593](https://github.com/remix-run/react-router/pull/15593))
 - Reload the page in RSC Framework Mode when HMR adds or removes a route's `clientLoader`, `clientAction` or `clientMiddleware`, instead of continuing without it ([#15895](https://github.com/remix-run/react-router/pull/15895))

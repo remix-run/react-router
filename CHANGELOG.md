@@ -202,7 +202,7 @@ Both APIs also work in loaders, actions, resource routes, and middleware (before
 
 ### Unstable Changes
 
-⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
 
 - `react-router` - Reload the document when an RSC server function returns a rerender from a different client version ([#15342](https://github.com/remix-run/react-router/pull/15342))
 - `react-router` - Fix an "Element type is invalid" error in RSC when loader data pushes a client route `Component`, `ErrorBoundary` or `HydrateFallback` past React Flight's row size limit ([#15664](https://github.com/remix-run/react-router/pull/15664))
