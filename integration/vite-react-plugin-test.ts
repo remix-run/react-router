@@ -1,5 +1,5 @@
 import { SourceMap } from "node:module";
-import { globSync, readFileSync } from "node:fs";
+import { globSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import getPort from "get-port";
@@ -906,6 +906,51 @@ for (const template of viteMajorTemplates) {
       }
     });
 
+    test("consumer transforms can resolve the built-in runtime when discovering route APIs", async ({
+      page,
+      edit,
+      cwd,
+    }) => {
+      await edit({
+        "vite.config.ts": `import { reactRouter } from '@react-router/dev/vite';
+          export default {plugins:[{
+            name:'consumer-runtime-check',
+            enforce:'pre',
+            async transform(code,id) {
+              if(id.endsWith('/app/routes/generated.tsx')) {
+                const runtime = await this.resolve('virtual:react-router/hmr-runtime');
+                const preamble = await this.resolve('virtual:react-router/inject-hmr-runtime');
+                if(runtime && preamble) {
+                  return code + ';export const loader=()=>({message:"resolved runtime"});';
+                }
+              }
+            },
+          },reactRouter()]};`,
+        "app/routes/_index.tsx": tsx`
+          import { Link } from "react-router";
+          export default function Index() {
+            return <Link to="/generated">Generated</Link>;
+          }
+        `,
+        "app/routes/generated.tsx": tsx`
+          export default function Generated({ loaderData }) {
+            return <h1>{loaderData?.message ?? "no data"}</h1>;
+          }
+        `,
+      });
+      const result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const port = await getPort();
+      const stop = await reactRouterServe({ cwd, port });
+      try {
+        await page.goto(`http://localhost:${port}`);
+        await page.getByRole("link", { name: "Generated" }).click();
+        await expect(page.getByRole("heading")).toHaveText("resolved runtime");
+      } finally {
+        await stop();
+      }
+    });
+
     test("leaves consumer virtual modules alone when external React is disabled", async ({
       page,
       edit,
@@ -944,6 +989,7 @@ for (const template of viteMajorTemplates) {
       page,
       edit,
       $,
+      cwd,
     }) => {
       await edit({
         "vite.config.ts": configFor(),
@@ -961,26 +1007,111 @@ for (const template of viteMajorTemplates) {
       // also supply a React plugin. Only the flag selects the new pipeline.
       expect(await getRootCode()).toContain("virtual:react-router/hmr-runtime");
       for (const enabled of [true, false, true]) {
-        await edit({
-          "react-router.config.ts": `export default {future:{unstable_externalReactPlugin:${enabled}}};`,
-        });
+        const outputOffset = dev.buffer.stdout.length;
+        const configFile = path.join(cwd, "react-router.config.ts");
+        // Replace atomically so the watcher can't read a partially written config.
+        writeFileSync(
+          `${configFile}.tmp`,
+          `export default {future:{unstable_externalReactPlugin:${enabled}}};`,
+        );
+        renameSync(`${configFile}.tmp`, configFile);
+        await expect
+          .poll(() => dev.buffer.stdout.slice(outputOffset))
+          .toContain("server restarted.");
         await expect
           .poll(async () => {
             try {
               return (await getRootCode()).includes(
-                "virtual:react-router/route-hmr",
+                enabled
+                  ? "virtual:react-router/route-hmr"
+                  : "virtual:react-router/hmr-runtime",
               );
             } catch {
-              return !enabled;
+              return false;
             }
           })
-          .toBe(enabled);
+          .toBe(true);
       }
       await page.goto(url, { waitUntil: "networkidle" });
       expect(page.errors).toEqual([]);
       expect(await getRootCode()).not.toContain(
         "virtual:react-router/hmr-runtime",
       );
+    });
+
+    test("changing the pipeline waits for in-flight client transforms", async ({
+      page,
+      edit,
+      $,
+      cwd,
+    }) => {
+      await edit({
+        "vite.config.ts": `import {reactRouter} from '@react-router/dev/vite';
+          import react from '@vitejs/plugin-react';
+          const state=(globalThis as any).__pendingTransformProbe ??= {
+            pending:false, configuredWhilePending:false,
+          };
+          export default {plugins:[{
+            name:'consumer-slow-transform',
+            enforce:'pre',
+            config() {
+              if(state.pending) state.configuredWhilePending=true;
+            },
+            configureServer(server) {
+              server.middlewares.use('/transform-state', (_req,res) => {
+                res.setHeader('Content-Type','application/json');
+                res.end(JSON.stringify(state));
+              });
+            },
+            async transform(code,id,options) {
+              if(!options?.ssr && id.endsWith('/app/pending.ts')) {
+                state.pending=true;
+                console.log('Client transform started');
+                try {
+                  await new Promise(resolve=>setTimeout(resolve,2000));
+                  return code;
+                } finally {
+                  state.pending=false;
+                }
+              }
+            },
+          },reactRouter(),react()]};`,
+        "react-router.config.ts": `export default {future:{unstable_externalReactPlugin:false}};`,
+        "app/pending.ts": `export const message="finished";`,
+      });
+      const port = await getPort();
+      const url = `http://localhost:${port}`;
+      const dev = $(`pnpm dev --port ${port}`);
+      await Stream.match(dev.stdout, url);
+      const pending = page.request
+        .get(url + "/app/pending.ts")
+        .catch(() => undefined);
+      await expect
+        .poll(() => dev.buffer.stdout)
+        .toContain("Client transform started");
+      const outputOffset = dev.buffer.stdout.length;
+      const configFile = path.join(cwd, "react-router.config.ts");
+      writeFileSync(
+        `${configFile}.tmp`,
+        `export default {future:{unstable_externalReactPlugin:true}};`,
+      );
+      renameSync(`${configFile}.tmp`, configFile);
+      const response = await pending;
+      expect(response?.ok()).toBe(true);
+      expect(await response!.text()).toContain("finished");
+      await expect
+        .poll(() => dev.buffer.stdout.slice(outputOffset))
+        .toContain("server restarted.");
+      await expect
+        .poll(async () => {
+          try {
+            const result = await page.request.get(url + "/transform-state");
+            return await result.json();
+          } catch {
+            return undefined;
+          }
+        })
+        .toEqual({ pending: false, configuredWhilePending: false });
     });
 
     test("nested promised consumer plugin works with a non-root base", async ({

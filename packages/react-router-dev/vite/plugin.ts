@@ -706,7 +706,9 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
   };
   let legacyReact = legacyReactIntegration({
     ...integrationOptions,
-    isEnabled: () => reactIntegration?.external === false,
+    // The child compiler reloads these plugins without running our config hook.
+    // Keep the original runtime available unless external mode is selected.
+    isEnabled: () => reactIntegration?.external !== true,
   });
   let externalReact = externalReactIntegration({
     ...integrationOptions,
@@ -1736,6 +1738,8 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
               result.value.future.unstable_externalReactPlugin !==
               reactIntegration?.external
             ) {
+              // Finish the current client transforms before replacing the pipeline.
+              await viteDevServer.environments.client.waitForRequestsIdle();
               await viteDevServer.restart();
               return;
             }
