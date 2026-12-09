@@ -42,6 +42,21 @@ describe("Arc table session storage", () => {
     expect(session.get("user")).toEqual("mjackson");
   });
 
+  it("persists session data that has no expiration", async () => {
+    let { getSession, commitSession } = createArcTableSessionStorage({
+      table: createMockTable(),
+      idx: "_idx",
+      ttl: "_ttl",
+      cookie: { secrets: ["secret1"] },
+    });
+    let session = await getSession();
+    session.set("user", "mjackson");
+    let setCookie = await commitSession(session);
+    session = await getSession(getCookieFromSetCookie(setCookie));
+
+    expect(session.get("user")).toEqual("mjackson");
+  });
+
   it("does not return session data that has expired", async () => {
     let { getSession, commitSession } = createArcTableSessionStorage({
       table: createMockTable(),
