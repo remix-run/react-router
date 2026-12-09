@@ -1201,6 +1201,30 @@ describe("special character tests", () => {
         );
       });
 
+      it("preserves literal %2F in route params and useMatch", () => {
+        let testWindow = getWindow("/user/fix%2Fmy%252Ffix");
+        let router = createBrowserRouter(
+          [
+            {
+              path: "/user/:username",
+              Component() {
+                let params = useParams();
+                let match = useMatch("/user/:username");
+                return (
+                  <pre>
+                    {params.username} {match?.params.username}
+                  </pre>
+                );
+              },
+            },
+          ],
+          { window: testWindow },
+        );
+        let ctx = render(<RouterProvider router={router} />);
+
+        expect(ctx.container.textContent).toBe("fix/my%2Ffix fix/my%2Ffix");
+      });
+
       it("properly decodes params in useMatch", () => {
         let testWindow = getWindow("/user/bücherwurm");
 

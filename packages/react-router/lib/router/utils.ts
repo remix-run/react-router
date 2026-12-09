@@ -1472,7 +1472,7 @@ function matchRouteBranch<
   RouteObjectType extends RouteObject = RouteObject,
 >(
   branch: RouteBranch<RouteObjectType>,
-  pathname: string,
+  decoded: DecodedPath,
   allowPartial = false,
 ): RouteMatch<ParamKey, RouteObjectType>[] | null {
   let { routesMeta } = branch;
@@ -1483,10 +1483,7 @@ function matchRouteBranch<
   for (let i = 0; i < routesMeta.length; ++i) {
     let meta = routesMeta[i];
     let end = i === routesMeta.length - 1;
-    let remainingPathname =
-      matchedPathname === "/"
-        ? pathname
-        : pathname.slice(matchedPathname.length) || "/";
+    let offset = matchedPathname === "/" ? 0 : matchedPathname.length;
     let pattern = {
       path: meta.relativePath,
       caseSensitive: meta.caseSensitive,
@@ -1497,11 +1494,12 @@ function matchRouteBranch<
       meta.matcher && meta.compiledParams
         ? matchPathImpl(
             pattern,
-            remainingPathname,
+            decoded,
             meta.matcher,
             meta.compiledParams,
+            offset,
           )
-        : matchPath(pattern, remainingPathname);
+        : matchDecodedPath(pattern, decoded, offset);
 
     let route = meta.route;
 
@@ -1511,14 +1509,7 @@ function matchRouteBranch<
       allowPartial &&
       !routesMeta[routesMeta.length - 1].route.index
     ) {
-      match = matchPath(
-        {
-          path: meta.relativePath,
-          caseSensitive: meta.caseSensitive,
-          end: false,
-        },
-        remainingPathname,
-      );
+      match = matchDecodedPath({ ...pattern, end: false }, decoded, offset);
     }
 
     if (!match) {
@@ -1745,6 +1736,14 @@ export function matchPath<Path extends string>(
   pattern: PathPattern<Path> | Path,
   pathname: string,
 ): PathMatch<ParamParseKey<Path>> | null {
+  return matchDecodedPath(pattern, { pathname });
+}
+
+export function matchDecodedPath<Path extends string>(
+  pattern: PathPattern<Path> | Path,
+  decoded: DecodedPath,
+  offset = 0,
+): PathMatch<ParamParseKey<Path>> | null {
   if (typeof pattern === "string") {
     pattern = { path: pattern, caseSensitive: false, end: true };
   }
@@ -1769,16 +1768,21 @@ export function matchPath<Path extends string>(
     pattern.end,
   );
 
-  return matchPathImpl(pattern, pathname, matcher, compiledParams);
+  return matchPathImpl(pattern, decoded, matcher, compiledParams, offset);
 }
 
 function matchPathImpl<Path extends string>(
   pattern: PathPattern<Path>,
-  pathname: string,
+  { pathname, literalSlashOffsets }: DecodedPath,
   matcher: RegExp,
   compiledParams: CompiledPathParam[],
+  offset = 0,
 ): PathMatch<ParamParseKey<Path>> | null {
-  let match = pathname.match(matcher);
+  let match = (
+    literalSlashOffsets && compiledParams.length > 0
+      ? new RegExp(matcher.source, matcher.flags + "d")
+      : matcher
+  ).exec(offset === 0 ? pathname : pathname.slice(offset) || "/");
   if (!match) return null;
 
   let matchedPathname = match[0];
@@ -1800,7 +1804,12 @@ function matchPathImpl<Path extends string>(
       if (isOptional && !value) {
         memo[paramName] = undefined;
       } else {
-        memo[paramName] = (value || "").replace(/%2F/g, "/");
+        let start = match.indices?.[index + 1]?.[0] ?? 0;
+        memo[paramName] = (value || "").replace(
+          /%2F/g,
+          (escape, index: number) =>
+            literalSlashOffsets?.has(offset + start + index) ? escape : "/",
+        );
       }
       return memo;
     },
@@ -1889,12 +1898,38 @@ export function compilePath(
   return [matcher, params];
 }
 
-export function decodePath(value: string) {
+type DecodedPath = {
+  pathname: string;
+  literalSlashOffsets?: ReadonlySet<number>;
+};
+
+export function decodePath(value: string): DecodedPath {
   try {
-    return value
+    let literalSlashOffsets: Set<number> | undefined;
+    let offset = 0;
+    let pathname = value
       .split("/")
-      .map((v) => decodeURIComponent(v).replace(/\//g, "%2F"))
+      .map((segment) => {
+        let addedLength = 0;
+        let decoded = decodeURIComponent(segment).replace(
+          /%2F|\//g,
+          (match, index: number) => {
+            if (match === "/") {
+              addedLength += 2;
+              return "%2F";
+            }
+            // Keep track of literal %2F so only escaped slashes become "/".
+            (literalSlashOffsets ??= new Set()).add(
+              offset + index + addedLength,
+            );
+            return match;
+          },
+        );
+        offset += decoded.length + 1;
+        return decoded;
+      })
       .join("/");
+    return { pathname, literalSlashOffsets };
   } catch (error) {
     warning(
       false,
@@ -1903,7 +1938,7 @@ export function decodePath(value: string) {
         `encoding (${error}).`,
     );
 
-    return value;
+    return { pathname: value };
   }
 }
 
