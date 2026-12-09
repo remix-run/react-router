@@ -5,7 +5,10 @@ RSC Server Functions don't return a `Response`, so until now there was no way to
 ```tsx
 "use server";
 
-import { unstable_responseHeaders, unstable_responseStatus } from "react-router";
+import {
+  unstable_responseHeaders,
+  unstable_responseStatus,
+} from "react-router";
 import { themeCookie } from "./cookies.server.ts";
 
 export async function setTheme(formData: FormData) {
