@@ -154,6 +154,34 @@ The legacy matcher selects `segments` based on its aggregate segment score. The
 new matcher selects `products` because its static `products` segment is more
 specific than the dynamic `:first` segment in the same position.
 
+The same applies to an optional parent segment with a dynamic child and no index
+route, a common setup for an optional language prefix. Both routes match `/about`:
+
+```ts
+const routes = [
+  {
+    path: "/:lang?",
+    id: "language",
+    children: [{ path: ":slug", id: "page" }],
+  },
+];
+```
+
+The legacy matcher stops at `language` with `{ lang: "about" }`. The new matcher
+selects `page` with `{ slug: "about" }`. If you want `/about` to fill `:lang` with
+both matchers, add an index route under `language`, before `:slug`:
+
+```ts
+children: [
+  { index: true, id: "home" },
+  { path: ":slug", id: "page" },
+],
+```
+
+An optional static segment followed by an optional param does not yet match
+when only the param is present: `/x/a?/:p?` matches `/x/b` with the legacy
+matcher, but not with the new one.
+
 Once you enable this flag, use the `router.match()` when you need to match a
 location (this is currently marked private and will become stable at the same
 time this flag stabilizes). Standalone matching APIs such as `matchRoutes`,
