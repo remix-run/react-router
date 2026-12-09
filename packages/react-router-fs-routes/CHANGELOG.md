@@ -1,5 +1,13 @@
 # `@react-router/fs-routes`
 
+## v8.5.4
+
+### Patch Changes
+
+- Keep ordinary filenames that end in `_index`, such as `search_index.tsx`, from being treated as index routes ([#15879](https://github.com/remix-run/react-router/pull/15879))
+- Updated dependencies:
+  - [`@react-router/dev@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.4)
+
 ## v8.5.3
 
 ### Patch Changes

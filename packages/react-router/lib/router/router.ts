@@ -70,6 +70,7 @@ import {
   prependBasename,
   resolveTo,
   stripBasename,
+  resolveMask,
   RouterContextProvider,
   getRoutePattern,
   removeDoubleSlashes,
@@ -539,6 +540,11 @@ export interface StaticHandler {
             filterMatchesToLoad?: (match: DataRouteMatch) => boolean;
           },
         ) => Promise<StaticHandlerContext | Response>,
+        opts?: {
+          // `query` returns an error the router caught instead of running the
+          // route handlers
+          isErrorRender?: boolean;
+        },
       ) => MaybePromise<Response>;
       normalizePath?: (request: Request) => Path;
     },
@@ -4500,7 +4506,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     } else if (!matches) {
       let error = getInternalRouterError(404, { pathname: location.pathname });
@@ -4521,7 +4529,9 @@ export function createStaticHandler(
         _match: match,
       };
       return generateMiddlewareResponse
-        ? generateMiddlewareResponse(() => Promise.resolve(staticContext))
+        ? generateMiddlewareResponse(() => Promise.resolve(staticContext), {
+            isErrorRender: true,
+          })
         : staticContext;
     }
 
@@ -4647,8 +4657,9 @@ export function createStaticHandler(
                   ? routeId
                   : findNearestBoundary(matches, routeId).route.id,
               );
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             } else {
               // We never even got to the handlers, so we've got no data -
@@ -4680,8 +4691,9 @@ export function createStaticHandler(
                 loaderHeaders: {},
                 _match: match,
               };
-              return generateMiddlewareResponse(() =>
-                Promise.resolve(staticContext),
+              return generateMiddlewareResponse(
+                () => Promise.resolve(staticContext),
+                { isErrorRender: true },
               );
             }
           },
@@ -5484,9 +5496,6 @@ function normalizeTo(
   return createPath(path);
 }
 
-// Resolve a navigation mask the same way <Link mask> computes its href: from
-// the current mask (without the basename) rather than the current location,
-// then prepend the basename so history writes the URL the link advertised.
 function normalizeMask(
   mask: To,
   currentMask: Path | undefined,
@@ -5497,24 +5506,15 @@ function normalizeMask(
   if (maskPathname && PROTOCOL_RELATIVE_URL_REGEX.test(maskPathname)) {
     throw new Error("External navigation is not allowed");
   }
-
-  let maskPath = resolveTo(
-    typeof mask === "string"
-      ? mask
-      : { search: currentMask?.search, hash: currentMask?.hash, ...mask },
-    [],
+  // A cross-origin absolute mask is rejected by the caller, which validates
+  // the original mask against the router's origin
+  return resolveMask(
+    mask,
     currentMask
       ? (stripBasename(currentMask.pathname, basename) ?? currentMask.pathname)
-      : "/",
-    true,
+      : undefined,
+    basename,
   );
-  if (basename !== "/") {
-    maskPath.pathname = prependBasename({
-      basename,
-      pathname: maskPath.pathname,
-    });
-  }
-  return maskPath;
 }
 
 // Normalize navigation options by converting formMethod=GET formData objects to

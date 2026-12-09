@@ -13,6 +13,8 @@ import {
   routeRSCServerRequest,
 } from "../../lib/rsc/server.ssr";
 import { URL_LIMIT } from "../../lib/dom/ssr/fog-of-war";
+import type { MiddlewareFunction } from "../../lib/router/utils";
+import { data } from "../../lib/router/utils";
 
 describe("RSC server", () => {
   describe("Await", () => {
@@ -720,6 +722,108 @@ describe("RSC server", () => {
         type: "redirect",
         location: "/login",
         status: 302,
+      });
+    });
+  });
+
+  describe("server function submissions", () => {
+    function callServerFunction(
+      url: string,
+      requestType: "enhanced" | "form",
+      middleware: MiddlewareFunction<Response>,
+    ) {
+      let serverFunction = jest.fn(async () => "result");
+      let routes: RSCRouteConfigEntry[] = [
+        {
+          id: "root",
+          path: "/",
+          Component: () => null,
+          ErrorBoundary: () => null,
+          middleware: [middleware],
+        },
+      ];
+      let request = new Request(url, {
+        method: "POST",
+        headers:
+          requestType === "enhanced"
+            ? { "rsc-action-id": "action-id" }
+            : { "Content-Type": "application/x-www-form-urlencoded" },
+        body: requestType === "enhanced" ? "[]" : "$ACTION_ID_action-id=",
+      });
+      let payload: RSCMatch["payload"] | undefined;
+      let responsePromise = matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        decodeReply: async () => [],
+        loadServerAction: async () => serverFunction,
+        decodeAction: async () => serverFunction,
+        request,
+        routes,
+        onError: () => {},
+        generateResponse(match) {
+          payload = match.payload;
+          return new Response(null, { status: match.statusCode });
+        },
+      });
+      return responsePromise.then((response) => ({
+        response,
+        payload,
+        serverFunction,
+      }));
+    }
+
+    describe.each(["enhanced", "form"] as const)("%s requests", (type) => {
+      test.each([
+        ["data()", () => data(null, { status: 400 }), 400],
+        ["a Response", () => new Response(null, { status: 409 }), 409],
+        ["an Error", () => new Error("Middleware error"), 500],
+      ])(
+        "renders the error when middleware throws %s before next()",
+        async (_, getError, status) => {
+          let { response, payload, serverFunction } = await callServerFunction(
+            "https://remix.run/",
+            type,
+            () => {
+              throw getError();
+            },
+          );
+          expect(serverFunction).not.toHaveBeenCalled();
+          expect(response.status).toBe(status);
+          expect(payload).toMatchObject({ type: "render" });
+        },
+      );
+
+      test("renders a 404 for an unmatched URL", async () => {
+        let { response, serverFunction } = await callServerFunction(
+          "https://remix.run/does-not-exist",
+          type,
+          (_, next) => next(),
+        );
+        expect(serverFunction).not.toHaveBeenCalled();
+        expect(response.status).toBe(404);
+      });
+
+      test("runs the server function once when middleware throws after next()", async () => {
+        let { response, serverFunction } = await callServerFunction(
+          "https://remix.run/",
+          type,
+          async (_, next) => {
+            await next();
+            throw new Error("After next");
+          },
+        );
+        expect(serverFunction).toHaveBeenCalledTimes(1);
+        expect(response.status).toBe(500);
+      });
+
+      test("runs the server function once when middleware doesn't await next()", async () => {
+        let { serverFunction } = await callServerFunction(
+          "https://remix.run/",
+          type,
+          (_, next) => {
+            next();
+          },
+        );
+        expect(serverFunction).toHaveBeenCalledTimes(1);
       });
     });
   });

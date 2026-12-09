@@ -52,7 +52,7 @@ When the header is dependent on loader data, loaders and actions can also set he
 ```tsx lines=[1,8]
 import { data } from "react-router";
 
-export async function loader({ params }: LoaderArgs) {
+export async function loader({ params }: Route.LoaderArgs) {
   let [page, ms] = await fakeTimeCall(
     await getPage(params.id),
   );

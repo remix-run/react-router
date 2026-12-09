@@ -450,8 +450,10 @@ function createRouterFromPayload({
       }
     >,
   ) => {
-    const oldRoutes = (window as WindowWithRouterGlobals)
-      .__reactRouterDataRouter.routes;
+    const router = (window as WindowWithRouterGlobals).__reactRouterDataRouter;
+    // `routes` stays on the committed routes until a navigation or revalidation
+    // commits earlier HMR updates, while the manifest holds the routes in use
+    const oldRoutes = router.routes.map((route) => router.manifest[route.id]);
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
 
     function walkRoutes(
@@ -510,9 +512,7 @@ function createRouterFromPayload({
       ...walkRoutes(oldRoutes as DataRouteObjectWithManifestInfo[], undefined),
     );
 
-    (
-      window as WindowWithRouterGlobals
-    ).__reactRouterDataRouter._internalSetRoutes(newRoutes);
+    router._internalSetRoutes(newRoutes);
   };
 
   return {

@@ -29,6 +29,7 @@ Load this when deciding whether a React Router release needs `scripts/changes/wh
 ## Drafting Tips
 
 - Use `####` headings inside `scripts/changes/whats-changed.md`; the release script wraps the file in `### What's Changed` if needed
+- Suffix headings about unstable features with ` (unstable)`, i.e. `#### Setting Response Headers and Status in RSC (unstable)`
 - Mention applicable React Router modes when the distinction matters: Declarative, Data, Framework, RSC Data, or RSC Framework
 - Keep examples short and directly tied to adoption
 - Avoid repeating the package prefix and PR-link details already provided by generated change sections
