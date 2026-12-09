@@ -12,6 +12,126 @@ let cache: [Cache, string] = [new Map(), "cacheKey"];
 
 describe("route chunks", () => {
   describe("chunkable", () => {
+    test("retains JSX component imports in isolated chunks", () => {
+      const code = dedent`
+        import { Spinner, Page } from "./components";
+        export function HydrateFallback() { return <Spinner />; }
+        export default function Route() { return <Page />; }
+      `;
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        true,
+      );
+      const chunk = getChunkedExport(
+        code,
+        "HydrateFallback",
+        {},
+        ...cache,
+        true,
+      )?.code;
+      expect(chunk).toContain('import { Spinner } from "./components"');
+      expect(chunk).toContain("<Spinner />");
+      expect(chunk).not.toContain("Page");
+    });
+
+    test.each([
+      "const Shared = () => <p>Shared</p>;",
+      "export function Shared() { return <p>Shared</p>; }",
+      "export class Shared { render() { return <p>Shared</p>; } }",
+    ])("does not isolate a component shared through JSX: %s", (declaration) => {
+      const code = dedent`
+        ${declaration}
+        export function HydrateFallback() { return <Shared />; }
+        export default function Route() { return <Shared />; }
+      `;
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        false,
+      );
+    });
+
+    test.each([
+      ['import * as React from "react";', "React"],
+      ['import { createElement as h } from "react";', "h"],
+      ['/** @jsx h */ import { h } from "./factory";', "h"],
+    ])("retains implicit JSX factory imports: %s", (imports, name) => {
+      const code = `${imports}
+        export function HydrateFallback() { return <><p>Loading</p></>; }
+        export default function Route() { return <p>Page</p>; }`;
+      expect(hasChunkableExport(code, "HydrateFallback", ...cache, true)).toBe(
+        true,
+      );
+      expect(
+        getChunkedExport(code, "HydrateFallback", {}, ...cache, true)?.code,
+      ).toContain(imports.replace("/** @jsx h */ ", ""));
+      expect(
+        omitChunkedExports(code, ["HydrateFallback"], {}, ...cache, true)?.code,
+      ).toContain(name);
+    });
+
+    test("retains JSX pragmas when the first statement is omitted", () => {
+      const code = dedent`
+        /** @jsxImportSource custom */
+        import { pageData } from "./data";
+        export const clientLoader = () => pageData;
+        export function HydrateFallback() { return <p>Loading</p>; }
+      `;
+      const chunk = getChunkedExport(
+        code,
+        "HydrateFallback",
+        {},
+        ...cache,
+        true,
+      )?.code;
+      expect(chunk).toContain("/** @jsxImportSource custom */");
+      expect(chunk).not.toContain("./data");
+    });
+
+    test("does not copy JSX pragmas into compiled loader chunks", () => {
+      const code = dedent`
+        /** @jsxRuntime classic */
+        import * as React from "react";
+        export const clientLoader = () => 1;
+        export default function Route() {
+          return React.createElement("p", null, "Page");
+        }
+      `;
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache)?.code,
+      ).not.toContain("@jsxRuntime");
+      expect(
+        getChunkedExport(code, "clientLoader", {}, ...cache, true)?.code,
+      ).toContain("@jsxRuntime");
+    });
+
+    test.each(["route.js", "route.jsx", "route.tsx"])(
+      "tracks comparisons as runtime dependencies after compilation: %s",
+      (filename) => {
+        const code = dedent`
+          const a = 0;
+          const b = 1;
+          const c = 2;
+          const d = 3;
+          export const clientLoader = () => ({ value: a < b > (c, d) });
+          export default function Route() { return b; }
+        `;
+        expect(
+          hasChunkableExport(code, "clientLoader", new Map(), filename),
+        ).toBe(false);
+      },
+    );
+
+    test("retains imports used in JavaScript comparisons", () => {
+      const code = dedent`
+        import { b } from "./values";
+        const a = 0;
+        const c = 2;
+        const d = 3;
+        export const clientLoader = () => ({ value: a < b > (c, d) });
+        export default function Route() { return b; }
+      `;
+      const chunk = getChunkedExport(code, "clientLoader", {}, ...cache)?.code;
+      expect(chunk).toContain('import { b } from "./values"');
+    });
+
     test("independent declarations with no identifiers", () => {
       const code = dedent`
         export default function () { return null; }
