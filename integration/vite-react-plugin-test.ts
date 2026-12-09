@@ -1039,7 +1039,7 @@ for (const template of viteMajorTemplates) {
       );
     });
 
-    test("changing the pipeline waits for in-flight client transforms", async ({
+    test("changing the pipeline waits for the initial client crawl", async ({
       page,
       edit,
       $,
@@ -1051,24 +1051,33 @@ for (const template of viteMajorTemplates) {
           const state=(globalThis as any).__pendingTransformProbe ??= {
             pending:false, configuredWhilePending:false,
           };
+          let notifyStarted, finishTransform;
+          const started=new Promise(resolve=>notifyStarted=resolve);
+          const finished=new Promise(resolve=>finishTransform=resolve);
           export default {plugins:[{
             name:'consumer-slow-transform',
             enforce:'pre',
             config() {
               if(state.pending) state.configuredWhilePending=true;
             },
-            configureServer(server) {
+            async configureServer(server) {
               server.middlewares.use('/transform-state', (_req,res) => {
                 res.setHeader('Content-Type','application/json');
                 res.end(JSON.stringify(state));
               });
+              server.httpServer.once('listening', () => {
+                setTimeout(finishTransform,2000);
+              });
+              void server.environments.client.warmupRequest('/app/pending.ts');
+              await started;
             },
             async transform(code,id,options) {
               if(!options?.ssr && id.endsWith('/app/pending.ts')) {
                 state.pending=true;
                 console.log('Client transform started');
+                notifyStarted();
                 try {
-                  await new Promise(resolve=>setTimeout(resolve,2000));
+                  await finished;
                   return code;
                 } finally {
                   state.pending=false;

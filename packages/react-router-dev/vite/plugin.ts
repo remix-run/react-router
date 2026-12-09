@@ -1738,7 +1738,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
               result.value.future.unstable_externalReactPlugin !==
               reactIntegration?.external
             ) {
-              // Finish the current client transforms before replacing the pipeline.
+              // Finish the initial client crawl before replacing the pipeline.
               await viteDevServer.environments.client.waitForRequestsIdle();
               await viteDevServer.restart();
               return;
