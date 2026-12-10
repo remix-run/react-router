@@ -3307,14 +3307,10 @@ export function createRouter(init: RouterInit): Router {
       finalFetchers,
     );
 
-    // A revalidation that loaded nothing has no fresher data, so it must not
-    // abort pending revalidations of earlier submissions or a pending navigation
-    let didLoadData =
-      Object.keys(loaderResults).length > 0 ||
-      revalidatingFetchers.some(
-        ({ key, controller }) =>
-          !controller?.signal.aborted && fetcherResults[key] !== undefined,
-      );
+    // A revalidation that reloaded no route loader has no fresher route data, so
+    // it must not abort pending revalidations of earlier submissions or a
+    // pending navigation
+    let didLoadData = Object.keys(loaderResults).length > 0;
     if (didLoadData) {
       abortStaleFetchLoads(loadId, finalFetchers);
     }

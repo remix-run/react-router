@@ -134,66 +134,76 @@ describe("fetcher revalidation that loads nothing", () => {
     },
   );
 
-  it("does not count a fetcher reload that a new fetcher.load aborted", async () => {
-    let pageLoad = createDeferred();
-    let pageSignal: AbortSignal | undefined;
-    let cLoadCount = 0;
+  it("does not abort an earlier fetcher's revalidation when the landing only reloaded a fetcher.load", async () => {
+    let pageLoads: {
+      signal: AbortSignal;
+      deferred: ReturnType<typeof createDeferred>;
+    }[] = [];
+    let cLoads: ReturnType<typeof createDeferred>[] = [];
     let router = createRouter({
       history: createMemoryHistory({ initialEntries: ["/page"] }),
-      hydrationData: { loaderData: { root: "ROOT 0", page: "PAGE 0" } },
+      hydrationData: { loaderData: { page: "PAGE 0" } },
       routes: [
         {
-          id: "root",
-          path: "/",
-          shouldRevalidate: () => false,
-          children: [
-            {
-              id: "page",
-              path: "page",
-              loader: ({ request }) => {
-                pageSignal = request.signal;
-                return pageLoad.promise;
-              },
-              action: async ({ request }) =>
-                (await request.formData()).get("by"),
-              // B's submission reloads fetcher "c" only
-              shouldRevalidate: ({ formData, defaultShouldRevalidate }) =>
-                formData?.get("by") === "B" ? false : defaultShouldRevalidate,
-            },
-            {
-              id: "c",
-              path: "c",
-              // Only the first load resolves, reloads stay pending
-              loader: () =>
-                cLoadCount++ === 0 ? "C 0" : new Promise(() => {}),
-            },
-          ],
+          id: "page",
+          path: "/page",
+          loader: ({ request }) => {
+            let deferred = createDeferred();
+            pageLoads.push({ signal: request.signal, deferred });
+            return deferred.promise;
+          },
+          action: async ({ request }) => (await request.formData()).get("by"),
+        },
+        {
+          id: "c",
+          path: "/c",
+          loader: () => {
+            let deferred = createDeferred();
+            cLoads.push(deferred);
+            return deferred.promise;
+          },
         },
       ],
     }).initialize();
+
+    let fetcherData = new Map<string, unknown>();
+    router.subscribe((state) =>
+      state.fetchers.forEach((f, key) => fetcherData.set(key, f.data)),
+    );
+
+    // Fetcher "c" stays in its first load, so every revalidation re-runs it
     router.fetch("c", "page", "/c");
     await tick();
-    expect(cLoadCount).toBe(1);
 
     router.fetch("a", "page", "/page", {
       formMethod: "post",
       formData: createFormData({ by: "A" }),
     });
     await tick();
+    expect(pageLoads.length).toBe(1);
+    expect(router.getFetcher("a").state).toBe("loading");
+
     router.fetch("b", "page", "/page", {
       formMethod: "post",
       formData: createFormData({ by: "B" }),
+      defaultShouldRevalidate: false,
     });
     await tick();
-    // Aborts B's reload of "c", so B lands with no data
-    router.fetch("c", "page", "/c");
+    expect(pageLoads.length).toBe(1);
+    expect(cLoads.length).toBe(3);
+    await cLoads[2].resolve("C");
     await tick();
     expect(router.getFetcher("b").state).toBe("idle");
+    expect(fetcherData.get("b")).toBe("B");
+    expect(fetcherData.get("c")).toBe("C");
 
-    expect(pageSignal?.aborted).toBe(false);
+    // B reloaded no route loader, so A's route revalidation keeps running
+    expect(pageLoads[0].signal.aborted).toBe(false);
     expect(router.getFetcher("a").state).toBe("loading");
-    await pageLoad.resolve("PAGE 1");
+    await pageLoads[0].deferred.resolve("PAGE 1");
     await tick();
+    expect(router.getFetcher("a").state).toBe("idle");
+    expect(fetcherData.get("a")).toBe("A");
     expect(router.state.loaderData.page).toBe("PAGE 1");
     router.dispose();
   });
