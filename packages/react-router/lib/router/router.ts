@@ -3307,7 +3307,17 @@ export function createRouter(init: RouterInit): Router {
       finalFetchers,
     );
 
-    abortStaleFetchLoads(loadId, finalFetchers);
+    // A revalidation that loaded nothing has no fresher data, so it must not
+    // abort pending revalidations of earlier submissions or a pending navigation
+    let didLoadData =
+      Object.keys(loaderResults).length > 0 ||
+      revalidatingFetchers.some(
+        ({ key, controller }) =>
+          !controller?.signal.aborted && fetcherResults[key] !== undefined,
+      );
+    if (didLoadData) {
+      abortStaleFetchLoads(loadId, finalFetchers);
+    }
 
     // If we are currently in a navigation loading state and this fetcher is
     // more recent than the navigation, we want the newer data so abort the
@@ -3315,6 +3325,7 @@ export function createRouter(init: RouterInit): Router {
     // still awaiting discovery has no matches to complete with, and it bumps
     // its load id only afterwards, so leave it to finish on its own.
     if (
+      didLoadData &&
       state.navigation.state === "loading" &&
       loadId > pendingNavigationLoadId &&
       !isNavigationAwaitingDiscovery()
