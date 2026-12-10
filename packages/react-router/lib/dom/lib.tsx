@@ -2915,9 +2915,10 @@ export function useFetcher<T = any>({
 
   // Fetcher key handling
   let defaultKey = React.useId();
-  let [fetcherKey, setFetcherKey] = React.useState<string>(key || defaultKey);
-  if (key && key !== fetcherKey) {
-    setFetcherKey(key);
+  let nextKey = key || defaultKey;
+  let [fetcherKey, setFetcherKey] = React.useState<string>(nextKey);
+  if (nextKey !== fetcherKey) {
+    setFetcherKey(nextKey);
   }
 
   let { deleteFetcher, getFetcher, resetFetcher, fetch: routerFetch } = router;
