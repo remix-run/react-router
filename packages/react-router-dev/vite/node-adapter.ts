@@ -11,7 +11,7 @@ export type NodeRequestHandler = (
 export async function fromNodeRequest(
   nodeReq: Vite.Connect.IncomingMessage,
   nodeRes: ServerResponse<Vite.Connect.IncomingMessage>,
-): Promise<Request> {
+): Promise<Request | null> {
   // Use `req.originalUrl` so React Router is aware of the full path
   invariant(
     nodeReq.originalUrl,
@@ -19,12 +19,21 @@ export async function fromNodeRequest(
   );
   nodeReq.url = nodeReq.originalUrl;
 
-  return createRequest(nodeReq, nodeRes, {
-    // Honor the browser-facing protocol behind an HTTPS-terminating proxy so
-    // action origin validation sees the correct origin. Keep using Host:
-    // Vite's allowedHosts checks do not validate X-Forwarded-Host.
-    protocol: getForwardedProtocol(nodeReq),
-  });
+  try {
+    return createRequest(nodeReq, nodeRes, {
+      // Honor the browser-facing protocol behind an HTTPS-terminating proxy so
+      // action origin validation sees the correct origin. Keep using Host:
+      // Vite's allowedHosts checks do not validate X-Forwarded-Host.
+      protocol: getForwardedProtocol(nodeReq),
+    });
+  } catch {
+    // `createRequest` throws when the incoming message can't be represented
+    // as a `Request`. Respond the same way the production request listener
+    // does instead of surfacing a 500.
+    nodeRes.statusCode = 400;
+    nodeRes.end("Bad Request");
+    return null;
+  }
 }
 
 function getForwardedProtocol(

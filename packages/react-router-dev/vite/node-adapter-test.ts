@@ -30,7 +30,7 @@ describe("fromNodeRequest", () => {
 
     let request = await fromNodeRequest(req, new ServerResponse(req));
 
-    expect(request.url).toBe("http://localhost:3000/");
+    expect(request?.url).toBe("http://localhost:3000/");
   });
 
   describe.each([false, true])("encrypted: %s", (encrypted) => {
@@ -51,7 +51,7 @@ describe("fromNodeRequest", () => {
 
         let request = await fromNodeRequest(req, new ServerResponse(req));
 
-        expect(request.url).toBe(`${protocol}://localhost:3000/`);
+        expect(request?.url).toBe(`${protocol}://localhost:3000/`);
       },
     );
   });
@@ -76,7 +76,7 @@ describe("fromNodeRequest", () => {
 
       let request = await fromNodeRequest(req, new ServerResponse(req));
 
-      expect(request.url).toBe(
+      expect(request?.url).toBe(
         `${protocol}://demo.example.com:3000/path?query=value`,
       );
     },
@@ -94,7 +94,7 @@ describe("fromNodeRequest", () => {
 
     let request = await fromNodeRequest(req, new ServerResponse(req));
 
-    expect(request.url).toBe("https://demo.example.com/");
+    expect(request?.url).toBe("https://demo.example.com/");
   });
 
   test("does not trust the Forwarded header", async () => {
@@ -107,6 +107,6 @@ describe("fromNodeRequest", () => {
 
     let request = await fromNodeRequest(req, new ServerResponse(req));
 
-    expect(request.url).toBe("http://localhost:3000/");
+    expect(request?.url).toBe("http://localhost:3000/");
   });
 });
