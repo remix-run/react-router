@@ -213,7 +213,10 @@ export interface LinksProps {
   /**
    * A [`crossOrigin`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin)
    * attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
-   * element
+   * element. This is also applied to the stylesheet preload/prefetch links
+   * React Router adds during client-side navigations and for
+   * [`<Link prefetch>`](./Link#prefetch), unless a link descriptor specifies
+   * its own `crossOrigin`.
    */
   crossOrigin?: "anonymous" | "use-credentials";
 }
@@ -267,6 +270,12 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
 
   if (nonce == null && contextNonce) {
     nonce = contextNonce;
+  }
+  // Record the CORS mode on the client manifest so stylesheet preloads and
+  // prefetches created outside of this component use the same mode as the
+  // stylesheets rendered here - otherwise the browser can't reuse them
+  if (typeof document !== "undefined") {
+    manifest.crossOrigin = crossOrigin;
   }
 
   return (
@@ -563,7 +572,9 @@ function PrefetchPageLinksImpl({
           key={key}
           nonce={linkProps.nonce}
           {...link}
-          crossOrigin={link.crossOrigin ?? linkProps.crossOrigin}
+          crossOrigin={
+            link.crossOrigin ?? linkProps.crossOrigin ?? manifest.crossOrigin
+          }
         />
       ))}
     </>
