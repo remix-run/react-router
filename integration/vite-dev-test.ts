@@ -638,5 +638,50 @@ test.describe("Vite dev", () => {
       await expect.poll(readClientDeps).toMatch(/ui[-_]package/);
       expect(await readClientDeps()).not.toMatch(/ssr[-_]only[-_]package/);
     });
+
+    test(`${templateName} lazily loads server route modules on demand in dev`, async ({
+      page,
+      dev,
+    }) => {
+      let files: Files = async ({ port }) => ({
+        "vite.config.ts": await viteConfig.basic({ port, templateName }),
+        "app/routes/_index.tsx": tsx`
+          export default function IndexRoute() {
+            return <h1 data-route>Index route</h1>;
+          }
+        `,
+        "app/routes/lazy-target.tsx": tsx`
+          import fs from "node:fs";
+          import path from "node:path";
+          import { useLoaderData } from "react-router";
+
+          fs.writeFileSync(
+            path.join(process.cwd(), ".lazy-target-evaluated"),
+            "evaluated",
+          );
+
+          export function loader() {
+            return { message: "loaded on demand" };
+          }
+
+          export default function LazyTargetRoute() {
+            let { message } = useLoaderData<typeof loader>();
+            return <h1 data-route>{message}</h1>;
+          }
+        `,
+      });
+
+      let { cwd, port } = await dev(files, templateName);
+      let markerPath = path.join(cwd, ".lazy-target-evaluated");
+
+      await page.goto(`http://localhost:${port}/`);
+      await expect(page.locator("[data-route]")).toHaveText("Index route");
+
+      await expect(fs.access(markerPath)).rejects.toThrow();
+
+      await page.goto(`http://localhost:${port}/lazy-target`);
+      await expect(page.locator("[data-route]")).toHaveText("loaded on demand");
+      expect(await fs.readFile(markerPath, "utf8")).toBe("evaluated");
+    });
   }
 });

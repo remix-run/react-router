@@ -803,6 +803,9 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     }
 
     let isSpaMode = isSpaModeEnabled(ctx.reactRouterConfig);
+    let isLazyDevServerBuild = viteCommand === "serve" && !viteIsPreview;
+    let isStubbedSpaRoute = (key: string) =>
+      isSpaMode && !isApiOnlyMode(ctx.reactRouterConfig) && key !== "root";
 
     return `
     import * as entryServer from ${JSON.stringify(
@@ -813,25 +816,23 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     ${Object.keys(routes)
       .map((key, index) => {
         let route = routes[key]!;
-        if (
-          isSpaMode &&
-          !isApiOnlyMode(ctx.reactRouterConfig) &&
-          key !== "root"
-        ) {
+        if (isStubbedSpaRoute(key)) {
           // In SPA mode, we only pre-render the root route and its `HydrateFallback`.
           // Therefore, we can stub all other routes with an empty module as they
           // (and their deps) may not be compatible with server-side rendering.
           // This also helps keep the build fast.
           return `const route${index} = { default: () => null };`;
-        } else {
-          return `import * as route${index} from ${JSON.stringify(
-            resolveFileUrl(
-              ctx,
-              resolveRelativeRouteFilePath(route, ctx.reactRouterConfig),
-              { publicPath: ctx.publicPath },
-            ),
-          )};`;
         }
+        let routeUrl = JSON.stringify(
+          resolveFileUrl(
+            ctx,
+            resolveRelativeRouteFilePath(route, ctx.reactRouterConfig),
+            { publicPath: ctx.publicPath },
+          ),
+        );
+        return isLazyDevServerBuild
+          ? `const loadRoute${index} = () => import(${routeUrl});`
+          : `import * as route${index} from ${routeUrl};`;
       })
       .join("\n")}
       export { default as assets } from ${JSON.stringify(
@@ -860,13 +861,14 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
         ${Object.keys(routes)
           .map((key, index) => {
             let route = routes[key]!;
+            let isLazy = isLazyDevServerBuild && !isStubbedSpaRoute(key);
             return `${JSON.stringify(key)}: {
           id: ${JSON.stringify(route.id)},
           parentId: ${JSON.stringify(route.parentId)},
           path: ${JSON.stringify(route.path)},
           index: ${JSON.stringify(route.index)},
           caseSensitive: ${JSON.stringify(route.caseSensitive)},
-          module: route${index}
+          module: ${isLazy ? "{}" : `route${index}`}${isLazy ? `,\n          load: loadRoute${index}` : ""}
         }`;
           })
           .join(",\n  ")}

@@ -25,6 +25,11 @@ export type ServerRouteManifest = RouteManifest<Omit<ServerRoute, "children">>;
 export interface ServerRoute extends Route {
   children: ServerRoute[];
   module: ServerRouteModule;
+  /**
+   * Lazily loads the server route module in development.
+   * @internal
+   */
+  load?: () => Promise<ServerRouteModule>;
 }
 
 function groupRoutesByParentId(manifest: ServerRouteManifest) {
