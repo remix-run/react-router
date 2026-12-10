@@ -1304,6 +1304,12 @@ export function createRouter(init: RouterInit): Router {
   // must not match or complete it until discovery finishes.
   let pendingNavigationDiscoverySignal: AbortSignal | null = null;
 
+  // Snapshots of `state.loaderData` captured by pending navigations and
+  // takeover-eligible fetcher revalidations so reused data dropped by a
+  // concurrent fetcher error can be restored at commit, while still honoring
+  // intentional removals (such as RSC `_elementSkipped`).
+  let pendingReusedLoaderData = new Set<RouteData>();
+
   // Fetchers that triggered data reloads as a result of their actions
   let fetchReloadIds = new Map<string, number>();
 
@@ -1442,6 +1448,7 @@ export function createRouter(init: RouterInit): Router {
       removePageHideEventListener();
     }
     subscribers.clear();
+    pendingReusedLoaderData.clear();
     pendingNavigationController && pendingNavigationController.abort();
     state.fetchers.forEach((_, key) => deleteFetcher(state.fetchers, key));
     state.blockers.forEach((_, key) => deleteBlocker(key));
@@ -2636,31 +2643,12 @@ export function createRouter(init: RouterInit): Router {
       return { shortCircuited: true };
     }
 
-    if (shouldUpdateNavigationState) {
-      let updates: Partial<RouterState> = {};
-      if (!isFogOfWar) {
-        // Only update navigation/actionNData if we didn't already do it above
-        updates.navigation = loadingNavigation;
-        let actionData = getUpdatedActionData(pendingActionResult);
-        if (actionData !== undefined) {
-          updates.actionData = actionData;
-        }
-      }
-      if (revalidatingFetchers.length > 0) {
-        updates.fetchers = getUpdatedRevalidatingFetchers(revalidatingFetchers);
-      }
-      updateState(updates, { flushSync });
+    let reusedLoaderData = initialHydration
+      ? null
+      : getReusedLoaderData(state.loaderData, matches);
+    if (reusedLoaderData) {
+      pendingReusedLoaderData.add(reusedLoaderData);
     }
-
-    revalidatingFetchers.forEach((rf) => {
-      abortFetcher(rf.key);
-      if (rf.controller) {
-        // Fetchers use an independent AbortController so that aborting a fetcher
-        // (via deleteFetcher) does not abort the triggering navigation that
-        // triggered the revalidation
-        fetchControllers.set(rf.key, rf.controller);
-      }
-    });
 
     // Proxy navigation abort through to revalidation fetchers
     let abortPendingFetchRevalidations = () =>
@@ -2670,15 +2658,45 @@ export function createRouter(init: RouterInit): Router {
           abortFetcher(rf.key);
         }
       });
-    if (pendingNavigationController) {
-      pendingNavigationController.signal.addEventListener(
-        "abort",
-        abortPendingFetchRevalidations,
-      );
-    }
 
-    let { loaderResults, fetcherResults } =
-      await callLoadersAndMaybeResolveData(
+    let loaderResults: Record<string, DataResult>;
+    let fetcherResults: Record<string, DataResult>;
+    try {
+      if (shouldUpdateNavigationState) {
+        let updates: Partial<RouterState> = {};
+        if (!isFogOfWar) {
+          // Only update navigation/actionNData if we didn't already do it above
+          updates.navigation = loadingNavigation;
+          let actionData = getUpdatedActionData(pendingActionResult);
+          if (actionData !== undefined) {
+            updates.actionData = actionData;
+          }
+        }
+        if (revalidatingFetchers.length > 0) {
+          updates.fetchers =
+            getUpdatedRevalidatingFetchers(revalidatingFetchers);
+        }
+        updateState(updates, { flushSync });
+      }
+
+      revalidatingFetchers.forEach((rf) => {
+        abortFetcher(rf.key);
+        if (rf.controller) {
+          // Fetchers use an independent AbortController so that aborting a fetcher
+          // (via deleteFetcher) does not abort the triggering navigation that
+          // triggered the revalidation
+          fetchControllers.set(rf.key, rf.controller);
+        }
+      });
+
+      if (pendingNavigationController) {
+        pendingNavigationController.signal.addEventListener(
+          "abort",
+          abortPendingFetchRevalidations,
+        );
+      }
+
+      ({ loaderResults, fetcherResults } = await callLoadersAndMaybeResolveData(
         dsMatches,
         revalidatingFetchers,
         request,
@@ -2686,7 +2704,12 @@ export function createRouter(init: RouterInit): Router {
         scopedContext,
         dataStrategyInitiator,
         historyAction,
-      );
+      ));
+    } finally {
+      if (reusedLoaderData) {
+        pendingReusedLoaderData.delete(reusedLoaderData);
+      }
+    }
 
     if (request.signal.aborted) {
       return { shortCircuited: true };
@@ -2763,6 +2786,16 @@ export function createRouter(init: RouterInit): Router {
       let newClientErrors = errors ?? null;
       errors = { ...state.errors, ...errors };
       clientErrors.set(errors, newClientErrors);
+    }
+
+    if (reusedLoaderData) {
+      restoreReusedLoaderData(
+        loaderData,
+        reusedLoaderData,
+        state.loaderData,
+        matches,
+        errors,
+      );
     }
 
     let didUpdateFetcherRedirects = markFetchRedirectsDone(workingFetchers);
@@ -3166,34 +3199,16 @@ export function createRouter(init: RouterInit): Router {
       callSiteDefaultShouldRevalidate,
     );
 
-    // Build an updated fetchers map for the updateState call below without
-    // mutating state.fetchers.  Set the submitting fetcher into loading state
-    // and put all revalidating fetchers (except the current one) into loading
-    // state as well.
-    let loadFetcher = getLoadingFetcher(submission, actionResult.data);
-    let workingFetchers = new Map(state.fetchers);
-    workingFetchers.set(key, loadFetcher);
-
-    // Put all revalidating fetchers into the loading state, except for the
-    // current fetcher which we want to keep in it's current loading state which
-    // contains it's action submission info + action data
-    revalidatingFetchers
-      .filter((rf) => rf.key !== key)
-      .forEach((rf) => {
-        let staleKey = rf.key;
-        let existingFetcher = workingFetchers.get(staleKey);
-        let revalidatingFetcher = getLoadingFetcher(
-          undefined,
-          existingFetcher ? existingFetcher.data : undefined,
-        );
-        workingFetchers.set(staleKey, revalidatingFetcher);
-        abortFetcher(staleKey);
-        if (rf.controller) {
-          fetchControllers.set(staleKey, rf.controller);
-        }
-      });
-
-    updateState({ fetchers: workingFetchers });
+    let canTakeOverNavigation =
+      state.navigation.state === "loading" &&
+      loadId > pendingNavigationLoadId &&
+      !isNavigationAwaitingDiscovery();
+    let reusedLoaderData = canTakeOverNavigation
+      ? getReusedLoaderData(state.loaderData, matches)
+      : null;
+    if (reusedLoaderData) {
+      pendingReusedLoaderData.add(reusedLoaderData);
+    }
 
     let abortPendingFetchRevalidations = () =>
       revalidatingFetchers.forEach((rf) => {
@@ -3203,20 +3218,56 @@ export function createRouter(init: RouterInit): Router {
         }
       });
 
-    abortController.signal.addEventListener(
-      "abort",
-      abortPendingFetchRevalidations,
-    );
+    let loaderResults: Record<string, DataResult>;
+    let fetcherResults: Record<string, DataResult>;
+    try {
+      // Build an updated fetchers map for the updateState call below without
+      // mutating state.fetchers.  Set the submitting fetcher into loading state
+      // and put all revalidating fetchers (except the current one) into loading
+      // state as well.
+      let loadFetcher = getLoadingFetcher(submission, actionResult.data);
+      let workingFetchers = new Map(state.fetchers);
+      workingFetchers.set(key, loadFetcher);
 
-    let { loaderResults, fetcherResults } =
-      await callLoadersAndMaybeResolveData(
+      // Put all revalidating fetchers into the loading state, except for the
+      // current fetcher which we want to keep in it's current loading state which
+      // contains it's action submission info + action data
+      revalidatingFetchers
+        .filter((rf) => rf.key !== key)
+        .forEach((rf) => {
+          let staleKey = rf.key;
+          let existingFetcher = workingFetchers.get(staleKey);
+          let revalidatingFetcher = getLoadingFetcher(
+            undefined,
+            existingFetcher ? existingFetcher.data : undefined,
+          );
+          workingFetchers.set(staleKey, revalidatingFetcher);
+          abortFetcher(staleKey);
+          if (rf.controller) {
+            fetchControllers.set(staleKey, rf.controller);
+          }
+        });
+
+      updateState({ fetchers: workingFetchers });
+
+      abortController.signal.addEventListener(
+        "abort",
+        abortPendingFetchRevalidations,
+      );
+
+      ({ loaderResults, fetcherResults } = await callLoadersAndMaybeResolveData(
         dsMatches,
         revalidatingFetchers,
         revalidationRequest,
         nextLocation,
         scopedContext,
         "fetcher",
-      );
+      ));
+    } finally {
+      if (reusedLoaderData) {
+        pendingReusedLoaderData.delete(reusedLoaderData);
+      }
+    }
 
     if (abortController.signal.aborted) {
       // Drop this before the aborted bail-out below.  An aborted fetcher goes
@@ -3326,6 +3377,16 @@ export function createRouter(init: RouterInit): Router {
       // now that we're completing the navigation on its behalf
       markFetchRedirectsDone(finalFetchers);
 
+      if (reusedLoaderData) {
+        restoreReusedLoaderData(
+          loaderData,
+          reusedLoaderData,
+          state.loaderData,
+          matches,
+          errors,
+        );
+      }
+
       completeNavigation(state.navigation.location, {
         matches,
         loaderData,
@@ -3333,6 +3394,20 @@ export function createRouter(init: RouterInit): Router {
         fetchers: finalFetchers,
       });
     } else {
+      // Keep active snapshots in sync with fresher loaderData produced by a
+      // concurrent background fetcher so a later fetcher error doesn't fall
+      // back to an older value.
+      for (let [id, value] of Object.entries(loaderData)) {
+        if (value === ResetLoaderDataSymbol) {
+          continue;
+        }
+        for (let reused of pendingReusedLoaderData) {
+          if (Object.prototype.hasOwnProperty.call(reused, id)) {
+            reused[id] = value;
+          }
+        }
+      }
+
       // otherwise just update with the fetcher data, preserving any existing
       // loaderData for loaders that did not need to reload.  We have to
       // manually merge here since we aren't going through completeNavigation
@@ -4328,6 +4403,20 @@ export function createRouter(init: RouterInit): Router {
     // updating the tree while validating the update algorithm.
     _internalSetRoutes,
     _internalSetStateDoNotUseOrYouWillBreakYourApp(newState) {
+      if (newState.loaderData) {
+        // Respect intentional loaderData updates and removals (such as RSC
+        // `_elementSkipped` deleting a route's key) so an in-flight navigation
+        // or fetcher takeover does not restore removed keys or stale values.
+        for (let reused of pendingReusedLoaderData) {
+          for (let id of Object.keys(reused)) {
+            if (Object.prototype.hasOwnProperty.call(newState.loaderData, id)) {
+              reused[id] = newState.loaderData[id];
+            } else {
+              delete reused[id];
+            }
+          }
+        }
+      }
       updateState(newState);
     },
   };
@@ -7500,6 +7589,50 @@ function processLoaderData(
     });
 
   return { loaderData, errors };
+}
+
+// Capture the current data for the matched routes so we can still reuse it for
+// any loaders we skip (via `shouldRevalidate` or `dataStrategy`) if a concurrent
+// fetcher removes it from `state.loaderData` (i.e., via an ancestor error)
+// before this load completes the navigation.
+function getReusedLoaderData(
+  loaderData: RouteData,
+  matches: DataRouteMatch[],
+): RouteData {
+  let reusedLoaderData: RouteData = {};
+  matches.forEach((m) => {
+    if (
+      m.route.loader &&
+      Object.prototype.hasOwnProperty.call(loaderData, m.route.id)
+    ) {
+      reusedLoaderData[m.route.id] = loaderData[m.route.id];
+    }
+  });
+  return reusedLoaderData;
+}
+
+// Restore reused data that was removed from `currentLoaderData` while our
+// loaders were running.  Routes below an error boundary don't keep their data.
+function restoreReusedLoaderData(
+  loaderData: RouteData,
+  reusedLoaderData: RouteData,
+  currentLoaderData: RouteData,
+  matches: DataRouteMatch[],
+  errors: RouteData | null | undefined,
+) {
+  for (let match of matches) {
+    let id = match.route.id;
+    if (
+      Object.prototype.hasOwnProperty.call(reusedLoaderData, id) &&
+      !Object.prototype.hasOwnProperty.call(loaderData, id) &&
+      !Object.prototype.hasOwnProperty.call(currentLoaderData, id)
+    ) {
+      loaderData[id] = reusedLoaderData[id];
+    }
+    if (errors && Object.prototype.hasOwnProperty.call(errors, id)) {
+      break;
+    }
+  }
 }
 
 function mergeLoaderData(
