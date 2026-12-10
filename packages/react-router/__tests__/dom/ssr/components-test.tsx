@@ -1,6 +1,7 @@
 import { createStaticHandler } from "react-router";
 import { act, fireEvent, render } from "@testing-library/react";
 import * as React from "react";
+import { renderToString } from "react-dom/server.node";
 
 import {
   createMemoryRouter,
@@ -532,6 +533,146 @@ describe("<Links />", () => {
 });
 
 describe("<Scripts />", () => {
+  it("omits fetchpriority on modulepreload links by default", async () => {
+    let staticHandlerContext = await createStaticHandler([
+      { id: "root", path: "/" },
+    ]).query(new Request("http://localhost/"));
+
+    invariant(
+      !(staticHandlerContext instanceof Response),
+      "Expected a context",
+    );
+
+    let context = mockEntryContext({
+      staticHandlerContext,
+      manifest: {
+        routes: {
+          root: {
+            hasLoader: false,
+            hasAction: false,
+            hasErrorBoundary: false,
+            id: "root",
+            module: "root.js",
+            path: "/",
+          },
+        },
+        entry: {
+          imports: ["preload-a.js", "preload-b.js"],
+          module: "entry.js",
+        },
+        url: "manifest.js",
+        version: "",
+      },
+      routeDiscovery: { mode: "initial", manifestPath: "/__manifest" },
+      routeModules: {
+        root: {
+          default: () => (
+            <>
+              <h1>Root</h1>
+              <Scripts />
+            </>
+          ),
+        },
+      },
+    });
+
+    let html = renderToString(
+      <ServerRouter context={context} url="http://localhost/" />,
+    );
+    let doc = new DOMParser().parseFromString(html, "text/html");
+
+    let modulePreloads = doc.querySelectorAll('link[rel="modulepreload"]');
+    expect(modulePreloads.length).toBeGreaterThan(0);
+    modulePreloads.forEach((link) => {
+      expect(link.getAttribute("fetchpriority")).toBeNull();
+    });
+  });
+
+  it("sets fetchpriority on entry-import and route modulepreload links via modulePreloadFetchPriority without leaking to manifest, entry module, or scripts", async () => {
+    let staticHandlerContext = await createStaticHandler([
+      { id: "root", path: "/" },
+    ]).query(new Request("http://localhost/"));
+
+    invariant(
+      !(staticHandlerContext instanceof Response),
+      "Expected a context",
+    );
+
+    let context = mockEntryContext({
+      staticHandlerContext,
+      manifest: {
+        routes: {
+          root: {
+            hasLoader: false,
+            hasAction: false,
+            hasErrorBoundary: false,
+            id: "root",
+            module: "root.js",
+            imports: ["route-import.js"],
+            path: "/",
+          },
+        },
+        entry: {
+          imports: ["preload-a.js", "preload-b.js"],
+          module: "entry.js",
+        },
+        sri: {
+          "root.js": "sha384-root",
+        },
+        url: "manifest.js",
+        version: "",
+      },
+      routeDiscovery: { mode: "initial", manifestPath: "/__manifest" },
+      routeModules: {
+        root: {
+          default: () => (
+            <>
+              <h1>Root</h1>
+              <Scripts modulePreloadFetchPriority="low" />
+            </>
+          ),
+        },
+      },
+    });
+
+    let html = renderToString(
+      <ServerRouter context={context} url="http://localhost/" />,
+    );
+    let doc = new DOMParser().parseFromString(html, "text/html");
+
+    let manifestLink = doc.querySelector(
+      'link[rel="modulepreload"][href="manifest.js"]',
+    );
+    expect(manifestLink).not.toBeNull();
+    expect(manifestLink?.getAttribute("fetchpriority")).toBeNull();
+
+    let entryLink = doc.querySelector(
+      'link[rel="modulepreload"][href="entry.js"]',
+    );
+    expect(entryLink).not.toBeNull();
+    expect(entryLink?.getAttribute("fetchpriority")).toBeNull();
+
+    for (let href of [
+      "preload-a.js",
+      "preload-b.js",
+      "root.js",
+      "route-import.js",
+    ]) {
+      let preloadLink = doc.querySelector(
+        `link[rel="modulepreload"][href="${href}"]`,
+      );
+      expect(preloadLink).not.toBeNull();
+      expect(preloadLink?.getAttribute("fetchpriority")).toBe("low");
+    }
+
+    let scripts = doc.querySelectorAll("script");
+    expect(scripts.length).toBeGreaterThan(0);
+    scripts.forEach((script) => {
+      expect(script.getAttribute("fetchpriority")).toBeNull();
+      expect(script.getAttribute("modulepreloadfetchpriority")).toBeNull();
+    });
+  });
+
   it("propagates nonce to modulepreload links", async () => {
     let staticHandlerContext = await createStaticHandler([
       { id: "root", path: "/" },
