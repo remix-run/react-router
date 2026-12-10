@@ -1295,6 +1295,14 @@ describe("fetchers", () => {
         expect(A.loaders.foo.signal.aborted).toBe(true);
         expect(A.fetcher.state).toBe("idle");
         expect(A.fetcher.data).toBe("A");
+
+        // A's late results must not overwrite B's
+        await A.loaders.root.resolve("A root");
+        await A.loaders.foo.resolve("A");
+        expect(t.router.state.loaderData).toEqual({
+          root: "A,B root",
+          foo: "A,B",
+        });
       });
     });
 
