@@ -12,12 +12,13 @@ export function getNormalizedPath(request: Request): Path {
     pathname = pathname.replace(/\.data$/, "");
   }
 
-  // Strip _routes param
-  let searchParams = new URLSearchParams(url.search);
-  searchParams.delete("_routes");
-  let search = searchParams.toString();
-  if (search) {
-    search = `?${search}`;
+  let search = url.search;
+  if (url.searchParams.has("_routes")) {
+    let fields = search
+      .slice(1)
+      .split("&")
+      .filter((field) => !new URLSearchParams(`?${field}`).has("_routes"));
+    search = fields.length ? `?${fields.join("&")}` : "";
   }
 
   // Don't touch index params here - they're needed for router matching and are
