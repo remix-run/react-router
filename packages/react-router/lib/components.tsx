@@ -754,10 +754,15 @@ export function RouterProvider({
     [state.loaderData, state.actionData, state.errors],
   );
 
+  // Snapshot the fetcher data alongside the state it was produced with. The
+  // data itself is written to a ref before the router state is committed, so
+  // reading the live map during an unrelated render would hand a component
+  // data that its effect dependencies have not seen yet; the render that
+  // commits the new state is the one that publishes it (GH#15724).
   let fetchersContext = React.useMemo(
     () => ({
       fetchers: state.fetchers,
-      fetcherData: fetcherData.current,
+      fetcherData: new Map(fetcherData.current),
     }),
     [state.fetchers],
   );
