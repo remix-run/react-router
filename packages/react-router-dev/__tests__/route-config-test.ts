@@ -1,5 +1,6 @@
 import path from "node:path";
 import { normalize as normalizePath } from "pathe";
+import { matchRoutes } from "react-router";
 
 import {
   validateRouteConfig,
@@ -339,6 +340,23 @@ describe("route config", () => {
     });
 
     describe("prefix", () => {
+      it("keeps nested route paths relative when the prefix is empty", () => {
+        let routes = [
+          route("orders", "routes/orders.tsx"),
+          index("routes/index.tsx"),
+          layout("routes/layout.tsx", [route("help", "routes/help.tsx")]),
+        ];
+        let prefixedRoutes = prefix("", routes);
+        let [orders] = prefixedRoutes;
+
+        let matches = matchRoutes(
+          [{ path: "account", children: [{ path: orders.path }] }],
+          "/account/orders",
+        );
+        expect(matches?.at(-1)?.pathname).toBe("/account/orders");
+        expect(prefixedRoutes).toEqual(routes);
+      });
+
       it("adds a prefix to routes", () => {
         expect(prefix("prefix", [route("route", "routes/route.tsx")]))
           .toMatchInlineSnapshot(`
