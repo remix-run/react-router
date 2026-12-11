@@ -20,6 +20,7 @@ import {
   DataRouterDataContext,
   DataRouterNavigationContext,
   DataRouterStateContext,
+  RSCRouterContext,
 } from "../../../lib/context";
 import invariant from "../../../lib/dom/ssr/invariant";
 import { ServerRouter } from "../../../lib/dom/ssr/server";
@@ -155,6 +156,75 @@ function itPrefetchesPageLinks<
 
 describe("<Link />", () => {
   itPrefetchesPageLinks(Link);
+
+  describe("prefetching the current page", () => {
+    function getDataPrefetchHref(
+      to: string,
+      { basename, rsc = false }: { basename?: string; rsc?: boolean } = {},
+    ) {
+      let context = mockFrameworkContext({
+        routeModules: { idk: { default: () => null } },
+        manifest: {
+          routes: {
+            idk: {
+              hasLoader: true,
+              hasAction: false,
+              hasErrorBoundary: false,
+              id: "idk",
+              module: "idk.js",
+            },
+          },
+          entry: { imports: [], module: "" },
+          url: "",
+          version: "",
+        },
+      });
+      let router = createMemoryRouter(
+        [
+          {
+            id: "idk",
+            path: "/:page",
+            loader: () => null,
+            element: <Link to={to} prefetch="render" />,
+          },
+        ],
+        {
+          basename,
+          initialEntries: [`${basename ?? ""}/idk`],
+          hydrationData: { loaderData: { idk: null } },
+        },
+      );
+      let { container, unmount } = render(
+        <RSCRouterContext.Provider value={rsc}>
+          <FrameworkContext.Provider value={context}>
+            <RouterProvider router={router} />
+          </FrameworkContext.Provider>
+        </RSCRouterContext.Provider>,
+      );
+      let href = container.ownerDocument
+        .querySelector('link[rel="prefetch"][as="fetch"]')
+        ?.getAttribute("href");
+      unmount();
+      return href;
+    }
+
+    it("does not prefetch data for the current page", () => {
+      expect(getDataPrefetchHref("/idk")).toBeUndefined();
+      expect(getDataPrefetchHref("/other")).toBe("/other.data");
+    });
+
+    it("does not prefetch data for the current page with a basename", () => {
+      let opts = { basename: "/base" };
+      expect(getDataPrefetchHref("/idk", opts)).toBeUndefined();
+      expect(getDataPrefetchHref("/other", opts)).toBe("/base/other.data");
+    });
+
+    it("does not prefetch RSC data for the current page with a basename", () => {
+      let opts = { basename: "/base", rsc: true };
+      expect(getDataPrefetchHref("/idk", opts)).toBeUndefined();
+      expect(getDataPrefetchHref("/other", opts)).toBe("/base/other.rsc");
+    });
+  });
 });
 
 describe("<NavLink />", () => {
