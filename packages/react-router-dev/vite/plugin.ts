@@ -2929,9 +2929,15 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
             invariant(buildManifest, "Expected build manifest");
             updateServerBundlePaths();
 
+            // Cloudflare's preview and deploy tooling read the server build
+            // output even without SSR, so leave it in place for them
+            let isCloudflare = viteConfig.plugins.some(
+              ({ name }) => name === "vite-plugin-cloudflare",
+            );
+
             // SPA Mode and pre-rendering need the server build to generate HTML,
             // so it can only be removed once the earlier post hooks are done
-            if (!reactRouterConfig.ssr) {
+            if (!reactRouterConfig.ssr && !isCloudflare) {
               let serverBuildDirectory = getServerBuildDirectory(viteConfig);
               viteConfig.logger.info(
                 [
