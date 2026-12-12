@@ -1439,19 +1439,6 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           },
         };
       },
-      // buildApp: {
-      //   order: "post",
-      //   handler: async (builder) => {
-      //     let { reactRouterConfig } = ctx;
-
-      //     let serverBuildDirectory =
-      //       builder.environments.ssr.config?.build?.outDir;
-      //     if (serverBuildDirectory && !reactRouterConfig.ssr) {
-      //       // For both SPA mode and prerendering, we can remove the server builds
-      //       rmSync(serverBuildDirectory, { force: true, recursive: true });
-      //     }
-      //   },
-      // },
       configEnvironment(name, options) {
         if (isReactRouterServerEnvironment(ctx, name)) {
           const vite = getVite();
@@ -2941,6 +2928,20 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
             let { buildManifest, reactRouterConfig } = ctx;
             invariant(buildManifest, "Expected build manifest");
             updateServerBundlePaths();
+
+            // SPA Mode and pre-rendering need the server build to generate HTML,
+            // so it can only be removed once the earlier post hooks are done
+            if (!reactRouterConfig.ssr) {
+              let serverBuildDirectory = getServerBuildDirectory(viteConfig);
+              viteConfig.logger.info(
+                [
+                  "Removing the server build in",
+                  colors.green(serverBuildDirectory),
+                  "due to ssr:false",
+                ].join(" "),
+              );
+              await rm(serverBuildDirectory, { force: true, recursive: true });
+            }
 
             await reactRouterConfig.buildEnd?.({
               buildManifest,
