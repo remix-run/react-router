@@ -246,18 +246,16 @@ test.describe("vite-plugin-cloudflare", () => {
   });
 
   test("keeps the server build with ssr:false", async () => {
-    const files = defineFiles();
+    // Use the template's own routes: the ones from `defineFiles` export a
+    // server `loader`, which `ssr: false` rejects
     const cwd = await createProject(
-      {
-        ...(await files({ port: 0 })),
-        "react-router.config.ts": reactRouterConfig({ ssr: false }),
-      },
+      { "react-router.config.ts": reactRouterConfig({ ssr: false }) },
       "vite-plugin-cloudflare-template",
     );
 
     const buildResult = build({ cwd });
 
-    expect(buildResult.status).toBe(0);
+    expect(buildResult.status, buildResult.stderr.toString()).toBe(0);
     expect(fs.existsSync(path.join(cwd, "build/server/wrangler.json"))).toBe(
       true,
     );
