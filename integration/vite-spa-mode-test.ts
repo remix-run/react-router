@@ -103,6 +103,29 @@ test.describe("SPA Mode", () => {
             expect(response.status).toBe(404);
           });
 
+          [undefined, ["/"]].forEach((prerender) => {
+            let type = prerender ? "pre-rendering" : "SPA Mode";
+            test(`removes the server build after ${type} with ssr:false`, async () => {
+              let cwd = await createProject({
+                "react-router.config.ts": reactRouterConfig({
+                  ssr: false,
+                  prerender,
+                  splitRouteModules,
+                }),
+              });
+
+              let result = build({ cwd });
+              expect(result.status).toBe(0);
+              expect(result.stdout.toString("utf8")).toContain(
+                "due to ssr:false",
+              );
+              expect(fs.existsSync(path.join(cwd, "build/server"))).toBe(false);
+              expect(
+                fs.existsSync(path.join(cwd, "build/client/index.html")),
+              ).toBe(true);
+            });
+          });
+
           test("errors on server-only exports", async () => {
             let cwd = await createProject({
               "react-router.config.ts": reactRouterConfig({
