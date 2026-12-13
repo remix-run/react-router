@@ -36,6 +36,11 @@ import { validatePluginOrder } from "../plugins/validate-plugin-order";
 import { warnOnClientSourceMaps } from "../plugins/warn-on-client-source-maps";
 import { prerender } from "../plugins/prerender";
 import { getPrerenderRedirectHtml } from "../prerender-redirect";
+import {
+  basenameStartsWithBase,
+  getPrerenderOutputPathname,
+  stripViteBase,
+} from "../prerender-paths";
 import { getPrerenderPaths } from "../plugin";
 
 const redirectStatusCodes = new Set([301, 302, 303, 307, 308]);
@@ -190,7 +195,7 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
           config.basename !== "/" &&
           viteCommand === "serve" &&
           !viteUserConfig.server?.middlewareMode &&
-          !config.basename.startsWith(viteUserConfig.base)
+          !basenameStartsWithBase(config.basename, viteUserConfig.base)
         ) {
           throw new Error(
             "When using the React Router `basename` and the Vite `base` config, " +
@@ -425,9 +430,16 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
         ) {
           previewServer.middlewares.use(async (req, res, next) => {
             try {
+              const pathname = stripViteBase(
+                new URL(req.url || "/", "http://localhost").pathname,
+                resolvedViteConfig.base,
+              );
+              if (pathname == null) {
+                return next();
+              }
               const htmlFileBase = (
-                (req.url || "/") +
-                (req.url?.endsWith("/") ? "" : "/") +
+                pathname +
+                (pathname.endsWith("/") ? "" : "/") +
                 "index.html"
               ).slice(1);
               const htmlFilePath = path.join(
@@ -731,7 +743,7 @@ export default assetsManifest.clientVersion;
     },
     validatePluginOrder(),
     warnOnClientSourceMaps(),
-    prerender({
+    prerender<{ manifest?: boolean; isSpaFallback?: boolean }>({
       config() {
         return {
           concurrency: getPrerenderConcurrencyConfig(config),
@@ -760,13 +772,21 @@ export default assetsManifest.clientVersion;
           prerenderPaths.add("/__spa-fallback.html");
         }
 
-        return Array.from(prerenderPaths).map(
-          (prerenderPath) =>
-            `http://localhost${basename}${prerenderPath.slice(1)}`,
-        );
+        return Array.from(prerenderPaths).map((prerenderPath) => ({
+          request: `http://localhost${basename}${prerenderPath.slice(1)}`,
+          metadata:
+            prerenderPath === "/__spa-fallback.html"
+              ? { isSpaFallback: true }
+              : undefined,
+        }));
       },
       async postProcess(request, response, metadata) {
         let url = new URL(request.url);
+        let outputPathname = getPrerenderOutputPathname(
+          url.pathname,
+          resolvedViteConfig.base,
+        );
+        let isSpaFallback = Boolean(metadata?.isSpaFallback);
 
         let isRedirect = redirectStatusCodes.has(response.status);
 
@@ -774,7 +794,7 @@ export default assetsManifest.clientVersion;
           !isRedirect &&
           response.status !== 200 &&
           response.status !== 202 &&
-          !(url.pathname === "/__spa-fallback.html" && response.status === 404)
+          !(isSpaFallback && response.status === 404)
         ) {
           throw new Error(
             `Prerender (data): Received a ${response.status} status code from ` +
@@ -787,7 +807,7 @@ export default assetsManifest.clientVersion;
         if (metadata?.manifest) {
           return [
             {
-              path: url.pathname,
+              path: outputPathname,
               contents: await response.text(),
             },
           ];
@@ -815,12 +835,12 @@ export default assetsManifest.clientVersion;
           {
             path:
               isHtml || redirectBody
-                ? url.pathname === "/__spa-fallback.html"
+                ? isSpaFallback
                   ? "__spa-fallback.html"
-                  : (url.pathname.endsWith("/")
-                      ? url.pathname
-                      : url.pathname + "/") + "index.html"
-                : url.pathname,
+                  : (outputPathname.endsWith("/")
+                      ? outputPathname
+                      : outputPathname + "/") + "index.html"
+                : outputPathname,
             contents:
               redirectBody ||
               (isHtml
@@ -844,12 +864,11 @@ export default assetsManifest.clientVersion;
             }
 
             files.push({
-              path:
-                url.pathname === "/"
-                  ? "_.rsc"
-                  : (url.pathname === "/__spa-fallback.html"
-                      ? "__spa-fallback"
-                      : url.pathname) + ".rsc",
+              path: isSpaFallback
+                ? "__spa-fallback.rsc"
+                : outputPathname.endsWith("/")
+                  ? `${outputPathname}_.rsc`
+                  : `${outputPathname}.rsc`,
               contents: rscData,
             });
           }

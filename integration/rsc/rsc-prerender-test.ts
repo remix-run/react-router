@@ -1,9 +1,17 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 import { js } from "../helpers/create-fixture";
 import type { TemplateName, Files } from "../helpers/vite";
-import { reactRouterConfig, test } from "../helpers/vite";
+import {
+  build,
+  createProject,
+  reactRouterConfig,
+  test,
+  viteConfig,
+} from "../helpers/vite";
 
 type PrerenderPaths =
   | boolean
@@ -181,5 +189,40 @@ test.describe("rsc prerender", () => {
       .getByTestId("root-error-boundary")
       .textContent();
     expect(errorBoundary).toBe("Root Error Boundary");
+  });
+
+  test("strips Vite base from prerendered output paths", async () => {
+    const cwd = await createProject(
+      {
+        "react-router.config.ts": reactRouterConfig({
+          basename: "/test/",
+          prerender: true,
+          ssr: false,
+        }),
+        "vite.config.ts": await viteConfig.basic({
+          base: "/test/",
+          templateName: "rsc-vite-framework",
+        }),
+        "app/routes/_index.tsx": simplePage("index"),
+        "app/routes/about.tsx": simplePage("about"),
+      },
+      "rsc-vite-framework",
+    );
+
+    const result = build({ cwd });
+    expect(result.status, result.stderr.toString()).toBe(0);
+
+    const clientDir = path.join(cwd, "build", "client");
+    expect(fs.existsSync(path.join(clientDir, "index.html"))).toBe(true);
+    expect(fs.existsSync(path.join(clientDir, "_.rsc"))).toBe(true);
+    expect(fs.existsSync(path.join(clientDir, "about/index.html"))).toBe(true);
+    expect(fs.existsSync(path.join(clientDir, "about.rsc"))).toBe(true);
+    expect(fs.existsSync(path.join(clientDir, "__spa-fallback.html"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(clientDir, "__spa-fallback.rsc"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(clientDir, "test"))).toBe(false);
   });
 });

@@ -98,6 +98,10 @@ import { warnOnClientSourceMaps } from "./plugins/warn-on-client-source-maps";
 import type { PrerenderRequest } from "./plugins/prerender";
 import { prerender } from "./plugins/prerender";
 import { getPrerenderRedirectHtml } from "./prerender-redirect";
+import {
+  basenameStartsWithBase,
+  getPrerenderOutputPathname,
+} from "./prerender-paths";
 
 export type LoadCssContents = (
   viteDevServer: Vite.ViteDevServer,
@@ -720,7 +724,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
       reactRouterConfig.basename !== "/" &&
       viteCommand === "serve" &&
       !viteUserConfig.server?.middlewareMode &&
-      !reactRouterConfig.basename.startsWith(publicPath)
+      !basenameStartsWithBase(reactRouterConfig.basename, publicPath)
     ) {
       logger.error(
         colors.red(
@@ -2749,6 +2753,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
         return requests;
       },
       async postProcess(request, response, metadata) {
+        invariant(viteConfig);
         invariant(metadata);
 
         // Handle loader data responses
@@ -2769,7 +2774,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           return {
             files: [
               {
-                path: pathname,
+                path: getPrerenderOutputPathname(pathname, viteConfig.base),
                 contents: data,
               },
             ],
@@ -2796,7 +2801,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
           return [
             {
-              path: pathname,
+              path: getPrerenderOutputPathname(pathname, viteConfig.base),
               contents,
             },
           ];
@@ -2851,9 +2856,16 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           );
         }
 
+        let outputPathname = getPrerenderOutputPathname(
+          pathname,
+          viteConfig.base,
+        );
+
         return [
           {
-            path: `${pathname}/index.html`,
+            path: outputPathname.endsWith("/")
+              ? `${outputPathname}index.html`
+              : `${outputPathname}/index.html`,
             contents: html,
           },
         ];
@@ -4075,8 +4087,9 @@ function createResourceRouteRequest(
 function createSpaModeRequest(
   reactRouterConfig: ResolvedReactRouterConfig,
 ): PrerenderRequest<PrerenderMetadata> {
+  let normalizedPath = `${reactRouterConfig.basename}/`.replace(/\/\/+/g, "/");
   return {
-    request: new Request(`http://localhost${reactRouterConfig.basename}`, {
+    request: new Request(`http://localhost${normalizedPath}`, {
       headers: {
         // Enable SPA mode in the server runtime and only render down to the root
         "X-React-Router-SPA-Mode": "yes",
