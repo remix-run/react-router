@@ -17,7 +17,10 @@ import type { RoutesFormat } from "../config/format";
 import * as profiler from "../vite/profiler";
 import * as Typegen from "../typegen";
 import { preloadVite, getVite } from "../vite/vite";
-import { hasReactRouterRscPlugin } from "../vite/has-rsc-plugin";
+import {
+  loadViteResolveConfig,
+  resolveViteCliConfig,
+} from "../vite/has-rsc-plugin";
 import { restartWithMergedOptions } from "../restart-with-conditions";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -31,9 +34,16 @@ export async function routes(
   } = {},
 ): Promise<void> {
   rootDirectory = resolveRootDirectory(rootDirectory, flags);
+  let mode = flags.mode ?? "production";
+  let viteResolve = await loadViteResolveConfig({
+    root: rootDirectory,
+    configFile: flags.config,
+    mode,
+  });
   let configResult = await loadConfig({
     rootDirectory,
-    mode: flags.mode ?? "production",
+    mode,
+    viteResolve,
   });
 
   if (!configResult.ok) {
@@ -103,17 +113,16 @@ export async function generateEntry(
 
   let configDir = "defaults";
   let entriesToUse = entries;
-  let isRsc = false;
 
-  if (
-    await hasReactRouterRscPlugin({
-      root: rootDirectory,
-      viteBuildOptions: {
-        config: flags.config,
-        mode: flags.mode,
-      },
-    })
-  ) {
+  let { isRsc, viteResolve } = await resolveViteCliConfig({
+    root: rootDirectory,
+    viteBuildOptions: {
+      config: flags.config,
+      mode: flags.mode,
+    },
+  });
+
+  if (isRsc) {
     if (!entry) {
       await generateEntry("entry.client", rootDirectory, flags);
       await generateEntry("entry.rsc", rootDirectory, flags);
@@ -123,7 +132,6 @@ export async function generateEntry(
 
     configDir = "default-rsc-entries";
     entriesToUse = rscEntries;
-    isRsc = true;
   }
 
   // if no entry passed, attempt to create both
@@ -136,6 +144,7 @@ export async function generateEntry(
   let configResult = await loadConfig({
     rootDirectory,
     mode: flags.mode ?? "production",
+    viteResolve,
   });
 
   if (!configResult.ok) {
@@ -275,7 +284,7 @@ export async function typegen(
 ) {
   root = resolveRootDirectory(root, flags);
 
-  const rsc = await hasReactRouterRscPlugin({
+  const { isRsc: rsc, viteResolve } = await resolveViteCliConfig({
     root,
     viteBuildOptions: {
       config: flags.config,
@@ -292,6 +301,7 @@ export async function typegen(
       mode: flags.mode ?? "development",
       rsc,
       logger,
+      viteResolve,
     });
     await new Promise(() => {}); // keep alive
     return;
@@ -300,5 +310,6 @@ export async function typegen(
   await Typegen.run(root, {
     mode: flags.mode ?? "production",
     rsc,
+    viteResolve,
   });
 }

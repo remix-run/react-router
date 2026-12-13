@@ -23,6 +23,7 @@ import {
   getVite,
   preloadVite,
 } from "../vite";
+import { pickViteResolveConfig } from "../vite-runner";
 import { hasDependency } from "../has-dependency";
 import { getOptimizeDepsEntries } from "../optimize-deps-entries";
 import { resolveRelativeRouteFilePath } from "../resolve-relative-route-file-path";
@@ -162,10 +163,13 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
           mode,
         });
 
+        const viteResolve = pickViteResolveConfig(viteUserConfig.resolve);
+
         configLoaderPromise ??= createConfigLoader({
           rootDirectory,
           mode,
           watch,
+          viteResolve,
           validateConfig: (userConfig) => {
             let errors: string[] = [];
             if (userConfig.buildEnd) errors.push("buildEnd");
@@ -512,6 +516,7 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
                 {
                   mode,
                   rsc: true,
+                  viteResolve: pickViteResolveConfig(viteUserConfig.resolve),
                   // ignore `info` logs from typegen since they are
                   // redundant when Vite plugin logs are active
                   logger: vite.createLogger("warn", {

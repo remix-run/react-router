@@ -4,6 +4,7 @@ import * as Path from "pathe";
 import pc from "picocolors";
 import type { Logger } from "vite";
 
+import type * as ViteRunner from "../vite/vite-runner";
 import { type Context, createContext } from "./context";
 import {
   type VirtualFile,
@@ -44,13 +45,23 @@ async function write(...files: Array<VirtualFile>) {
 
 export async function run(
   rootDirectory: string,
-  { mode, rsc }: { mode: string; rsc: boolean },
+  {
+    mode,
+    rsc,
+    viteResolve,
+  }: { mode: string; rsc: boolean; viteResolve?: ViteRunner.ResolveConfig },
 ) {
   const lock = createLock(
     Path.join(rootDirectory, ".react-router", ".typegen.lock"),
   );
   await lock.act(async () => {
-    const ctx = await createContext({ rootDirectory, mode, rsc, watch: false });
+    const ctx = await createContext({
+      rootDirectory,
+      mode,
+      rsc,
+      watch: false,
+      viteResolve,
+    });
     await fs.rm(typesDirectory(ctx), rmOptions);
     await write(generateServerBuild(ctx), ...generateRoutes(ctx));
   });
@@ -62,14 +73,30 @@ export type Watcher = {
 
 export async function watch(
   rootDirectory: string,
-  { mode, logger, rsc }: { mode: string; logger?: Logger; rsc: boolean },
+  {
+    mode,
+    logger,
+    rsc,
+    viteResolve,
+  }: {
+    mode: string;
+    logger?: Logger;
+    rsc: boolean;
+    viteResolve?: ViteRunner.ResolveConfig;
+  },
 ): Promise<Watcher> {
   const lock = createLock(
     Path.join(rootDirectory, ".react-router", ".typegen.lock"),
   );
 
   const ctx = await lock.act(async () => {
-    const ctx = await createContext({ rootDirectory, mode, rsc, watch: true });
+    const ctx = await createContext({
+      rootDirectory,
+      mode,
+      rsc,
+      watch: true,
+      viteResolve,
+    });
     await fs.rm(typesDirectory(ctx), rmOptions);
     await write(generateServerBuild(ctx), ...generateRoutes(ctx));
     return ctx;
