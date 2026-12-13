@@ -45,6 +45,23 @@ describe("isIgnoredByWatcher", () => {
     expect(isIgnoredByWatcher(filePath, { root, appDirectory })).toBe(true);
   });
 
+  it("does not ignore explicitly watched files outside the app directory", () => {
+    let subDir = path.join(root, "shared");
+    fs.mkdirSync(subDir, { recursive: true });
+    let watchedFile = path.join(subDir, "routes.ts");
+    let siblingFile = path.join(subDir, "other.ts");
+    fs.writeFileSync(watchedFile, "");
+    fs.writeFileSync(siblingFile, "");
+    let watchedFiles = new Set([watchedFile]);
+
+    expect(
+      isIgnoredByWatcher(watchedFile, { root, appDirectory, watchedFiles }),
+    ).toBe(false);
+    expect(
+      isIgnoredByWatcher(siblingFile, { root, appDirectory, watchedFiles }),
+    ).toBe(true);
+  });
+
   it("ignores Unix socket files at the root level", async () => {
     let socketPath = path.join(root, "overmind.sock");
     let server = net.createServer();
