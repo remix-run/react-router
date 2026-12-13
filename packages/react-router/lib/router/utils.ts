@@ -2235,7 +2235,7 @@ export class DataWithResponseInit<D> {
  *   let formData = await request.formData();
  *   let item = await createItem(formData);
  *   return data(item, {
- *     headers: { "X-Custom-Header": "value" }
+ *     headers: { "X-Custom-Header": "value" },
  *     status: 201,
  *   });
  * }
@@ -2282,7 +2282,7 @@ export type RedirectFunction = (
  * import { redirect } from "react-router";
  *
  * export async function loader({ request }: Route.LoaderArgs) {
- *   if (!isLoggedIn(request))
+ *   if (!isLoggedIn(request)) {
  *     throw redirect("/login");
  *   }
  *
