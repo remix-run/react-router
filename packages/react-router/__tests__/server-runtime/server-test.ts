@@ -2303,6 +2303,86 @@ describe("shared server runtime", () => {
       });
     });
 
+    test("returns all routes when manifest paths exceed the matching budget", async () => {
+      let paths = Array.from({ length: 1000 }, (_, i) => `/${i}`).join(",");
+      let getManifest = async (build: ReturnType<typeof mockServerBuild>) => {
+        let handler = createRequestHandler(build, ServerMode.Test);
+        let result = await handler(
+          new Request(
+            `${baseUrl}/__manifest?paths=${paths}&version=${build.assets.version}`,
+          ),
+        );
+        expect(result.status).toBe(200);
+        return Object.keys(await result.json()).sort();
+      };
+
+      // A small route tree keeps the same paths within the budget
+      let smallBuild = mockServerBuild({
+        root: { default: {} },
+        "routes/1": { path: "1", parentId: "root" },
+        "routes/a": { path: "a", parentId: "root" },
+      });
+      expect(await getManifest(smallBuild)).toEqual(["root", "routes/1"]);
+
+      let routes: Parameters<typeof mockServerBuild>[0] = {
+        root: { default: {} },
+      };
+      for (let i = 0; i < 100; i++) {
+        routes[`routes/r${i}`] = { path: `r${i}`, parentId: "root" };
+      }
+      let largeBuild = mockServerBuild(routes);
+      expect(await getManifest(largeBuild)).toEqual(
+        Object.keys(largeBuild.assets.routes).sort(),
+      );
+    });
+
+    test("returns targeted matches for normal-sized batches on large route trees", async () => {
+      let routes: Parameters<typeof mockServerBuild>[0] = {
+        root: { default: {} },
+      };
+      for (let i = 0; i < 2000; i++) {
+        routes[`routes/r${i}`] = { path: `r${i}`, parentId: "root" };
+      }
+      let build = mockServerBuild(routes);
+      let handler = createRequestHandler(build, ServerMode.Test);
+      let paths = Array.from({ length: 20 }, (_, i) => `/r${i}`).join(",");
+
+      let result = await handler(
+        new Request(
+          `${baseUrl}/__manifest?paths=${paths}&version=${build.assets.version}`,
+        ),
+      );
+      expect(result.status).toBe(200);
+      expect(Object.keys(await result.json()).sort()).toEqual(
+        Array.from({ length: 20 }, (_, i) => `routes/r${i}`)
+          .concat(["root"])
+          .sort(),
+      );
+    });
+
+    test("marks full-route responses so clients switch to initial discovery", async () => {
+      let routes: Parameters<typeof mockServerBuild>[0] = {
+        root: { default: {} },
+      };
+      for (let i = 0; i < 2000; i++) {
+        routes[`routes/r${i}`] = { path: `r${i}`, parentId: "root" };
+      }
+      let build = mockServerBuild(routes);
+      let handler = createRequestHandler(build, ServerMode.Test);
+      let paths = Array.from({ length: 60 }, (_, i) => `/r${i}`).join(",");
+
+      let result = await handler(
+        new Request(
+          `${baseUrl}/__manifest?paths=${paths}&version=${build.assets.version}`,
+        ),
+      );
+      expect(result.status).toBe(200);
+      expect(Object.keys(await result.json()).length).toBe(2001);
+      expect(result.headers.get("X-React-Router-Route-Discovery")).toBe(
+        "initial",
+      );
+    });
+
     test("rejects manifest requests over the URL limit", async () => {
       let build = mockServerBuild({
         root: {

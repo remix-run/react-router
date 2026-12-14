@@ -363,6 +363,88 @@ describe("RSC server", () => {
       expect(response.status).toBe(200);
       expect(match?.payload.type).toBe("manifest");
     });
+
+    describe("large route trees", () => {
+      let routes: RSCRouteConfigEntry[] = [
+        {
+          id: "root",
+          path: "",
+          Component: () => null,
+          children: Array.from({ length: 2000 }, (_, i) => ({
+            id: `r${i}`,
+            path: `r${i}`,
+          })),
+        },
+      ];
+
+      async function getManifestMatch(paths: string[]) {
+        let { response, match } = await matchManifestRequest(
+          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          routes,
+        );
+        expect(response.status).toBe(200);
+        if (match?.payload.type !== "manifest") {
+          throw new Error("Expected a manifest payload");
+        }
+        return {
+          ids: (await match.payload.patches).map((patch) => patch.id),
+          routeDiscovery: (match.payload as any).routeDiscovery,
+        };
+      }
+
+      test("returns targeted patches for normal-sized batches", async () => {
+        let paths = Array.from({ length: 20 }, (_, i) => `/r${i}`);
+        let { ids, routeDiscovery } = await getManifestMatch(paths);
+        expect(ids.sort()).toEqual(
+          ["root", ...paths.map((p) => p.slice(1))].sort(),
+        );
+        expect(routeDiscovery).toBeUndefined();
+      });
+
+      test("tells the client when it receives all routes", async () => {
+        let paths = Array.from({ length: 60 }, (_, i) => `/r${i}`);
+        let { ids, routeDiscovery } = await getManifestMatch(paths);
+        expect(ids.length).toBe(2001);
+        expect(routeDiscovery).toEqual({ mode: "initial" });
+      });
+    });
+
+    describe("matching budget", () => {
+      let children: RSCRouteConfigEntry[] = Array.from(
+        { length: 100 },
+        (_, i) => ({ id: `r${i}`, path: `r${i}` }),
+      );
+      let routes: RSCRouteConfigEntry[] = [
+        { id: "root", path: "", Component: () => null, children },
+        { id: "sibling", path: "sibling", Component: () => null },
+      ];
+
+      async function getPatchIds(paths: string[]) {
+        let { response, match } = await matchManifestRequest(
+          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          routes,
+        );
+        expect(response.status).toBe(200);
+        if (match?.payload.type !== "manifest") {
+          throw new Error("Expected a manifest payload");
+        }
+        return (await match.payload.patches).map((patch) => patch.id);
+      }
+
+      test("returns all route patches when paths exceed the budget", async () => {
+        let paths = Array.from({ length: 1000 }, (_, i) => `/${i}`);
+        expect(await getPatchIds(paths)).toEqual([
+          "root",
+          ...children.map((r) => r.id),
+          "sibling",
+        ]);
+      });
+
+      test("counts repeated paths once", async () => {
+        let paths = Array.from({ length: 1000 }, () => "/r1");
+        expect(await getPatchIds(paths)).toEqual(["root", "r1"]);
+      });
+    });
   });
 
   describe("request methods", () => {
@@ -840,6 +922,7 @@ describe("RSC server", () => {
           { id: "splat", path: "*", Component: () => null },
         ],
       },
+      { id: "sibling", path: "sibling", Component: () => null },
     ];
 
     async function getPayload(pathname: string) {
@@ -873,11 +956,17 @@ describe("RSC server", () => {
     pathname = `/${Array.from({ length: 70 }, (_, i) => i % 10).join("/")}`;
     payload = await getPayload(pathname);
     expect(payload.routeDiscovery.mode).toBe("initial");
-    expect((await payload.patches).map((patch) => patch.id)).toEqual(["other"]);
+    expect((await payload.patches).map((patch) => patch.id)).toEqual([
+      "other",
+      "sibling",
+    ]);
 
     payload = await getPayload(`${pathname}.rsc`);
     expect(payload.routeDiscovery.mode).toBe("initial");
-    expect((await payload.patches).map((patch) => patch.id)).toEqual(["other"]);
+    expect((await payload.patches).map((patch) => patch.id)).toEqual([
+      "other",
+      "sibling",
+    ]);
     expect(routeDiscovery.mode).toBe("lazy");
   });
 
