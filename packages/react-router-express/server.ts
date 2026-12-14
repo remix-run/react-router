@@ -57,9 +57,11 @@ export function createRequestHandler({
     res: express.Response,
     next: express.NextFunction,
   ) => {
-    // URL parsing treats a literal backslash in the path as a forward slash, so
-    // reject it rather than route on a path that differs from the one received
-    if (req.originalUrl.split("?")[0].includes("\\")) {
+    // URL parsing treats a literal backslash in the path as a forward slash and
+    // removes some control characters, so reject them rather than route on a
+    // path that differs from the one received
+    // eslint-disable-next-line no-control-regex
+    if (/[\\\x00-\x1f]/.test(req.originalUrl.split("?")[0])) {
       res.status(400).type("text/plain").send("Bad Request");
       return;
     }

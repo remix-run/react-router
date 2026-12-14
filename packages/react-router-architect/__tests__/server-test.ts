@@ -133,6 +133,22 @@ describe("architect createRequestHandler", () => {
       expect(handler).not.toHaveBeenCalled();
     });
 
+    it("rejects request paths containing a control character", async () => {
+      let handler = jest.fn(async (req: Request) => {
+        return new Response(`URL: ${new URL(req.url).pathname}`);
+      });
+      mockedCreateRequestHandler.mockImplementation(() => handler);
+
+      // @ts-expect-error
+      await lambdaTester(createRequestHandler({ build: undefined }))
+        .event(createMockEvent({ rawPath: "/foo\tbar" }))
+        .expectResolve((res: any) => {
+          expect(res.statusCode).toBe(400);
+          expect(res.body).toBe("Bad Request");
+        });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
     it("allows percent-encoded backslashes in the request path", async () => {
       mockedCreateRequestHandler.mockImplementation(() => async (req) => {
         return new Response(`URL: ${new URL(req.url).pathname}`);

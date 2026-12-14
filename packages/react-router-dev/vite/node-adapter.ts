@@ -11,8 +11,9 @@ export type NodeRequestHandler = (
   res: ServerResponse,
 ) => Promise<void>;
 
-// URL parsing treats a literal backslash in the path as a forward slash, so
-// reject it rather than route on a path that differs from the one received.
+// URL parsing treats a literal backslash in the path as a forward slash and
+// removes some control characters, so reject them rather than route on a path
+// that differs from the one received.
 // Returns `true` if the request was rejected and a response has been sent.
 // Only needed where the `Request` is not created by `fromNodeRequest`.
 export function rejectInvalidRequestPath(
@@ -20,7 +21,8 @@ export function rejectInvalidRequestPath(
   nodeRes: ServerResponse,
 ): boolean {
   let url = nodeReq.originalUrl ?? nodeReq.url;
-  if (!url?.split("?")[0].includes("\\")) {
+  // eslint-disable-next-line no-control-regex
+  if (!url || !/[\\\x00-\x1f]/.test(url.split("?")[0])) {
     return false;
   }
   nodeRes.writeHead(400, { "Content-Type": "text/plain" });
@@ -43,7 +45,8 @@ export function fromNodeRequest(
 
   try {
     return createRequest(nodeReq, nodeRes);
-  } catch {
+  } catch (error) {
+    console.error(error);
     nodeRes.writeHead(400, { "Content-Type": "text/plain" });
     nodeRes.end("Bad Request");
     return null;

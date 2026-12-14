@@ -1,6 +1,6 @@
 import http from "node:http";
 import http2 from "node:http2";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { createRequestHandler as createReactRouterRequestHandler } from "react-router";
 
 import { createRequestListener } from "../server";
@@ -19,7 +19,7 @@ let mockedCreateRequestHandler =
     typeof createReactRouterRequestHandler
   >;
 
-type TestResponse = { status: number; text: string };
+type TestResponse = { status: number; statusText?: string; text: string };
 
 function createListener() {
   // We don't have a real app to test, but it doesn't matter. We won't ever
@@ -46,10 +46,34 @@ describe("node createRequestListener", () => {
         let text = "";
         res.setEncoding("utf8");
         res.on("data", (chunk) => (text += chunk));
-        res.on("end", () => resolve({ status: res.statusCode!, text }));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode!,
+            statusText: res.statusMessage!,
+            text,
+          }),
+        );
       });
       req.on("error", reject);
       req.end(body);
+    });
+  }
+
+  // Write the request line to a socket for request targets that `http.request`
+  // refuses to send
+  function sendRaw(target: string): Promise<number> {
+    let { port } = server.address() as AddressInfo;
+    return new Promise((resolve, reject) => {
+      let data = "";
+      let socket = net.connect(port, "127.0.0.1", () => {
+        socket.write(
+          `GET ${target} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n`,
+        );
+      });
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => (data += chunk));
+      socket.on("error", reject);
+      socket.on("close", () => resolve(Number(data.split(" ")[1])));
     });
   }
 
@@ -79,10 +103,33 @@ describe("node createRequestListener", () => {
     let res = await send("/foo/bar?a=b");
 
     expect(res.status).toBe(200);
+    expect(res.statusText).toBe("OK");
     expect(res.text).toBe("URL: /foo/bar?a=b");
   });
 
+  it("sends the status text of the response", async () => {
+    handler.mockImplementation(
+      async () => new Response("done", { status: 201, statusText: "Custom" }),
+    );
+
+    let res = await send("/foo");
+
+    expect(res.status).toBe(201);
+    expect(res.statusText).toBe("Custom");
+  });
+
   describe("request paths", () => {
+    it.each([
+      ["a tab", "/foo\tbar"],
+      ["a trailing tab", "/foo\t"],
+      ["a trailing form feed", "/foo\f"],
+    ])("rejects request paths containing %s", async (_, target) => {
+      let status = await sendRaw(target);
+
+      expect(status).toBe(400);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
     it("rejects request paths containing a literal backslash", async () => {
       let res = await send("/foo\\..\\bar/baz");
 

@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import http from "node:http";
 import { createRequestHandler as createRemixRequestHandler } from "react-router";
 import { createReadableStreamFromReadable } from "@react-router/node";
@@ -121,6 +121,27 @@ describe("express createRequestHandler", () => {
 
       afterEach(async () => {
         await new Promise((resolve) => server.close(resolve));
+      });
+
+      it("rejects request paths containing a control character", async () => {
+        // Write the request line to a socket since `http.request` refuses to
+        // send this path
+        let { port } = server.address() as AddressInfo;
+        let status = await new Promise<number>((resolve, reject) => {
+          let data = "";
+          let socket = net.connect(port, "127.0.0.1", () => {
+            socket.write(
+              "GET /foo\tbar HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
+            );
+          });
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk) => (data += chunk));
+          socket.on("error", reject);
+          socket.on("close", () => resolve(Number(data.split(" ")[1])));
+        });
+
+        expect(status).toBe(400);
+        expect(handler).not.toHaveBeenCalled();
       });
 
       it("rejects request paths containing a literal backslash", async () => {

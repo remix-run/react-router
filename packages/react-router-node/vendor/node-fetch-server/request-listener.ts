@@ -477,6 +477,11 @@ function validateRequestTarget(req: http.IncomingMessage | http2.Http2ServerRequ
   // Validate the incoming path before Web URL parsing normalizes backslashes into forward slashes.
   let url = req.url
   if (url === undefined) return
+  // [react-router] Also reject ASCII control characters in the path. Web URL parsing removes
+  // some of them, and older Node 20 releases accept them in the request target.
+  if (/[\x00-\x1f]/.test(url.split('?', 1)[0])) {
+    throw new RequestTargetError('Invalid request target: control character in path')
+  }
   let backslashIndex = url.indexOf('\\')
   if (backslashIndex === -1) return
   let queryIndex = url.indexOf('?')
@@ -955,7 +960,13 @@ function writeResponseHead(
   }
 
   if (res.req.httpVersionMajor === 1) {
-    ;(res as http.ServerResponse).writeHead(response.status, response.statusText, headers)
+    // [react-router] Only pass a status message when the response has one, so an empty
+    // `statusText` falls back to Node's default reason phrase
+    if (response.statusText) {
+      ;(res as http.ServerResponse).writeHead(response.status, response.statusText, headers)
+    } else {
+      ;(res as http.ServerResponse).writeHead(response.status, headers)
+    }
   } else {
     removeConnectionSpecificHeaders(headers.connection, (name) => {
       delete headers[name]
