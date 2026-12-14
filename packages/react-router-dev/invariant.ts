@@ -1,4 +1,3 @@
-// TEMP: touch the dev package so CI selects the `dev` integration suite (incl. Windows/Edge). Drop before merge.
 export default function invariant(
   value: boolean,
   message?: string,
