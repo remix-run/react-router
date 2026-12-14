@@ -62,7 +62,7 @@ jobs:
         run: scripts/use-react-version.sh "$REACT_VERSION"
 
       - name: Install Playwright
-        run: npx playwright install --with-deps ${{ inputs.browser }}
+        run: pnpm exec playwright install --with-deps ${{ inputs.browser }}
 
       - name: Run Integration Tests ${{ inputs.browser }}
         run: "pnpm test:integration --project=${{ inputs.browser }}"
