@@ -17,69 +17,56 @@ beforeAll(async () => {
   ({ createRequestListener } = await import("../server"));
 });
 
-describe("node createRequestListener", () => {
-  let server: http.Server;
-  let handler: jest.Mock;
-  let consoleError: jest.SpyInstance;
+// Send the request path and headers as-is, without client-side URL
+// normalization
+function send(options: http.RequestOptions) {
+  return new Promise<{ status?: number; text: string }>((resolve, reject) => {
+    let req = http.request({ agent: false, ...options }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => (text += chunk));
+      res.on("end", () => resolve({ status: res.statusCode, text }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
 
-  beforeEach(async () => {
-    handler = jest.fn(
+describe("node createRequestListener", () => {
+  it("responds with a 400 for requests that cannot be converted to a Request", async () => {
+    let handler = jest.fn(
       async (req: Request) => new Response(`URL: ${new URL(req.url).pathname}`),
     );
     mockedCreateRequestHandler.mockImplementation(() => handler);
-    consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    let consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
 
     // We don't have a real app to test, but it doesn't matter. We won't ever
     // call through to the real createRequestHandler
     // @ts-expect-error
-    server = http.createServer(createRequestListener({ build: {} }));
+    let server = http.createServer(createRequestListener({ build: {} }));
     await new Promise<void>((resolve) => server.listen(0, resolve));
-  });
+    let { port } = server.address() as AddressInfo;
 
-  afterEach(async () => {
-    consoleError.mockRestore();
-    mockedCreateRequestHandler.mockReset();
-    await new Promise((resolve) => server.close(resolve));
-  });
-
-  // Send the request path and headers as-is, without client-side URL
-  // normalization
-  function send(options: http.RequestOptions) {
-    return new Promise<{ status?: number; text: string }>((resolve, reject) => {
-      let req = http.request(
-        {
-          port: (server.address() as AddressInfo).port,
-          agent: false,
-          ...options,
-        },
-        (res) => {
-          let text = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk) => (text += chunk));
-          res.on("end", () => resolve({ status: res.statusCode, text }));
-        },
-      );
-      req.on("error", reject);
-      req.end();
-    });
-  }
-
-  it("responds with a 400 for requests that cannot be converted to a Request", async () => {
-    let res = await send({ path: "/foo/bar" });
-
-    expect(res.status).toBe(200);
-    expect(res.text).toBe("URL: /foo/bar");
-    expect(handler).toHaveBeenCalledTimes(1);
-
-    for (let options of [
-      { path: "/foo\\bar" },
-      { path: "/foo/bar", headers: { Host: "example.com/baz" } },
-    ]) {
-      res = await send(options);
-
-      expect(res.status).toBe(400);
-      expect(res.text).toBe("Bad Request");
+    try {
+      let res = await send({ port, path: "/foo/bar" });
+      expect(res.status).toBe(200);
+      expect(res.text).toBe("URL: /foo/bar");
       expect(handler).toHaveBeenCalledTimes(1);
+
+      for (let options of [
+        { path: "/foo\\bar" },
+        { path: "/foo/bar", headers: { Host: "example.com/baz" } },
+      ]) {
+        res = await send({ port, ...options });
+        expect(res.status).toBe(400);
+        expect(res.text).toBe("Bad Request");
+        expect(handler).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      consoleError.mockRestore();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });
