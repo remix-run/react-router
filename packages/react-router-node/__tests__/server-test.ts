@@ -33,19 +33,22 @@ function send(options: http.RequestOptions) {
 }
 
 describe("node createRequestListener", () => {
-  it("responds with a 400 for requests that cannot be converted to a Request", async () => {
+  it("handles requests and responds with a 400 for requests that cannot be converted to a Request", async () => {
     let handler = jest.fn(
       async (req: Request) => new Response(`URL: ${new URL(req.url).pathname}`),
     );
     mockedCreateRequestHandler.mockImplementation(() => handler);
+    let getLoadContext = jest.fn();
     let consoleError = jest
       .spyOn(console, "error")
       .mockImplementation(() => {});
 
-    // We don't have a real app to test, but it doesn't matter. We won't ever
-    // call through to the real createRequestHandler
-    // @ts-expect-error
-    let server = http.createServer(createRequestListener({ build: {} }));
+    let server = http.createServer(
+      // We don't have a real app to test, but it doesn't matter. We won't ever
+      // call through to the real createRequestHandler
+      // @ts-expect-error
+      createRequestListener({ build: {}, getLoadContext }),
+    );
     await new Promise<void>((resolve) => server.listen(0, resolve));
     let { port } = server.address() as AddressInfo;
 
@@ -54,6 +57,13 @@ describe("node createRequestListener", () => {
       expect(res.status).toBe(200);
       expect(res.text).toBe("URL: /foo/bar");
       expect(handler).toHaveBeenCalledTimes(1);
+      expect(getLoadContext).toHaveBeenCalledWith(
+        handler.mock.calls[0][0],
+        expect.objectContaining({
+          address: expect.any(String),
+          port: expect.any(Number),
+        }),
+      );
 
       for (let options of [
         { path: "/foo\\bar" },

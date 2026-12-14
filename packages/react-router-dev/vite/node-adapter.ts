@@ -26,11 +26,13 @@ export async function fromNodeRequest(
       // Vite's allowedHosts checks do not validate X-Forwarded-Host.
       protocol: getForwardedProtocol(nodeReq),
     });
-  } catch {
+  } catch (error) {
     // `createRequest` throws when the incoming message can't be represented
-    // as a `Request`. Respond the same way the production request listener
-    // does instead of surfacing a 500.
+    // as a `Request`. Treat that as a bad request instead of surfacing a 500,
+    // and log the error so unexpected failures stay visible.
+    console.error(error);
     nodeRes.statusCode = 400;
+    nodeRes.setHeader("Content-Type", "text/plain");
     nodeRes.end("Bad Request");
     return null;
   }
