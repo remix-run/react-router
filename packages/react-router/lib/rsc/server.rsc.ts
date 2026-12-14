@@ -260,6 +260,7 @@ export function responseHeaders(): Headers {
  * @mode framework
  * @param status The HTTP status code, from 200 to 599 excluding redirects and
  * statuses without a body (204, 205).
+ * @returns {void}
  */
 export function responseStatus(status: number): void {
   let ctx = getWritableContext("unstable_responseStatus()");
