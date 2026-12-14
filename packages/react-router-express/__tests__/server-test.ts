@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import net, { type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import http from "node:http";
 import { createRequestHandler as createRemixRequestHandler } from "react-router";
 import { createReadableStreamFromReadable } from "@react-router/node";
@@ -123,26 +123,23 @@ describe("express createRequestHandler", () => {
         await new Promise((resolve) => server.close(resolve));
       });
 
-      it("rejects request paths containing a control character", async () => {
-        // Write the request line to a socket since `http.request` refuses to
-        // send this path
-        let { port } = server.address() as AddressInfo;
-        let status = await new Promise<number>((resolve, reject) => {
-          let data = "";
-          let socket = net.connect(port, "127.0.0.1", () => {
-            socket.write(
-              "GET /foo\tbar HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
-            );
-          });
-          socket.setEncoding("utf8");
-          socket.on("data", (chunk) => (data += chunk));
-          socket.on("error", reject);
-          socket.on("close", () => resolve(Number(data.split(" ")[1])));
-        });
+      it.each(["/foo\tbar", "*/foo", "http://other.test/foo"])(
+        "rejects the request target %j",
+        async (url) => {
+          // Current Node versions reject some of these before they reach
+          // Express, so call the handler directly
+          let req = createRequest({ url, method: "GET" });
+          let res = createResponse();
+          let next = jest.fn();
 
-        expect(status).toBe(400);
-        expect(handler).not.toHaveBeenCalled();
-      });
+          // @ts-expect-error
+          await createRequestHandler({ build: {} })(req, res, next);
+
+          expect(res.statusCode).toBe(400);
+          expect(handler).not.toHaveBeenCalled();
+          expect(next).not.toHaveBeenCalled();
+        },
+      );
 
       it("rejects request paths containing a literal backslash", async () => {
         let res = await get("/foo\\..\\bar/baz");

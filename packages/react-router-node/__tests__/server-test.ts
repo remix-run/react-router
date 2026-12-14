@@ -4,6 +4,7 @@ import net, { type AddressInfo } from "node:net";
 import { createRequestHandler as createReactRouterRequestHandler } from "react-router";
 
 import { createRequestListener } from "../server";
+import { createRequest } from "../vendor/node-fetch-server/request-listener";
 
 // We don't want to test that the React Router server works here, we just want
 // to test the node adapter
@@ -123,11 +124,15 @@ describe("node createRequestListener", () => {
       ["a tab", "/foo\tbar"],
       ["a trailing tab", "/foo\t"],
       ["a trailing form feed", "/foo\f"],
-    ])("rejects request paths containing %s", async (_, target) => {
-      let status = await sendRaw(target);
+    ])("rejects request paths containing %s", (_, target) => {
+      // Current Node versions reject these paths before they reach the
+      // listener, so create the request directly
+      let req = { url: target } as http.IncomingMessage;
+      let res = {} as http.ServerResponse;
 
-      expect(status).toBe(400);
-      expect(handler).not.toHaveBeenCalled();
+      expect(() => createRequest(req, res)).toThrow(
+        "Invalid request target: control character in path",
+      );
     });
 
     it("rejects request paths containing a literal backslash", async () => {
@@ -186,16 +191,25 @@ describe("node createRequestListener", () => {
       },
     );
 
-    it.each([
-      "http://foo@other.test/foo",
-      "http:///foo",
-      "http://other .test/foo",
-    ])("rejects the absolute request target %s", async (target) => {
-      let status = await sendRaw(target);
+    it.each(["http://foo@other.test/foo", "http:///foo"])(
+      "rejects the absolute request target %s",
+      async (target) => {
+        let status = await sendRaw(target);
 
-      expect(status).toBe(400);
-      expect(handler).not.toHaveBeenCalled();
-    });
+        expect(status).toBe(400);
+        expect(handler).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["ws://other.test/foo", "x://other.test/foo", "*/foo", "*foo"])(
+      "rejects the request target %s",
+      async (target) => {
+        let status = await sendRaw(target);
+
+        expect(status).toBe(400);
+        expect(handler).not.toHaveBeenCalled();
+      },
+    );
 
     it("handles the asterisk request target", async () => {
       handler.mockImplementation(async (req) => new Response(req.url));

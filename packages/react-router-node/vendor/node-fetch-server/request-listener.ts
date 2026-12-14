@@ -465,6 +465,8 @@ function createRequestWithLifecycle(
     target = absoluteTarget[2].startsWith('/') ? absoluteTarget[2] : `/${absoluteTarget[2]}`
   } else if (target === '*') {
     target = '/*'
+  } else if (target !== undefined && !target.startsWith('/')) {
+    throw new RequestTargetError('Invalid request target')
   }
   let url = `${protocol}//${host}${target}`
 
