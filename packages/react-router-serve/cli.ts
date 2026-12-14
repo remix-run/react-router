@@ -5,7 +5,7 @@ import path from "node:path";
 import url from "node:url";
 import type { ServerBuild } from "react-router";
 import { createRequestHandler } from "@react-router/express";
-import { createRequestListener } from "@mjackson/node-fetch-server";
+import { UNSAFE_createFetchRequestListener as createRequestListener } from "@react-router/node";
 import compression from "compression";
 import express from "express";
 import morgan from "morgan";
@@ -139,15 +139,7 @@ async function run() {
   app.use(morgan("tiny"));
 
   if (build.fetch) {
-    let listener = createRequestListener(build.fetch);
-    app.all("*", async (req, res, next) => {
-      try {
-        await listener(req, res);
-      } catch (error) {
-        // Express 4 does not handle rejected promises from async listeners.
-        next(error);
-      }
-    });
+    app.all("*", createRequestListener(build.fetch));
   } else {
     app.all(
       "*",

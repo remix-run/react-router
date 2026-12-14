@@ -74,6 +74,7 @@ export default defineConfig([
       ".react-router/**",
       "**/.react-router/**",
       "packages/**/dist/**",
+      "packages/react-router-node/vendor/**",
       "packages/react-router-dom/server.d.ts",
       "packages/react-router-dom/server.js",
       "packages/react-router-dom/server.mjs",

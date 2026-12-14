@@ -365,9 +365,9 @@ importers:
 
   integration/helpers/rsc-vite:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: 0.6.1
-        version: 0.6.1
+      '@react-router/node':
+        specifier: workspace:*
+        version: link:../../../packages/react-router-node
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -417,9 +417,9 @@ importers:
 
   integration/helpers/rsc-vite-framework:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: 0.6.1
-        version: 0.6.1
+      '@react-router/node':
+        specifier: workspace:*
+        version: link:../../../packages/react-router-node
       '@react-router/serve':
         specifier: workspace:*
         version: link:../../../packages/react-router-serve
@@ -1017,9 +1017,6 @@ importers:
       '@react-router/node':
         specifier: workspace:*
         version: link:../react-router-node
-      '@remix-run/node-fetch-server':
-        specifier: ^0.13.0
-        version: 0.13.0
       arg:
         specifier: ^5.0.1
         version: 5.0.2
@@ -1230,10 +1227,6 @@ importers:
         version: 0.14.9
 
   packages/react-router-node:
-    dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: ^0.2.0
-        version: 0.2.0
     devDependencies:
       react-router:
         specifier: workspace:*
@@ -1265,9 +1258,6 @@ importers:
 
   packages/react-router-serve:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: ^0.2.0
-        version: 0.2.0
       '@react-router/express':
         specifier: workspace:*
         version: link:../react-router-express
@@ -1701,9 +1691,9 @@ importers:
 
   playground/rsc-vite:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: 0.6.1
-        version: 0.6.1
+      '@react-router/node':
+        specifier: workspace:*
+        version: link:../../packages/react-router-node
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -1753,9 +1743,9 @@ importers:
 
   playground/rsc-vite-7-framework:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: 0.6.1
-        version: 0.6.1
+      '@react-router/node':
+        specifier: workspace:*
+        version: link:../../packages/react-router-node
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -1823,9 +1813,9 @@ importers:
 
   playground/rsc-vite-framework:
     dependencies:
-      '@mjackson/node-fetch-server':
-        specifier: 0.6.1
-        version: 0.6.1
+      '@react-router/node':
+        specifier: workspace:*
+        version: link:../../packages/react-router-node
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -3825,12 +3815,6 @@ packages:
     peerDependencies:
       rollup: '>=2'
 
-  '@mjackson/node-fetch-server@0.2.0':
-    resolution: {integrity: sha512-EMlH1e30yzmTpGLQjlFmaDAjyOeZhng1/XCd7DExR8PNAnG/G1tyruZxEoUe11ClnwGhGrtsdnyyUx1frSzjng==}
-
-  '@mjackson/node-fetch-server@0.6.1':
-    resolution: {integrity: sha512-9ZJnk/DJjt805uv5PPv11haJIW+HHf3YEEyVXv+8iLQxLD/iXA68FH220XoiTPBC4gCg5q+IMadDw8qPqlA5wg==}
-
   '@mswjs/interceptors@0.37.6':
     resolution: {integrity: sha512-wK+5pLK5XFmgtH3aQ2YVvA3HohS3xqV/OxuVOdNx9Wpnz7VE/fnC+e1A7ln6LFYeck7gOJ/dsZV6OLplOtAJ2w==}
     engines: {node: '>=18'}
@@ -3904,9 +3888,6 @@ packages:
 
   '@poppinss/exception@1.2.3':
     resolution: {integrity: sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw==}
-
-  '@remix-run/node-fetch-server@0.13.0':
-    resolution: {integrity: sha512-1EsNo0ZpgXu/90AWoRZf/oE3RVTUS80tiTUpt+hv5pjtAkw7icN4WskDwz/KdAw5ARbJLMhZBrO1NqThmy/McA==}
 
   '@remix-run/web-blob@3.1.0':
     resolution: {integrity: sha512-owGzFLbqPH9PlKb8KvpNJ0NO74HWE2euAn61eEiyCXX/oteoVzTVSN8mpLgDjaxBf2btj5/nUllSUgpyd6IH6g==}
@@ -11237,10 +11218,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mjackson/node-fetch-server@0.2.0': {}
-
-  '@mjackson/node-fetch-server@0.6.1': {}
-
   '@mswjs/interceptors@0.37.6':
     dependencies:
       '@open-draft/deferred-promise': 2.2.0
@@ -11327,8 +11304,6 @@ snapshots:
       supports-color: 10.2.2
 
   '@poppinss/exception@1.2.3': {}
-
-  '@remix-run/node-fetch-server@0.13.0': {}
 
   '@remix-run/web-blob@3.1.0':
     dependencies:

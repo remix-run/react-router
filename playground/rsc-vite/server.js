@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { createRequestListener } from "@mjackson/node-fetch-server";
+import { UNSAFE_createFetchRequestListener as createRequestListener } from "@react-router/node";
 import compression from "compression";
 import express from "express";
 

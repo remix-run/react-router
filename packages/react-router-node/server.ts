@@ -7,8 +7,8 @@ import type {
   RouterContextProvider,
 } from "react-router";
 import { createRequestHandler } from "react-router";
-import type { ClientAddress } from "@mjackson/node-fetch-server";
-import { createRequestListener as createRequestListener_ } from "@mjackson/node-fetch-server";
+import type { ClientAddress } from "./vendor/node-fetch-server/fetch-handler";
+import { createRequestListener as createRequestListener_ } from "./vendor/node-fetch-server/request-listener";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -34,23 +34,10 @@ export function createRequestListener(
 ): RequestListener {
   let handleRequest = createRequestHandler(options.build, options.mode);
 
-  let listener = createRequestListener_(async (request, client) => {
-    let loadContext = await options.getLoadContext?.(request, client);
-    return handleRequest(request, loadContext);
-  });
-
-  return async (req, res) => {
-    try {
-      // Request construction can fail before the listener's error handler runs.
-      await listener(req, res);
-    } catch (error) {
-      console.error(error);
-      if (res.headersSent || res.destroyed) {
-        res.destroy();
-      } else {
-        res.writeHead(500, { "Content-Type": "text/plain" });
-        res.end("Internal Server Error");
-      }
-    }
-  };
+  return createRequestListener_(
+    async (request: Request, client: ClientAddress) => {
+      let loadContext = await options.getLoadContext?.(request, client);
+      return handleRequest(request, loadContext);
+    },
+  );
 }

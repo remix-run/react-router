@@ -155,7 +155,7 @@ export const EXPRESS_SERVER = (args: {
 }) => {
   if (args.templateName?.includes("rsc")) {
     return String.raw`
-      import { createRequestListener } from "@mjackson/node-fetch-server";
+      import { UNSAFE_createFetchRequestListener as createRequestListener } from "@react-router/node";
       import express from "express";
 
       const viteDevServer =

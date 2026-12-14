@@ -117,6 +117,69 @@ describe("architect createRequestHandler", () => {
         });
     });
 
+    it("rejects request paths containing a literal backslash", async () => {
+      let handler = jest.fn(async (req: Request) => {
+        return new Response(`URL: ${new URL(req.url).pathname}`);
+      });
+      mockedCreateRequestHandler.mockImplementation(() => handler);
+
+      // @ts-expect-error
+      await lambdaTester(createRequestHandler({ build: undefined }))
+        .event(createMockEvent({ rawPath: "/foo\\..\\bar/baz" }))
+        .expectResolve((res: any) => {
+          expect(res.statusCode).toBe(400);
+          expect(res.body).toBe("Bad Request");
+        });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("rejects request paths containing a control character", async () => {
+      let handler = jest.fn(async (req: Request) => {
+        return new Response(`URL: ${new URL(req.url).pathname}`);
+      });
+      mockedCreateRequestHandler.mockImplementation(() => handler);
+
+      // @ts-expect-error
+      await lambdaTester(createRequestHandler({ build: undefined }))
+        .event(createMockEvent({ rawPath: "/foo\tbar" }))
+        .expectResolve((res: any) => {
+          expect(res.statusCode).toBe(400);
+          expect(res.body).toBe("Bad Request");
+        });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("allows percent-encoded backslashes in the request path", async () => {
+      mockedCreateRequestHandler.mockImplementation(() => async (req) => {
+        return new Response(`URL: ${new URL(req.url).pathname}`);
+      });
+
+      // @ts-expect-error
+      await lambdaTester(createRequestHandler({ build: undefined }))
+        .event(createMockEvent({ rawPath: "/foo%5C..%5Cbar/baz" }))
+        .expectResolve((res: any) => {
+          expect(res.statusCode).toBe(200);
+          expect(res.body).toBe("URL: /foo%5C..%5Cbar/baz");
+        });
+    });
+
+    it("allows backslashes in the query string", async () => {
+      mockedCreateRequestHandler.mockImplementation(() => async (req) => {
+        let url = new URL(req.url);
+        return new Response(`URL: ${url.pathname}${url.search}`);
+      });
+
+      // @ts-expect-error
+      await lambdaTester(createRequestHandler({ build: undefined }))
+        .event(
+          createMockEvent({ rawPath: "/foo/bar", rawQueryString: "a=b\\c" }),
+        )
+        .expectResolve((res: any) => {
+          expect(res.statusCode).toBe(200);
+          expect(res.body).toBe("URL: /foo/bar?a=b\\c");
+        });
+    });
+
     it("can use the request context domain name", async () => {
       mockedCreateRequestHandler.mockImplementation(() => async (req) => {
         return new Response(`Host: ${new URL(req.url).host}`);

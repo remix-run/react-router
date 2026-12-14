@@ -51,6 +51,18 @@ export function createRequestHandler({
   let handleRequest = createReactRouterRequestHandler(build, mode);
 
   return async (event) => {
+    // URL parsing treats a literal backslash in the path as a forward slash and
+    // removes some control characters, so reject them rather than route on a
+    // path that differs from the one received
+    // eslint-disable-next-line no-control-regex
+    if (/[\\\x00-\x1f]/.test(event.rawPath)) {
+      return {
+        statusCode: 400,
+        headers: { "Content-Type": "text/plain" },
+        body: "Bad Request",
+      };
+    }
+
     let request = createReactRouterRequest(event, useRequestContextDomainName);
     let loadContext = await getLoadContext?.(event);
 
