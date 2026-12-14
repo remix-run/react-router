@@ -7,7 +7,13 @@ import {
   js,
 } from "./helpers/create-fixture.js";
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
-import { createEditor, type Files, test, viteConfig } from "./helpers/vite.js";
+import {
+  createEditor,
+  type Files,
+  reactRouterConfig,
+  test,
+  viteConfig,
+} from "./helpers/vite.js";
 
 const appFiles = {
   "app/root.tsx": js`
@@ -152,6 +158,65 @@ test.describe("<Links crossOrigin>", () => {
       let app = new PlaywrightFixture(appFixture, page);
       await app.goto("/", true);
       await expectMatchingCrossOrigin(page);
+    } finally {
+      appFixture.close();
+    }
+  });
+
+  test("applies to stylesheet preloads for the initial routes in SPA mode", async ({
+    page,
+  }) => {
+    let fixture = await createFixture({
+      spaMode: true,
+      files: {
+        ...appFiles,
+        "react-router.config.ts": reactRouterConfig({ ssr: false }),
+        // `<Links>` must be in the root `Layout` to render before the initial
+        // child routes are loaded in SPA mode
+        "app/root.tsx": js`
+          import { Links, Outlet, Scripts } from "react-router";
+
+          export function Layout({ children }) {
+            return (
+              <html>
+                <head><Links crossOrigin="anonymous" /></head>
+                <body>
+                  {children}
+                  <Scripts />
+                </body>
+              </html>
+            );
+          }
+
+          export function HydrateFallback() {
+            return <p>Loading...</p>;
+          }
+
+          export default function Root() {
+            return <Outlet />;
+          }
+        `,
+      },
+    });
+    let appFixture = await createAppFixture(fixture);
+
+    try {
+      // The initial child routes are loaded (and their stylesheets preloaded)
+      // on the client, after the root `Layout` has rendered `<Links>`
+      let { preloadMismatches, getLinks } =
+        await recordAddedStylesheetLinks(page);
+      let app = new PlaywrightFixture(appFixture, page);
+      await app.goto("/other", true);
+      await expect(page.getByRole("heading", { name: "Other" })).toBeVisible();
+
+      let links = await getLinks();
+      expect(links.map((link) => link.rel)).toEqual(
+        expect.arrayContaining(["preload", "stylesheet"]),
+      );
+      expect(links.filter((link) => link.crossOrigin !== "anonymous")).toEqual(
+        [],
+      );
+      expect(preloadMismatches).toEqual([]);
     } finally {
       appFixture.close();
     }
