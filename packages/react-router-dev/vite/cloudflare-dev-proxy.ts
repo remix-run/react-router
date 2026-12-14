@@ -8,7 +8,7 @@ import {
 import { type Plugin } from "vite";
 import { type GetPlatformProxyOptions, type PlatformProxy } from "wrangler";
 
-import { fromNodeRequest } from "./node-adapter";
+import { fromNodeRequest, sendResponse } from "./node-adapter";
 import { preloadVite } from "./vite";
 import { type ResolvedReactRouterConfig, loadConfig } from "../config/config";
 
@@ -123,9 +123,6 @@ export const cloudflareDevProxyVitePlugin = <Env, Cf extends CfProperties>(
       }
     },
     configureServer: async (viteDevServer) => {
-      // Async import here to allow ESM only module on Node 20.18.
-      // TODO(v8): Can move to a normal import when Node 20 support
-      const { sendResponse } = await import("@remix-run/node-fetch-server");
       let context: Awaited<ReturnType<typeof getContext>>;
       let getContext = async () => {
         let { getPlatformProxy } = await importWrangler();
@@ -144,7 +141,8 @@ export const cloudflareDevProxyVitePlugin = <Env, Cf extends CfProperties>(
               )) as ServerBuild;
 
               let handler = createRequestHandler(build, "development");
-              let req = await fromNodeRequest(nodeReq, nodeRes);
+              let req = fromNodeRequest(nodeReq, nodeRes);
+              if (!req) return;
               context ??= await getContext();
               let loadContext = getLoadContext
                 ? await getLoadContext({ request: req, context })

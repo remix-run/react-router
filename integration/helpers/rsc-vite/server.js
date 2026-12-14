@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { createRequestListener } from "@mjackson/node-fetch-server";
+import { UNSAFE_createFetchRequestListener as createRequestListener } from "@react-router/node";
 import express from "express";
 
 import rscRequestHandler from "./dist/rsc/index.js";

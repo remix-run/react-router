@@ -88,6 +88,64 @@ describe("express createRequestHandler", () => {
       expect(res.text).toBe("URL: //foo//bar");
     });
 
+    describe("request paths", () => {
+      let server: http.Server;
+      let handler: jest.Mock;
+
+      // Use `http.request` so the path is sent to the server exactly as written
+      function get(path: string): Promise<{ status: number; text: string }> {
+        let { port } = server.address() as AddressInfo;
+        return new Promise((resolve, reject) => {
+          let options = { host: "127.0.0.1", port, path, agent: false };
+          let req = http.request(options, (res) => {
+            let text = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => (text += chunk));
+            res.on("end", () => resolve({ status: res.statusCode!, text }));
+          });
+          req.on("error", reject);
+          req.end();
+        });
+      }
+
+      beforeEach(async () => {
+        handler = jest.fn(async (req: Request) => {
+          let url = new URL(req.url);
+          return new Response(`URL: ${url.pathname}${url.search}`);
+        });
+        mockedCreateRequestHandler.mockImplementation(() => handler);
+        await new Promise<void>((resolve) => {
+          server = createApp().listen(0, "127.0.0.1", () => resolve());
+        });
+      });
+
+      afterEach(async () => {
+        await new Promise((resolve) => server.close(resolve));
+      });
+
+      it("rejects request paths containing a literal backslash", async () => {
+        let res = await get("/foo\\..\\bar/baz");
+
+        expect(res.status).toBe(400);
+        expect(res.text).toBe("Bad Request");
+        expect(handler).not.toHaveBeenCalled();
+      });
+
+      it("allows percent-encoded backslashes in the request path", async () => {
+        let res = await get("/foo%5C..%5Cbar/baz");
+
+        expect(res.status).toBe(200);
+        expect(res.text).toBe("URL: /foo%5C..%5Cbar/baz");
+      });
+
+      it("allows backslashes in the query string", async () => {
+        let res = await get("/foo/bar?a=b\\c");
+
+        expect(res.status).toBe(200);
+        expect(res.text).toBe("URL: /foo/bar?a=b\\c");
+      });
+    });
+
     it("handles null body", async () => {
       mockedCreateRequestHandler.mockImplementation(() => async () => {
         return new Response(null, { status: 200 });

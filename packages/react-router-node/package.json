@@ -41,6 +41,7 @@
       "files": [
         "../../pnpm-workspace.yaml",
         "sessions/**",
+        "vendor/**",
         "*.ts",
         "tsconfig.json",
         "package.json"
@@ -49,9 +50,6 @@
         "dist/**"
       ]
     }
-  },
-  "dependencies": {
-    "@mjackson/node-fetch-server": "^0.2.0"
   },
   "devDependencies": {
     "react-router": "workspace:*",

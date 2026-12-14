@@ -46,7 +46,7 @@ import invariant from "../invariant";
 import type { Cache } from "./cache";
 import { generate, parse } from "./babel";
 import type { NodeRequestHandler } from "./node-adapter";
-import { fromNodeRequest } from "./node-adapter";
+import { fromNodeRequest, sendResponse } from "./node-adapter";
 import {
   getCssStringFromViteDevModuleCode,
   getStylesForPathname,
@@ -1709,15 +1709,11 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
                   nodeReq,
                   nodeRes,
                 ) => {
-                  let req = await fromNodeRequest(nodeReq, nodeRes);
+                  let req = fromNodeRequest(nodeReq, nodeRes);
+                  if (!req) return;
                   let res = await handler(
                     req,
                     await reactRouterDevLoadContext(req),
-                  );
-                  // Async import here to allow ESM only module on Node 20.18.
-                  // TODO(v8): Can move to a normal import when Node 20 support
-                  const { sendResponse } = await import(
-                    "@remix-run/node-fetch-server"
                   );
                   await sendResponse(nodeRes, res);
                 };
@@ -1844,17 +1840,13 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           previewServer.middlewares.use(async (req, res, next) => {
             try {
               let handler = await getHandler();
-              let request = await fromNodeRequest(req, res);
+              let request = fromNodeRequest(req, res);
+              if (!request) return;
               let response = await handler(
                 request,
                 await reactRouterDevLoadContext(request),
               );
 
-              // Async import here to allow ESM only module on Node 20.18.
-              // TODO(v8): Can move to a normal import when Node 20 support
-              const { sendResponse } = await import(
-                "@remix-run/node-fetch-server"
-              );
               await sendResponse(res, response);
             } catch (error) {
               next(error);

@@ -30,6 +30,7 @@ import {
   virtualRouteModulesPlugin,
 } from "./virtual-route-modules";
 import { loadDotenv } from "../load-dotenv";
+import { rejectInvalidRequestPath } from "../node-adapter";
 import { validatePluginOrder } from "../plugins/validate-plugin-order";
 import { warnOnClientSourceMaps } from "../plugins/warn-on-client-source-maps";
 import { prerender } from "../plugins/prerender";
@@ -373,6 +374,11 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
         resolvedViteConfig = viteConfig;
       },
       async configureServer(viteDevServer) {
+        viteDevServer.middlewares.use((req, res, next) => {
+          if (rejectInvalidRequestPath(req, res)) return;
+          next();
+        });
+
         configLoader.onChange(
           async ({
             result,
@@ -413,6 +419,11 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
         );
       },
       configurePreviewServer(previewServer) {
+        previewServer.middlewares.use((req, res, next) => {
+          if (rejectInvalidRequestPath(req, res)) return;
+          next();
+        });
+
         const clientBuildDirectory = getClientBuildDirectory(config);
         if (
           (config.prerender || config.ssr === false) &&
