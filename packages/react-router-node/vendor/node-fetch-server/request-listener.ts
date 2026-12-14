@@ -450,7 +450,23 @@ function createRequestWithLifecycle(
   let method = req.method ?? 'GET'
   let protocol = getRequestProtocol(req, options)
   let host = getRequestHost(req, options)
-  let url = `${protocol}//${host}${req.url}`
+  // [react-router] Accept the absolute-form (`GET http://host/path`) and asterisk-form
+  // (`OPTIONS *`) request targets from RFC 9112, which earlier v7 releases handled. For
+  // absolute-form the host comes from the request target instead of the `Host` header.
+  let target = req.url
+  let absoluteTarget = target === undefined ? null : /^https?:\/\/([^/?#]*)(.*)$/i.exec(target)
+  if (absoluteTarget !== null) {
+    let targetHost = absoluteTarget[1]
+    validateRequestAuthority(targetHost)
+    host =
+      options?.host ??
+      (options?.trustProxy ? getForwardedHost(req.headers) : undefined) ??
+      targetHost
+    target = absoluteTarget[2].startsWith('/') ? absoluteTarget[2] : `/${absoluteTarget[2]}`
+  } else if (target === '*') {
+    target = '/*'
+  }
+  let url = `${protocol}//${host}${target}`
 
   let init: RequestInit = {
     method,

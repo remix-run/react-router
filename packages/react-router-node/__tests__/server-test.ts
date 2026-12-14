@@ -163,15 +163,50 @@ describe("node createRequestListener", () => {
       expect(res.text).toBe("http://example.com//other.test/foo");
     });
 
-    it("does not take the request host from an absolute request target", async () => {
+    it.each([
+      ["http://other.test/foo?a=b", "example.com", "http://other.test/foo?a=b"],
+      [
+        "http://other.test:8080/foo",
+        "example.com:3000",
+        "http://other.test:8080/foo",
+      ],
+      ["HTTP://other.test", "example.com", "http://other.test/"],
+      ["http://other.test?a=b", "example.com", "http://other.test/?a=b"],
+      // The protocol comes from the connection, not the request target
+      ["https://other.test/foo", "example.com", "http://other.test/foo"],
+    ])(
+      "handles the absolute request target %s",
+      async (target, host, expected) => {
+        handler.mockImplementation(async (req) => new Response(req.url));
+
+        let res = await send(target, { headers: { Host: host } });
+
+        expect(res.status).toBe(200);
+        expect(res.text).toBe(expected);
+      },
+    );
+
+    it.each([
+      "http://foo@other.test/foo",
+      "http:///foo",
+      "http://other .test/foo",
+    ])("rejects the absolute request target %s", async (target) => {
+      let status = await sendRaw(target);
+
+      expect(status).toBe(400);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("handles the asterisk request target", async () => {
       handler.mockImplementation(async (req) => new Response(req.url));
 
-      let res = await send("http://other.test/foo", {
-        headers: { Host: "example.com:3000" },
+      let res = await send("*", {
+        method: "OPTIONS",
+        headers: { Host: "example.com" },
       });
 
-      expect(res.status).toBe(500);
-      expect(handler).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(res.text).toBe("http://example.com/*");
     });
   });
 
