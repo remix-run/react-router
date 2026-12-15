@@ -129,76 +129,96 @@ test("switches to initial discovery above the pathname work limit", async ({
   }
 });
 
-test("discovers all routes when links exceed the manifest matching budget", async ({
-  page,
-}) => {
-  let count = 200;
-  let files: Record<string, string> = {
-    "app/root.tsx": js`
-      import { Links, Meta, Outlet, Scripts } from "react-router";
-      export default function Root() {
-        return (
-          <html lang="en">
-            <head><Meta /><Links /></head>
-            <body><Outlet /><Scripts /></body>
-          </html>
-        );
-      }
-    `,
-    "app/routes/_index.tsx": js`
-      import { Link } from "react-router";
-      export default function Index() {
-        return (
-          <>
-            <h1>Index</h1>
-            {Array.from({ length: ${count} }, (_, i) => (
-              <Link key={i} to={"/r" + i}>{"Link " + i}</Link>
-            ))}
-          </>
-        );
-      }
-    `,
-    "app/routes/unlinked.tsx": js`
-      export default function Unlinked() {
-        return <h1>Unlinked</h1>;
-      }
-    `,
-  };
-  for (let i = 0; i < count; i++) {
-    files[`app/routes/r${i}.tsx`] = js`
-      export default function Route() {
-        return <h1>Route ${i}</h1>;
-      }
-    `;
-  }
-  let fixture = await createFixtureBase({ files });
-  let appFixture = await createAppFixture(fixture);
-  let app = new PlaywrightFixture(appFixture, page);
+for (let customDiscovery of [false, true]) {
+  test(`discovers all routes when links exceed the manifest matching budget (custom discovery: ${customDiscovery})`, async ({
+    page,
+  }) => {
+    let count = 200;
+    let hookImport = customDiscovery
+      ? 'import { unstable_useRouteDiscovery } from "react-router";'
+      : "";
+    let hookCall = customDiscovery
+      ? "let { state } = unstable_useRouteDiscovery();"
+      : "";
+    let stateOutput = customDiscovery
+      ? '<output id="discovery-state">{state}</output>'
+      : "";
+    let files: Record<string, string> = {
+      "react-router.config.ts": reactRouterConfigBase({
+        future: { unstable_customRouteDiscovery: customDiscovery },
+      }),
+      "app/root.tsx": js`
+        import { Links, Meta, Outlet, Scripts } from "react-router";
+        export default function Root() {
+          return (
+            <html lang="en">
+              <head><Meta /><Links /></head>
+              <body><Outlet /><Scripts /></body>
+            </html>
+          );
+        }
+      `,
+      "app/routes/_index.tsx": js`
+        import { Link } from "react-router";
+        ${hookImport}
+        export default function Index() {
+          ${hookCall}
+          return (
+            <>
+              <h1>Index</h1>
+              ${stateOutput}
+              {Array.from({ length: ${count} }, (_, i) => (
+                <Link key={i} to={"/r" + i}>{"Link " + i}</Link>
+              ))}
+            </>
+          );
+        }
+      `,
+      "app/routes/unlinked.tsx": js`
+        export default function Unlinked() {
+          return <h1>Unlinked</h1>;
+        }
+      `,
+    };
+    for (let i = 0; i < count; i++) {
+      files[`app/routes/r${i}.tsx`] = js`
+        export default function Route() {
+          return <h1>Route ${i}</h1>;
+        }
+      `;
+    }
+    let fixture = await createFixtureBase({ files });
+    let appFixture = await createAppFixture(fixture);
+    let app = new PlaywrightFixture(appFixture, page);
 
-  try {
-    let manifestResponse = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/__manifest",
-    );
-    await app.goto("/", true);
-    let manifest = await (await manifestResponse).json();
-    expect(Object.keys(manifest)).toContain("routes/unlinked");
-    expect(Object.keys(manifest)).toContain(`routes/r${count - 1}`);
-
-    let manifestRequests: string[] = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/__manifest") {
-        manifestRequests.push(request.url());
+    try {
+      let manifestResponse = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === "/__manifest",
+      );
+      await app.goto("/", true);
+      let manifest = await (await manifestResponse).json();
+      expect(Object.keys(manifest)).toContain("routes/unlinked");
+      expect(Object.keys(manifest)).toContain(`routes/r${count - 1}`);
+      if (customDiscovery) {
+        await expect(page.locator("#discovery-state")).toHaveText("complete");
       }
-    });
-    await app.clickLink(`/r${count - 1}`);
-    await expect(
-      page.getByRole("heading", { name: `Route ${count - 1}` }),
-    ).toBeVisible();
-    expect(manifestRequests).toEqual([]);
-  } finally {
-    await appFixture.close();
-  }
-});
+
+      let manifestRequests: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/__manifest") {
+          manifestRequests.push(request.url());
+        }
+      });
+      await app.clickLink(`/r${count - 1}`);
+      await expect(
+        page.getByRole("heading", { name: `Route ${count - 1}` }),
+      ).toBeVisible();
+      expect(manifestRequests).toEqual([]);
+    } finally {
+      await appFixture.close();
+    }
+  });
+}
 
 for (let customDiscovery of [false, true]) {
   test.describe(`Fog of War (custom discovery: ${customDiscovery})`, () => {

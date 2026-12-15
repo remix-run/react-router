@@ -402,6 +402,14 @@ export class RouteDiscoveryRuntime {
           patch,
           context.unstable_apiOnly === true,
         );
+        // The server sends every route when a batch is too expensive to match
+        // (see the fallback in `handleManifestRequest`), so discovery is complete
+        if (
+          response.headers.get("X-React-Router-Route-Discovery") === "initial"
+        ) {
+          this.nextPaths.clear();
+          this.update("complete");
+        }
         batch.forEach((path) => {
           if (this.discoveredPaths.size >= 1000)
             this.discoveredPaths.delete(
