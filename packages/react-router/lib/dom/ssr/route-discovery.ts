@@ -180,10 +180,12 @@ export class RouteDiscoveryRuntime {
         this.nextPaths.clear();
         this.update("complete");
       } catch (error) {
-        this.fullLoadErrorListeners.forEach((listener) => listener(error));
         // A fallback response may have completed discovery while this load was
-        // in flight; a failed asset load must not reopen discovery
-        if (!this.isComplete()) this.update("partial");
+        // in flight; every route is installed, so a failed asset load is not an
+        // error and must not reopen discovery
+        if (this.isComplete()) return;
+        this.fullLoadErrorListeners.forEach((listener) => listener(error));
+        this.update("partial");
         throw error;
       } finally {
         this.fullLoad = undefined;
