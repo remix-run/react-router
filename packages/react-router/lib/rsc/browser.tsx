@@ -1089,6 +1089,7 @@ async function fetchAndApplyManifestPatches(
   if (payload.type !== "manifest") {
     throw new Error("Failed to patch routes");
   }
+
   let patches = await payload.patches;
 
   // Without the `allowElementMutations` flag, this will no-op if the route
