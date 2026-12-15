@@ -154,8 +154,9 @@ The legacy matcher selects `segments` based on its aggregate segment score. The
 new matcher selects `products` because its static `products` segment is more
 specific than the dynamic `:first` segment in the same position.
 
-The same applies to an optional parent segment with a dynamic child and no index
-route, a common setup for an optional language prefix. Both routes match `/about`:
+Ties can also resolve differently. With an optional parent segment, a dynamic
+child, and no index route (a common setup for an optional language prefix), both
+routes match `/about` and are equally specific:
 
 ```ts
 const routes = [
