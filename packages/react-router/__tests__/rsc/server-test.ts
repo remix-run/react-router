@@ -1193,6 +1193,150 @@ describe("RSC server", () => {
     expect(routeDiscovery.mode).toBe("lazy");
   });
 
+  describe("server ErrorBoundary errors", () => {
+    async function getBoundaryError(
+      routeOverrides: Partial<RSCRouteConfigEntry>,
+      nodeEnv: string,
+    ) {
+      let originalNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = nodeEnv;
+      try {
+        let reported: unknown[] = [];
+        let match: RSCMatch | undefined;
+        await matchRSCServerRequest({
+          createTemporaryReferenceSet: () => ({}),
+          request: new Request("https://remix.run/boom"),
+          onError: (error) => reported.push(error),
+          routes: [
+            {
+              id: "boom",
+              path: "/boom",
+              Component: () => null,
+              ErrorBoundary: () => null,
+              ...routeOverrides,
+            } as RSCRouteConfigEntry,
+          ],
+          generateResponse(nextMatch) {
+            match = nextMatch;
+            return new Response(null, { status: nextMatch.statusCode });
+          },
+        });
+        if (match?.payload.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        let errorElement = match.payload.matches[0].errorElement!;
+        let boundary = errorElement.props as {
+          children: React.ReactElement<{ error: unknown }>;
+        };
+        return { error: boundary.children.props.error, reported };
+      } finally {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    }
+
+    test.each([
+      [
+        "loader",
+        (error: Error) => ({
+          loader() {
+            throw error;
+          },
+        }),
+      ],
+      [
+        "middleware",
+        (error: Error) => ({
+          middleware: [
+            () => {
+              throw error;
+            },
+          ],
+        }),
+      ],
+    ])("sanitizes %s errors in production", async (_, getRoute) => {
+      let thrown = new Error("Sensitive server details");
+      let { error, reported } = await getBoundaryError(
+        getRoute(thrown),
+        "production",
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("Unexpected Server Error");
+      expect((error as Error).stack).toBeUndefined();
+      expect(reported).toEqual([thrown]);
+    });
+
+    test("passes route error responses through in production", async () => {
+      let { error } = await getBoundaryError(
+        {
+          loader() {
+            throw data("Not Found", { status: 404, statusText: "Not Found" });
+          },
+        },
+        "production",
+      );
+      expect(error).toMatchObject({
+        status: 404,
+        statusText: "Not Found",
+        data: "Not Found",
+      });
+    });
+
+    test("sanitizes the error inside internal error responses in production", async () => {
+      let originalNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+      try {
+        let match: RSCMatch | undefined;
+        await matchRSCServerRequest({
+          createTemporaryReferenceSet: () => ({}),
+          request: new Request("https://remix.run/does-not-exist"),
+          onError() {},
+          routes: [
+            {
+              id: "root",
+              path: "/",
+              Component: () => null,
+              ErrorBoundary: () => null,
+            },
+          ],
+          generateResponse(nextMatch) {
+            match = nextMatch;
+            return new Response(null, { status: nextMatch.statusCode });
+          },
+        });
+        if (match?.payload.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        let errorElement = match.payload.matches[0].errorElement!;
+        let boundary = errorElement.props as {
+          children: React.ReactElement<{ error: { error?: Error } }>;
+        };
+        let { error } = boundary.children.props;
+        expect(error).toMatchObject({ status: 404, internal: true });
+        expect(error.error).toBeInstanceOf(Error);
+        expect(error.error?.message).toBe("Unexpected Server Error");
+        expect(error.error?.stack).toBeUndefined();
+      } finally {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    });
+
+    test.each(["development", "test"])(
+      "passes the original error when NODE_ENV is %s",
+      async (nodeEnv) => {
+        let thrown = new Error("Sensitive server details");
+        let { error } = await getBoundaryError(
+          {
+            loader() {
+              throw thrown;
+            },
+          },
+          nodeEnv,
+        );
+        expect(error).toBe(thrown);
+      },
+    );
+  });
+
   describe("error reporting", () => {
     let consoleError: jest.SpyInstance;
     let abortController: AbortController;

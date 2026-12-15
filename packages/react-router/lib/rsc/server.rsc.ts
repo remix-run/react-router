@@ -41,6 +41,8 @@ import {
   stripBasename,
 } from "../router/utils";
 import { getDocumentHeadersImpl } from "../server-runtime/headers";
+import { sanitizeError } from "../server-runtime/errors";
+import { ServerMode } from "../server-runtime/mode";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
 import {
   URL_LIMIT,
@@ -1679,6 +1681,11 @@ async function getRSCRouteMatch({
 
   if (ErrorBoundary && staticContext.errors) {
     error = staticContext.errors[route.id];
+    // A server `ErrorBoundary` renders the error into the payload, so sanitize
+    // it whenever Flight sanitizes the errors it sends to the client
+    if (isReactProductionMode()) {
+      error = sanitizeServerBoundaryError(error);
+    }
   }
   const errorElement = ErrorBoundary
     ? React.createElement(
@@ -1900,6 +1907,31 @@ function defaultOnError(error: unknown) {
   }
   if (isResponse(error) || isDataWithResponseInit(error)) {
     return createRouteErrorResponseDigest(error);
+  }
+}
+
+function sanitizeServerBoundaryError(error: unknown) {
+  // Internal route error responses (404, 405, etc.) carry the original `Error`,
+  // which Flight would sanitize for a client `ErrorBoundary`
+  if (isRouteErrorResponse(error)) {
+    let internalError = (error as { error?: unknown }).error;
+    return internalError instanceof Error
+      ? {
+          ...error,
+          error: sanitizeError(internalError, ServerMode.Production),
+        }
+      : error;
+  }
+  return sanitizeError(error, ServerMode.Production);
+}
+
+// React selects its production build, which sanitizes errors sent to the
+// client, from `process.env.NODE_ENV`.  Assume production when it can't be read.
+function isReactProductionMode() {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return true;
   }
 }
 
