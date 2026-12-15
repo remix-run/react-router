@@ -456,4 +456,99 @@ describe("express createRemixRequest", () => {
 
     expect(remixRequest.url).toBe("http://localhost:3000/foo/bar");
   });
+
+  it("ignores a forwarded protocol that is not http or https", async () => {
+    let app = express();
+    app.set("trust proxy", true);
+    app.use((req, res) => {
+      res.send(createRemixRequest(req, res).url);
+    });
+
+    let response = await supertest(app)
+      .get("/pricing")
+      .set("Host", "localhost:3000")
+      .set("X-Forwarded-Proto", "https://x/other/path?");
+
+    expect(response.text).toBe("http://localhost:3000/pricing");
+  });
+
+  it.each([
+    ["http", "http://localhost:3000/pricing"],
+    ["https", "https://localhost:3000/pricing"],
+    ["HTTPS", "https://localhost:3000/pricing"],
+    ["https, http", "https://localhost:3000/pricing"],
+    ["bogus, https", "http://localhost:3000/pricing"],
+  ])(
+    "uses the first forwarded protocol only when it is http or https (%s)",
+    async (forwardedProto, url) => {
+      let app = express();
+      app.set("trust proxy", true);
+      app.use((req, res) => {
+        res.send(createRemixRequest(req, res).url);
+      });
+
+      let response = await supertest(app)
+        .get("/pricing")
+        .set("Host", "localhost:3000")
+        .set("X-Forwarded-Proto", forwardedProto);
+
+      expect(response.text).toBe(url);
+    },
+  );
+
+  it.each([
+    [" https ", "https"],
+    ["HTTP:", "http"],
+    [" Https: ", "https"],
+  ])("normalizes the protocol %j to %s", (protocol, expected) => {
+    let expressRequest = createRequest({
+      url: "/pricing",
+      method: "GET",
+      protocol,
+      hostname: "localhost",
+      headers: {
+        Host: "localhost:3000",
+      },
+    });
+    let expressResponse = createResponse();
+
+    let remixRequest = createRemixRequest(expressRequest, expressResponse);
+
+    expect(remixRequest.url).toBe(`${expected}://localhost:3000/pricing`);
+  });
+
+  it.each(["https", "https://x/other/path?"])(
+    "does not use the forwarded protocol %s without trust proxy",
+    async (forwardedProto) => {
+      let app = express();
+      app.use((req, res) => {
+        res.send(createRemixRequest(req, res).url);
+      });
+
+      let response = await supertest(app)
+        .get("/pricing")
+        .set("Host", "localhost:3000")
+        .set("X-Forwarded-Proto", forwardedProto);
+
+      expect(response.text).toBe("http://localhost:3000/pricing");
+    },
+  );
+
+  it("falls back to the encrypted connection protocol", () => {
+    let expressRequest = createRequest({
+      url: "/pricing",
+      method: "GET",
+      protocol: "https://x/other/path?",
+      hostname: "localhost",
+      headers: {
+        Host: "localhost:3000",
+      },
+    });
+    expressRequest.socket = { encrypted: true } as any;
+    let expressResponse = createResponse();
+
+    let remixRequest = createRemixRequest(expressRequest, expressResponse);
+
+    expect(remixRequest.url).toBe("https://localhost:3000/pricing");
+  });
 });

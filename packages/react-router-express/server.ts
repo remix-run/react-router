@@ -3,6 +3,7 @@
 /// <reference lib="DOM.Iterable" />
 
 import type * as express from "express";
+import type { TLSSocket } from "node:tls";
 import type {
   AppLoadContext,
   ServerBuild,
@@ -126,7 +127,9 @@ export function createRemixRequest(
   let hostname = req.hostname.split(/[\\/?#@]/)[0] || "localhost";
   let resolvedHost = `${hostname}${port ? `:${port}` : ""}`;
   // Use `req.originalUrl` so Remix is aware of the full path
-  let url = new URL(`${req.protocol}://${resolvedHost}${req.originalUrl}`);
+  let url = new URL(
+    `${getRequestProtocol(req)}://${resolvedHost}${req.originalUrl}`,
+  );
 
   // Abort action/loaders once we can no longer write a response
   let controller: AbortController | null = new AbortController();
@@ -149,6 +152,18 @@ export function createRemixRequest(
   }
 
   return new Request(url.href, init);
+}
+
+// With `trust proxy`, Express sets `req.protocol` to the first `X-Forwarded-Proto`
+// value without checking it, so only accept `http` or `https`. Otherwise use
+// the connection's protocol, which Express computes the same way in 4 and 5.
+function getRequestProtocol(req: express.Request): "http" | "https" {
+  let protocol = req.protocol.trim().toLowerCase().replace(/:$/, "");
+  if (protocol === "http" || protocol === "https") {
+    return protocol;
+  }
+  let socket = req.socket as TLSSocket | undefined;
+  return socket?.encrypted ? "https" : "http";
 }
 
 export async function sendRemixResponse(
