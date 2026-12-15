@@ -214,10 +214,11 @@ export interface LinksProps {
    * A [`crossOrigin`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin)
    * attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
    * element. This is also applied to the stylesheet preload links React
-   * Router adds during client-side navigations and to the prefetch links
-   * rendered by [`<Link prefetch>`](./Link#prefetch) and
-   * [`<PrefetchPageLinks>`](./PrefetchPageLinks), unless they or a link
-   * descriptor specify their own `crossOrigin`.
+   * Router adds during client-side navigations, and to the prefetch links
+   * that [`<Link prefetch>`](./Link#prefetch) and
+   * [`<PrefetchPageLinks>`](./PrefetchPageLinks) render for a route's
+   * [`links`](../../start/framework/route-module#links), unless a link
+   * descriptor or `<PrefetchPageLinks crossOrigin>` specifies its own.
    */
   crossOrigin?: "anonymous" | "use-credentials";
 }
