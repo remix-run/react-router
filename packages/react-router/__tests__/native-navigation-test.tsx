@@ -16,6 +16,11 @@ const IMPLICIT_EXTERNAL_URLS = [
   "/\\example.com/path",
   "\\/example.com/path",
   "\\\\example.com/path",
+  "///example.com/path",
+  "////example.com/path",
+  "//\\example.com/path",
+  "//\t/example.com/path",
+  "https:///example.com/path",
 ];
 const EXPLICIT_EXTERNAL_URLS = [
   "http://example.com/path",
