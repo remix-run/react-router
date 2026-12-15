@@ -3037,6 +3037,13 @@ if (import.meta.hot && !inWebWorker) {
   });
 }`;
 
+// Config reloads replace the frozen manifest, so each index lives only as
+// long as the routes it describes.
+const routesByFile = new WeakMap<
+  RouteManifest,
+  Map<string, RouteManifestEntry>
+>();
+
 function getRoute(
   pluginConfig: ResolvedReactRouterConfig,
   file: string,
@@ -3045,10 +3052,18 @@ function getRoute(
   let routePath = vite.normalizePath(
     path.relative(pluginConfig.appDirectory, file),
   );
-  let route = Object.values(pluginConfig.routes).find(
-    (r) => vite.normalizePath(r.file) === routePath,
-  );
-  return route;
+  let { routes } = pluginConfig;
+  let index = routesByFile.get(routes);
+  if (!index) {
+    index = new Map();
+    for (let route of Object.values(routes)) {
+      let key = vite.normalizePath(route.file);
+      // Multiple route IDs can share a file. Preserve the first match.
+      if (!index.has(key)) index.set(key, route);
+    }
+    routesByFile.set(routes, index);
+  }
+  return index.get(routePath);
 }
 
 function isRoute(

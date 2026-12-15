@@ -55,10 +55,14 @@ test.describe(async () => {
     await fs.writeFile(
       path.join(cwd, "app/routes/new.tsx"),
       String.raw`
-        export default function Route() {
-          return (
-            <div id="new">new route</div>
-          );
+        export function loader() {
+          return "new route";
+        }
+
+        // Receiving loaderData as a prop requires the Vite plugin to recognize
+        // this file as a route after the manifest changes.
+        export default function Route({ loaderData }) {
+          return <div id="new">{loaderData}</div>;
         }
       `,
       "utf-8",
