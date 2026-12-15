@@ -25,7 +25,11 @@ import type {
   Router as DataRouter,
   RouterInit,
 } from "../router/router";
-import { IDLE_FETCHER, createRouter } from "../router/router";
+import {
+  IDLE_FETCHER,
+  createRouter,
+  pendingPopLocations,
+} from "../router/router";
 import type {
   DataStrategyFunction,
   FormEncType,
@@ -77,6 +81,7 @@ import {
 import { Router, hydrationRouteProperties } from "../components";
 import type { NavigateOptions } from "../context";
 import {
+  DataRouterContext,
   DataRouterNavigationContext,
   NavigationContext,
   RouteContext,
@@ -2224,6 +2229,7 @@ export function useLinkClickHandler<E extends Element = HTMLAnchorElement>(
   } & Pick<NavigateOptions, "viewTransition"> = {},
 ): (event: React.MouseEvent<E, MouseEvent>) => void {
   let navigate = useNavigate();
+  let router = React.useContext(DataRouterContext)?.router;
   let location = useLocation();
   let path = useResolvedPath(to, { relative });
 
@@ -2232,12 +2238,10 @@ export function useLinkClickHandler<E extends Element = HTMLAnchorElement>(
       if (shouldProcessLinkClick(event, target)) {
         event.preventDefault();
 
-        // If the URL hasn't changed, a regular <a> will do a replace instead of
-        // a push, so do the same here unless the replace prop is explicitly set
         let replace =
           replaceProp !== undefined
             ? replaceProp
-            : createPath(location) === createPath(path);
+            : getCurrentLinkPath(location, router) === createPath(path);
 
         let doNavigate = () =>
           navigate(to, {
@@ -2260,6 +2264,7 @@ export function useLinkClickHandler<E extends Element = HTMLAnchorElement>(
     [
       location,
       navigate,
+      router,
       path,
       replaceProp,
       mask,
@@ -2273,6 +2278,25 @@ export function useLinkClickHandler<E extends Element = HTMLAnchorElement>(
       useTransitions,
     ],
   );
+}
+
+function getCurrentLinkPath(
+  location: Location,
+  router: DataRouter | undefined,
+) {
+  let current = createPath(location);
+  if (!router) return current;
+  let pending = pendingPopLocations.get(router);
+  if (!pending) return current;
+
+  let basename = router.basename ?? "/";
+  let path = (entry: Location) =>
+    createPath({
+      ...entry,
+      pathname: stripBasename(entry.pathname, basename) ?? entry.pathname,
+    });
+  // Keep the scoped location provided by <Routes location> if it differs.
+  return current === path(router.state.location) ? path(pending) : current;
 }
 
 /**

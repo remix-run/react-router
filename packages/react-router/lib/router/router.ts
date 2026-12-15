@@ -1050,6 +1050,10 @@ export const clientErrors = new WeakMap<RouteData, RouteData | null>();
 // Only initialization requests can reuse a document's loader data.
 export const hydrationRequests = new WeakSet<Request>();
 
+// A POP changes the active entry immediately. An interrupting PUSH or
+// REPLACE won't change that entry until it commits.
+export const pendingPopLocations = new WeakMap<Router, Location>();
+
 /**
  * Create a router and listen to history POP navigations
  */
@@ -1438,6 +1442,7 @@ export function createRouter(init: RouterInit): Router {
 
   // Clean up a router and it's side effects
   function dispose() {
+    pendingPopLocations.delete(router);
     if (unlistenHistory) {
       unlistenHistory();
     }
@@ -1464,6 +1469,10 @@ export function createRouter(init: RouterInit): Router {
       viewTransitionOpts?: ViewTransitionOpts;
     } = {},
   ): void {
+    if (newState.navigation?.state === "idle") {
+      pendingPopLocations.delete(router);
+    }
+
     let newErrors = newState.errors ?? null;
     let cachedErrors = newErrors ? clientErrors.get(newErrors) : undefined;
     if (cachedErrors !== undefined) {
@@ -1924,6 +1933,18 @@ export function createRouter(init: RouterInit): Router {
     // action/location and mark it as uninterrupted, which will skip the history
     // update in completeNavigation
     if (state.navigation.state === "idle") {
+      // Wait for the active navigation. If it already failed before publishing
+      // a navigation state, revalidate the entry history moved to.
+      let pop = pendingPopLocations.get(router);
+      if (pop) {
+        if (!pendingNavigationController) {
+          startNavigation(NavigationType.Pop, pop, {
+            dataStrategyInitiator: "revalidation",
+          });
+        }
+        return promise;
+      }
+
       startNavigation(state.historyAction, state.location, {
         startUninterruptedRevalidation: true,
         dataStrategyInitiator: "revalidation",
@@ -1947,10 +1968,37 @@ export function createRouter(init: RouterInit): Router {
     return promise;
   }
 
+  // A POP moves history before getContext and the loading state. If that
+  // navigation fails, a waiting revalidation cannot rely on completeNavigation.
+  function startNavigation(
+    ...args: Parameters<typeof runNavigation>
+  ): Promise<void> {
+    let navigation = runNavigation(...args);
+    if (pendingPopLocations.has(router)) {
+      let controller = pendingNavigationController;
+      // Keep the original promise so navigate() still reports the error.
+      navigation.catch(() => {
+        if (
+          controller === pendingNavigationController &&
+          pendingPopLocations.has(router) &&
+          state.navigation.state === "idle"
+        ) {
+          pendingNavigationController = null;
+          if (pendingRevalidationDfd) {
+            pendingRevalidationDfd.resolve();
+            pendingRevalidationDfd = null;
+            updateState({ revalidation: "idle" });
+          }
+        }
+      });
+    }
+    return navigation;
+  }
+
   // Start a navigation to the given action/location.  Can optionally provide a
   // overrideNavigation which will override the normalLoad in the case of a redirect
   // navigation
-  async function startNavigation(
+  async function runNavigation(
     historyAction: NavigationType,
     location: Location,
     opts?: {
@@ -1984,6 +2032,14 @@ export function createRouter(init: RouterInit): Router {
     }
     isUninterruptedRevalidation =
       (opts && opts.startUninterruptedRevalidation) === true;
+
+    if (
+      historyAction === NavigationType.Pop &&
+      !opts?.initialHydration &&
+      !isUninterruptedRevalidation
+    ) {
+      pendingPopLocations.set(router, location);
+    }
 
     // Save the current scroll position every time we start a new navigation,
     // and track whether we should reset scroll on completion
