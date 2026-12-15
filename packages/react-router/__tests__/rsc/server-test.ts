@@ -14,7 +14,7 @@ import {
 } from "../../lib/rsc/server.ssr";
 import { URL_LIMIT } from "../../lib/dom/ssr/fog-of-war";
 import type { MiddlewareFunction } from "../../lib/router/utils";
-import { data } from "../../lib/router/utils";
+import { data, redirect } from "../../lib/router/utils";
 
 describe("RSC server", () => {
   describe("Await", () => {
@@ -219,6 +219,118 @@ describe("RSC server", () => {
     expect(await response.text()).toBe("Resource body");
   });
 
+  describe(".data suffixes", () => {
+    function getRoutes(calls: string[]): RSCRouteConfigEntry[] {
+      let lazyHandlers = (name: string) => ({
+        loader() {
+          calls.push(`${name} loader`);
+          return name;
+        },
+        action() {
+          calls.push(`${name} action`);
+          return name;
+        },
+        Component: () => null,
+      });
+      return [
+        {
+          id: "root",
+          path: "/",
+          Component: () => null,
+          children: [
+            {
+              id: "protected",
+              lazy: async () => ({
+                middleware: [
+                  () => {
+                    calls.push("protected middleware");
+                    throw redirect("/login");
+                  },
+                ],
+                Component: () => null,
+              }),
+              children: [
+                {
+                  id: "account",
+                  path: "account",
+                  lazy: async () => lazyHandlers("account"),
+                },
+                {
+                  id: "report",
+                  path: "report.data",
+                  lazy: async () => lazyHandlers("report"),
+                },
+              ],
+            },
+          ],
+        },
+      ];
+    }
+
+    async function request(method: string, path: string) {
+      let calls: string[] = [];
+      let match: RSCMatch | undefined;
+      let response = await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request(`https://remix.run${path}`, {
+          method,
+          ...(method === "POST"
+            ? {
+                body: new URLSearchParams({ intent: "mutate" }),
+                headers: { Origin: "https://remix.run" },
+              }
+            : {}),
+        }),
+        onError() {},
+        routes: getRoutes(calls),
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      return { calls, match, response };
+    }
+
+    test.each([
+      ["GET", "/account.data"],
+      ["GET", "/account.data.rsc"],
+      ["GET", "/account/_.data"],
+      ["GET", "/account/_.data.rsc"],
+      ["POST", "/account.data"],
+      ["POST", "/account.data.rsc"],
+    ])(
+      "%s %s does not match the route without the suffix",
+      async (method, path) => {
+        let { calls, response } = await request(method, path);
+        expect(response.status).toBe(404);
+        expect(calls).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["GET", "/report.data"],
+      ["GET", "/report.data.rsc"],
+      ["POST", "/report.data"],
+      ["POST", "/report.data.rsc"],
+    ])(
+      "%s %s runs lazy middleware for a route whose path ends in .data",
+      async (method, path) => {
+        let { calls, match } = await request(method, path);
+        expect(match?.payload.type).toBe("redirect");
+        expect(calls).toEqual(["protected middleware"]);
+      },
+    );
+
+    test.each(["/account", "/account.rsc"])(
+      "GET %s runs lazy middleware from a parent route",
+      async (path) => {
+        let { calls, match } = await request("GET", path);
+        expect(match?.payload.type).toBe("redirect");
+        expect(calls).toEqual(["protected middleware"]);
+      },
+    );
+  });
+
   describe("request validation", () => {
     describe.each(["/action", "/action.rsc"])("%s", (pathname) => {
       test.each(["POST", "PUT", "PATCH", "DELETE"])(
@@ -362,6 +474,160 @@ describe("RSC server", () => {
 
       expect(response.status).toBe(200);
       expect(match?.payload.type).toBe("manifest");
+    });
+  });
+
+  describe("route discovery patches", () => {
+    function clientReference<T extends object>(value: T) {
+      return Object.assign(value, {
+        $$typeof: Symbol.for("react.client.reference"),
+      });
+    }
+
+    function getRoutes() {
+      let calls: string[] = [];
+      let ServerLayout = ({ children }: { children?: React.ReactNode }) => {
+        calls.push("server layout");
+        return React.createElement(React.Fragment, null, children);
+      };
+      let ServerErrorBoundary = () => {
+        calls.push("server error boundary");
+        return React.createElement("p", null, "Protected");
+      };
+      let ClientLayout = clientReference(
+        ({ children }: { children?: React.ReactNode }) => children,
+      );
+      let ClientErrorBoundary = clientReference(() => null);
+      let routes: RSCRouteConfigEntry[] = [
+        {
+          id: "root",
+          path: "",
+          Component: () => null,
+          children: [
+            {
+              id: "protected",
+              path: "protected",
+              middleware: [
+                async (_, next) => {
+                  calls.push("middleware");
+                  return next();
+                },
+              ],
+              Component: () => null,
+              Layout: ServerLayout,
+              ErrorBoundary: ServerErrorBoundary,
+              children: [
+                {
+                  id: "server-layout",
+                  path: "server-layout",
+                  Component: () => null,
+                  Layout: ServerLayout,
+                  ErrorBoundary: ClientErrorBoundary,
+                  children: [
+                    {
+                      id: "client",
+                      path: "client",
+                      Component: () => null,
+                      Layout: ClientLayout,
+                      ErrorBoundary: ClientErrorBoundary,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      return { calls, routes };
+    }
+
+    async function getPatches(
+      request: Request,
+      routeDiscovery?: { mode: "initial" },
+    ) {
+      let { calls, routes } = getRoutes();
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request,
+        onError() {},
+        routes,
+        routeDiscovery,
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      let payload = match?.payload;
+      if (payload?.type !== "render" && payload?.type !== "manifest") {
+        throw new Error("Expected a render or manifest payload");
+      }
+      let patches = Object.fromEntries(
+        (await payload.patches)!.map((patch) => [patch.id, patch]),
+      );
+      // Render the patches the way Flight would when serializing them
+      Object.values(patches).forEach((patch) => {
+        if (patch.errorElement) {
+          renderToString(patch.errorElement);
+        }
+      });
+      return { calls, patches };
+    }
+
+    test.each([
+      [
+        "lazy discovery",
+        "/protected/server-layout/client/extra.rsc",
+        undefined,
+      ],
+      ["initial discovery", "/", { mode: "initial" as const }],
+      ["manifest", "/protected/server-layout/client.manifest", undefined],
+      [
+        "initial discovery manifest",
+        "/.manifest",
+        { mode: "initial" as const },
+      ],
+    ])(
+      "%s omits server error UI from patches",
+      async (_, path, routeDiscovery) => {
+        let { calls, patches } = await getPatches(
+          new Request(`https://remix.run${path}`),
+          routeDiscovery,
+        );
+        expect(calls).toEqual([]);
+        expect(patches.protected).toBeDefined();
+        expect(patches.protected.errorElement).toBeUndefined();
+        expect(patches["server-layout"]).toBeDefined();
+        expect(patches["server-layout"].errorElement).toBeUndefined();
+        expect(patches.client).toBeDefined();
+        expect(patches.client.errorElement).toBeDefined();
+      },
+    );
+
+    test("renders server error UI for a matched route after its middleware", async () => {
+      let { calls, routes } = getRoutes();
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request("https://remix.run/protected.rsc"),
+        routes,
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      if (match?.payload.type !== "render") {
+        throw new Error("Expected a render payload");
+      }
+      let protectedMatch = match.payload.matches.find(
+        (m) => m.id === "protected",
+      );
+      renderToString(protectedMatch!.errorElement!);
+      expect(calls).toEqual([
+        "middleware",
+        "server layout",
+        "server error boundary",
+      ]);
     });
   });
 
@@ -618,6 +884,52 @@ describe("RSC server", () => {
         );
       },
     );
+
+    describe("rsc-action-id header", () => {
+      function route(method: string) {
+        let serverResponse = new Response("Encoded Flight", {
+          headers: {
+            "Cache-Control": "public, max-age=300",
+            "Content-Type": "text/x-component",
+          },
+        });
+        return {
+          serverResponse,
+          result: routeRSCServerRequest({
+            request: new Request("https://remix.run/pricing", {
+              method,
+              headers: { "rsc-action-id": "action-id" },
+              body: method === "POST" ? "[]" : undefined,
+            }),
+            serverResponse,
+            hydrate: false,
+            createFromReadableStream: async () => ({ type: "render" }),
+            renderHTML: () =>
+              new Response("<html><body>Pricing</body></html>").body!,
+          }),
+        };
+      }
+
+      test.each(["GET", "HEAD"])(
+        "renders HTML for %s document requests",
+        async (method) => {
+          let { serverResponse, result } = route(method);
+          let response = await result;
+          expect(response).not.toBe(serverResponse);
+          expect(response.headers.get("Content-Type")).toBe(
+            "text/html; charset=utf-8",
+          );
+          expect(await response.text()).toBe(
+            "<html><body>Pricing</body></html>",
+          );
+        },
+      );
+
+      test("returns the RSC payload for Server Function calls", async () => {
+        let { serverResponse, result } = route("POST");
+        expect(await result).toBe(serverResponse);
+      });
+    });
 
     test("routeRSCServerRequest passes through tagged resource response without decoding as Flight", async () => {
       let serverResponse = new Response("# MARKDOWN_BODY", {
@@ -879,6 +1191,321 @@ describe("RSC server", () => {
     expect(payload.routeDiscovery.mode).toBe("initial");
     expect((await payload.patches).map((patch) => patch.id)).toEqual(["other"]);
     expect(routeDiscovery.mode).toBe("lazy");
+  });
+
+  describe("routes below a middleware error", () => {
+    async function render(
+      path: string,
+      throwFrom: "middleware" | "loader",
+      renderElements = true,
+    ) {
+      let calls: string[] = [];
+      let serverUI = (name: string) => ({
+        Layout: ({ children }: { children?: React.ReactNode }) => {
+          calls.push(`${name} layout`);
+          return React.createElement(React.Fragment, null, children);
+        },
+        ErrorBoundary: () => {
+          calls.push(`${name} error boundary`);
+          return null;
+        },
+        HydrateFallback: () => {
+          calls.push(`${name} hydrate fallback`);
+          return null;
+        },
+      });
+      let clientReference = <T extends object>(value: T) =>
+        Object.assign(value, {
+          $$typeof: Symbol.for("react.client.reference"),
+        });
+      let clientErrorBoundary = clientReference(() => null);
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request(`https://remix.run${path}`),
+        onError() {},
+        routes: [
+          {
+            id: "parent",
+            path: "/parent",
+            middleware: [
+              () => {
+                calls.push("parent middleware");
+                if (throwFrom === "middleware") {
+                  throw data("Forbidden", { status: 403 });
+                }
+              },
+            ],
+            Component: () => null,
+            ErrorBoundary: () => {
+              calls.push("parent error boundary");
+              return null;
+            },
+            children: [
+              {
+                id: "child",
+                path: "child",
+                middleware: [
+                  () => {
+                    calls.push("child middleware");
+                  },
+                ],
+                loader() {
+                  calls.push("child loader");
+                  if (throwFrom === "loader") {
+                    throw new Error("Child loader error");
+                  }
+                  return null;
+                },
+                Component: () => null,
+                ...serverUI("child"),
+                children: [
+                  {
+                    id: "grandchild",
+                    index: true,
+                    Component: () => null,
+                    ...serverUI("grandchild"),
+                  },
+                ],
+              },
+              {
+                id: "client-child",
+                path: "client-child",
+                Component: () => null,
+                ErrorBoundary: clientErrorBoundary,
+              },
+              {
+                id: "server-layout-child",
+                path: "server-layout-child",
+                Component: () => null,
+                Layout: serverUI("server-layout-child").Layout,
+                ErrorBoundary: clientReference(() => null),
+                HydrateFallback: clientReference(() => null),
+              },
+            ],
+          },
+        ],
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      if (match?.payload.type !== "render") {
+        throw new Error("Expected a render payload");
+      }
+      let matches = Object.fromEntries(
+        match.payload.matches.map((m) => [m.id, m]),
+      );
+      // Render the server UI in the matches the way Flight would when
+      // serializing them
+      if (renderElements) {
+        Object.values(matches).forEach((m) => {
+          for (let element of [
+            m.element,
+            m.errorElement,
+            m.hydrateFallbackElement,
+          ]) {
+            if (element) {
+              renderToString(element);
+            }
+          }
+        });
+      }
+      return { calls, matches };
+    }
+
+    test.each(["/parent/child", "/parent/child.rsc"])(
+      "%s does not render server UI for routes whose middleware didn't run",
+      async (path) => {
+        let { calls, matches } = await render(path, "middleware");
+        expect(calls).toEqual(["parent middleware", "parent error boundary"]);
+        expect(matches.child.errorElement).toBeUndefined();
+        expect(matches.child.hydrateFallbackElement).toBeUndefined();
+        expect(matches.grandchild.errorElement).toBeUndefined();
+      },
+    );
+
+    test.each(["/parent/client-child", "/parent/client-child.rsc"])(
+      "%s keeps client error UI for routes whose middleware didn't run",
+      async (path) => {
+        // Client components don't run when Flight serializes the payload
+        let { matches } = await render(path, "middleware", false);
+        expect(matches["client-child"].errorElement).toBeDefined();
+      },
+    );
+
+    test.each([
+      "/parent/server-layout-child",
+      "/parent/server-layout-child.rsc",
+    ])(
+      "%s omits client UI wrapped in a server Layout for routes whose middleware didn't run",
+      async (path) => {
+        let { calls, matches } = await render(path, "middleware");
+        expect(calls).toEqual(["parent middleware", "parent error boundary"]);
+        expect(matches["server-layout-child"].errorElement).toBeUndefined();
+        expect(
+          matches["server-layout-child"].hydrateFallbackElement,
+        ).toBeUndefined();
+      },
+    );
+
+    test("renders a route's server error UI when its middleware ran", async () => {
+      let { calls } = await render("/parent/child", "loader");
+      expect(calls).toEqual([
+        "parent middleware",
+        "child middleware",
+        "child loader",
+        "parent error boundary",
+        "child layout",
+        "child error boundary",
+        "child layout",
+        "child hydrate fallback",
+      ]);
+    });
+  });
+
+  describe("server ErrorBoundary errors", () => {
+    async function getBoundaryError(
+      routeOverrides: Partial<RSCRouteConfigEntry>,
+      nodeEnv: string,
+    ) {
+      let originalNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = nodeEnv;
+      try {
+        let reported: unknown[] = [];
+        let match: RSCMatch | undefined;
+        await matchRSCServerRequest({
+          createTemporaryReferenceSet: () => ({}),
+          request: new Request("https://remix.run/boom"),
+          onError: (error) => reported.push(error),
+          routes: [
+            {
+              id: "boom",
+              path: "/boom",
+              Component: () => null,
+              ErrorBoundary: () => null,
+              ...routeOverrides,
+            } as RSCRouteConfigEntry,
+          ],
+          generateResponse(nextMatch) {
+            match = nextMatch;
+            return new Response(null, { status: nextMatch.statusCode });
+          },
+        });
+        if (match?.payload.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        let errorElement = match.payload.matches[0].errorElement!;
+        let boundary = errorElement.props as {
+          children: React.ReactElement<{ error: unknown }>;
+        };
+        return { error: boundary.children.props.error, reported };
+      } finally {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    }
+
+    test.each([
+      [
+        "loader",
+        (error: Error) => ({
+          loader() {
+            throw error;
+          },
+        }),
+      ],
+      [
+        "middleware",
+        (error: Error) => ({
+          middleware: [
+            () => {
+              throw error;
+            },
+          ],
+        }),
+      ],
+    ])("sanitizes %s errors in production", async (_, getRoute) => {
+      let thrown = new Error("Sensitive server details");
+      let { error, reported } = await getBoundaryError(
+        getRoute(thrown),
+        "production",
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("Unexpected Server Error");
+      expect((error as Error).stack).toBeUndefined();
+      expect(reported).toEqual([thrown]);
+    });
+
+    test("passes route error responses through in production", async () => {
+      let { error } = await getBoundaryError(
+        {
+          loader() {
+            throw data("Not Found", { status: 404, statusText: "Not Found" });
+          },
+        },
+        "production",
+      );
+      expect(error).toMatchObject({
+        status: 404,
+        statusText: "Not Found",
+        data: "Not Found",
+      });
+    });
+
+    test("sanitizes the error inside internal error responses in production", async () => {
+      let originalNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+      try {
+        let match: RSCMatch | undefined;
+        await matchRSCServerRequest({
+          createTemporaryReferenceSet: () => ({}),
+          request: new Request("https://remix.run/does-not-exist"),
+          onError() {},
+          routes: [
+            {
+              id: "root",
+              path: "/",
+              Component: () => null,
+              ErrorBoundary: () => null,
+            },
+          ],
+          generateResponse(nextMatch) {
+            match = nextMatch;
+            return new Response(null, { status: nextMatch.statusCode });
+          },
+        });
+        if (match?.payload.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        let errorElement = match.payload.matches[0].errorElement!;
+        let boundary = errorElement.props as {
+          children: React.ReactElement<{ error: { error?: Error } }>;
+        };
+        let { error } = boundary.children.props;
+        expect(error).toMatchObject({ status: 404, internal: true });
+        expect(error.error).toBeInstanceOf(Error);
+        expect(error.error?.message).toBe("Unexpected Server Error");
+        expect(error.error?.stack).toBeUndefined();
+      } finally {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    });
+
+    test.each(["development", "test"])(
+      "passes the original error when NODE_ENV is %s",
+      async (nodeEnv) => {
+        let thrown = new Error("Sensitive server details");
+        let { error } = await getBoundaryError(
+          {
+            loader() {
+              throw thrown;
+            },
+          },
+          nodeEnv,
+        );
+        expect(error).toBe(thrown);
+      },
+    );
   });
 
   describe("error reporting", () => {

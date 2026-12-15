@@ -473,6 +473,8 @@ Middleware on a protected route or a common ancestor can authenticate and author
 
 Loaders run in parallel and can be requested independently, so parent loaders are not capable of "protecting" child route loaders or actions. Each protected loader and action must perform its own checks unless appropriate server middleware enforces them before the handler runs.
 
+Middleware doesn't run for a request that matches no route (a 404) or uses an unsupported method (a 405). When React Router renders an error page for one of these requests, it renders the root route's UI without running any middleware, including the root route's. Don't render data that requires authentication or authorization in any of the root route's components, such as its `Layout`, `ErrorBoundary`, `HydrateFallback`, or route component, including their server component equivalents in RSC Framework Mode.
+
 <docs-warning>Attach authorization middleware to the protected route or layout instead of gating its checks with literal pathname-prefix comparisons such as `url.pathname.startsWith("/admin")`. Literal checks may miss potential URL encodings that React Router route matching would cover.</docs-warning>
 
 ```tsx filename=app/middleware/auth.ts

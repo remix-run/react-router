@@ -24,9 +24,19 @@ function isSameOrigin(a: URL, b: URL): boolean {
   );
 }
 
+// Exactly two slashes followed by a host. Three or more slashes, or a backslash
+// after the first two, are read as external by browsers but are never written
+// on purpose as an external URL.
+const EXPLICIT_SLASHES_REGEX = /^\/\/[^\\/]/;
+
+// The URL parser drops tabs and newlines before it reads the slashes.
+function hasExplicitSlashes(value: string): boolean {
+  return EXPLICIT_SLASHES_REGEX.test(value.replace(/[\t\n\r]/g, ""));
+}
+
 function isExplicitUrl(destination: string, target: URL): boolean {
   if (destination.startsWith("//")) {
-    return true;
+    return hasExplicitSlashes(destination);
   }
 
   let protocol = target.protocol.toLowerCase();
@@ -34,8 +44,9 @@ function isExplicitUrl(destination: string, target: URL): boolean {
     return false;
   }
 
+  let rest = destination.slice(protocol.length);
   return (
-    target.host === "" || destination.slice(protocol.length).startsWith("//")
+    target.host === "" || (rest.startsWith("//") && hasExplicitSlashes(rest))
   );
 }
 

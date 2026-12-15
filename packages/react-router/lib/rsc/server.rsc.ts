@@ -41,6 +41,8 @@ import {
   stripBasename,
 } from "../router/utils";
 import { getDocumentHeadersImpl } from "../server-runtime/headers";
+import { sanitizeError } from "../server-runtime/errors";
+import { ServerMode } from "../server-runtime/mode";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
 import {
   URL_LIMIT,
@@ -260,6 +262,7 @@ export function responseHeaders(): Headers {
  * @mode framework
  * @param status The HTTP status code, from 200 to 599 excluding redirects and
  * statuses without a body (204, 205).
+ * @returns {void}
  */
 export function responseStatus(status: number): void {
   let ctx = getWritableContext("unstable_responseStatus()");
@@ -759,11 +762,15 @@ export async function matchRSCServerRequest({
   // and if we move to `lazy: {}` then we lose all the other things from the
   // `RSCRouteConfigEntry` like `Layout` etc.
   // RSC lazy modules can export middleware, unlike core router lazy functions.
-  // We resolve them below before querying the static handler.
+  // We resolve them below before querying the static handler, matching on the
+  // same normalized path the static handler uses so that every route it runs
+  // has its lazy middleware attached.
   let staticHandler = createStaticHandler(routes as RouteObject[], {
     basename,
   });
-  let matches = staticHandler.match(url.pathname) as RSCRouteDataMatch[] | null;
+  let matches = staticHandler.match(getRSCNormalizedPath(routerRequest)) as
+    | RSCRouteDataMatch[]
+    | null;
   if (matches) {
     await Promise.all(matches.map((m) => explodeLazyRoute(m.route)));
   }
@@ -1106,7 +1113,7 @@ async function generateResourceResponse(
           return generateErrorResponse(error);
         }
       },
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
     });
     // Middleware can short-circuit before the response-generation callback runs.
     return tagResourceResponse(response);
@@ -1212,7 +1219,7 @@ async function generateRenderResponse(
       ...(routeIdsToLoad
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
       async generateMiddlewareResponse(query, { isErrorRender } = {}) {
         // If this is an RSC server action, process that and then call query as a
         // revalidation.  If this is a RR Form/Fetcher submission,
@@ -1674,38 +1681,53 @@ async function getRSCRouteMatch({
 
   if (ErrorBoundary && staticContext.errors) {
     error = staticContext.errors[route.id];
+    // A server `ErrorBoundary` renders the error into the payload, so sanitize
+    // it whenever Flight sanitizes the errors it sends to the client
+    if (isReactProductionMode()) {
+      error = sanitizeServerBoundaryError(error);
+    }
   }
-  const errorElement = ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(ErrorBoundary)
-          ? React.createElement(WithErrorBoundaryProps, {
-              Component: ErrorBoundary,
-            })
-          : React.createElement(ErrorBoundary, {
-              loaderData,
-              actionData,
-              params,
-              error,
-            } satisfies ErrorBoundaryProps),
-      )
-    : undefined;
-  const hydrateFallbackElement = HydrateFallback
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(HydrateFallback)
-          ? React.createElement(WithHydrateFallbackProps, {
-              Component: HydrateFallback,
-            })
-          : React.createElement(HydrateFallback, {
-              loaderData,
-              actionData,
-              params,
-            } satisfies HydrateFallbackProps),
-      )
-    : undefined;
+  // A route below the boundary rendering the error may not have run its
+  // middleware (an ancestor's middleware threw), so only send its client error
+  // and hydrate fallback UI.  Rendering the payload would run a server
+  // `ErrorBoundary`, `HydrateFallback` or `Layout` without that middleware.
+  const canRenderUI = (UI: React.ComponentType<any>) =>
+    !isBelowErrorBoundary ||
+    (isClientReference(UI) &&
+      (!route.Layout || isClientReference(route.Layout)));
+  const errorElement =
+    ErrorBoundary && canRenderUI(ErrorBoundary)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(ErrorBoundary)
+            ? React.createElement(WithErrorBoundaryProps, {
+                Component: ErrorBoundary,
+              })
+            : React.createElement(ErrorBoundary, {
+                loaderData,
+                actionData,
+                params,
+                error,
+              } satisfies ErrorBoundaryProps),
+        )
+      : undefined;
+  const hydrateFallbackElement =
+    HydrateFallback && canRenderUI(HydrateFallback)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(HydrateFallback)
+            ? React.createElement(WithHydrateFallbackProps, {
+                Component: HydrateFallback,
+              })
+            : React.createElement(HydrateFallback, {
+                loaderData,
+                actionData,
+                params,
+              } satisfies HydrateFallbackProps),
+        )
+      : undefined;
 
   const hmrRoute = route as RSCRouteConfigEntry & {
     __ensureClientRouteModuleForHMR?: unknown;
@@ -1749,16 +1771,23 @@ async function getManifestRoute(
 ): Promise<RSCRouteManifest> {
   await explodeLazyRoute(route);
 
-  const Layout = (route as any).Layout || React.Fragment;
+  const Layout = route.Layout;
   // We send errorElement early in the manifest so we have it client
-  // side for any client-side errors thrown during dataStrategy
-  const errorElement = route.ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        React.createElement(route.ErrorBoundary),
-      )
-    : undefined;
+  // side for any client-side errors thrown during dataStrategy.  Patched routes
+  // aren't queried, so their middleware doesn't run.  Only include client
+  // references here, since rendering the payload would run a server
+  // `ErrorBoundary` or `Layout` without that middleware.  Server error UI is
+  // rendered when the route is matched through the normal query.
+  const errorElement =
+    route.ErrorBoundary &&
+    isClientReference(route.ErrorBoundary) &&
+    (!Layout || isClientReference(Layout))
+      ? React.createElement(
+          Layout || React.Fragment,
+          null,
+          React.createElement(route.ErrorBoundary),
+        )
+      : undefined;
 
   return {
     clientAction: route.clientAction,
@@ -1867,6 +1896,13 @@ async function getAdditionalRoutePatches(
   return patches;
 }
 
+// The `.rsc` suffix is stripped from the request URL before it reaches here
+// and `.manifest` requests are handled separately. Any other suffix, such as
+// `.data`, is part of the path and only matches a route with that path.
+function getRSCNormalizedPath(request: Request) {
+  return getNormalizedPath(request, { stripDataSuffix: false });
+}
+
 export function isReactServerRequest(url: URL) {
   return url.pathname.endsWith(".rsc");
 }
@@ -1881,6 +1917,31 @@ function defaultOnError(error: unknown) {
   }
   if (isResponse(error) || isDataWithResponseInit(error)) {
     return createRouteErrorResponseDigest(error);
+  }
+}
+
+function sanitizeServerBoundaryError(error: unknown) {
+  // Internal route error responses (404, 405, etc.) carry the original `Error`,
+  // which Flight would sanitize for a client `ErrorBoundary`
+  if (isRouteErrorResponse(error)) {
+    let internalError = (error as { error?: unknown }).error;
+    return internalError instanceof Error
+      ? {
+          ...error,
+          error: sanitizeError(internalError, ServerMode.Production),
+        }
+      : error;
+  }
+  return sanitizeError(error, ServerMode.Production);
+}
+
+// React selects its production build, which sanitizes errors sent to the
+// client, from `process.env.NODE_ENV`.  Assume production when it can't be read.
+function isReactProductionMode() {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return true;
   }
 }
 

@@ -10,6 +10,17 @@ The following versions are currently being supported with security updates:
 | 7.x           | :white_check_mark: |
 | 6.x and below | :x:                |
 
+## Unstable Features
+
+React Router ships some features in an unstable state so they can be tested and refined before they are stabilized. An unstable feature is one you explicitly opt in to through an API, option, flag, or config value with an `unstable_` prefix. As described in our [API Development Strategy](https://reactrouter.com/community/api-development-strategy), unstable features are not recommended for production use.
+
+Security issues that only affect unstable features are outside the scope of this policy:
+
+- We fix them as regular bugs. Report them through a [GitHub Security Advisory](https://github.com/remix-run/react-router/security/advisories/new)
+- By default, we do not publish advisories or request CVEs for them, though we may choose to do so if an issue is unusually severe or easy to exploit
+- If an issue also affects stable features in an application that has not opted in to the unstable feature involved, it is covered by this policy even if you found it through an unstable code path, and should be reported as described below
+- If you aren't sure whether an issue affects stable features, report it privately as described below and we'll help determine its scope
+
 ## Reporting a Vulnerability
 
 We take security bugs in React Router seriously. We appreciate your efforts to responsibly disclose your findings, and will make every effort to acknowledge your contributions.

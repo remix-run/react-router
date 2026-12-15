@@ -1,15 +1,23 @@
 import type { Path } from "../router/history";
 
-export function getNormalizedPath(request: Request): Path {
+export function getNormalizedPath(
+  request: Request,
+  {
+    // RSC requests use `.rsc` instead, so `.data` is part of their path
+    stripDataSuffix = true,
+  }: { stripDataSuffix?: boolean } = {},
+): Path {
   let url = new URL(request.url);
   let pathname = url.pathname;
 
   // Strip .data suffix
-  if (pathname.endsWith("/_.data")) {
-    // Handle trailing slash URLs: /about/_.data -> /about/
-    pathname = pathname.replace(/_\.data$/, "");
-  } else {
-    pathname = pathname.replace(/\.data$/, "");
+  if (stripDataSuffix) {
+    if (pathname.endsWith("/_.data")) {
+      // Handle trailing slash URLs: /about/_.data -> /about/
+      pathname = pathname.replace(/_\.data$/, "");
+    } else {
+      pathname = pathname.replace(/\.data$/, "");
+    }
   }
 
   // Strip _routes param

@@ -94,6 +94,14 @@ export function createArcTableSessionStorage<
       let table = await getTable();
       let data = await table.get({ [props.idx]: id });
       if (data) {
+        // DynamoDB deletes expired items lazily, so reads can still return them
+        if (
+          props.ttl &&
+          typeof data[props.ttl] === "number" &&
+          data[props.ttl] * 1000 <= Date.now()
+        ) {
+          return null;
+        }
         delete data[props.idx];
         if (props.ttl) delete data[props.ttl];
       }

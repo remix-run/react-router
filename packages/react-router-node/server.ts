@@ -27,8 +27,10 @@ export function createRequestListener(
 ): RequestListener {
   let handleRequest = createRequestHandler(options.build, options.mode);
 
-  return createRequestListener_(async (request, client) => {
-    let loadContext = await options.getLoadContext?.(request, client);
-    return handleRequest(request, loadContext);
-  });
+  return createRequestListener_(
+    async (request: Request, client: ClientAddress) => {
+      let loadContext = await options.getLoadContext?.(request, client);
+      return handleRequest(request, loadContext);
+    },
+  );
 }
