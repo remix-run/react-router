@@ -269,7 +269,7 @@ export type RSCManifestPayload = {
   // Routes we should patch into the router for subsequent navigations.
   patches: Promise<RSCRouteManifest[]>;
   // Set when `patches` contains every route, so the client can stop discovery.
-  routeDiscovery?: RouteDiscovery;
+  routeDiscovery?: { mode: "initial" };
 };
 
 export type RSCActionPayload = {

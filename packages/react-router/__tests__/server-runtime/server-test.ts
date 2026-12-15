@@ -2271,11 +2271,38 @@ describe("shared server runtime", () => {
         ),
       );
       expect(result.status).toBe(200);
+      expect(result.headers.get("X-React-Router-Route-Discovery")).toBeNull();
       expect(Object.keys(await result.json()).sort()).toEqual(
         Array.from({ length: 20 }, (_, i) => `routes/r${i}`)
           .concat(["root"])
           .sort(),
       );
+    });
+
+    test("counts paths with and without a leading slash once", async () => {
+      let routes: Parameters<typeof mockServerBuild>[0] = {
+        root: { default: {} },
+      };
+      for (let i = 0; i < 2000; i++) {
+        routes[`routes/r${i}`] = { path: `r${i}`, parentId: "root" };
+      }
+      let build = mockServerBuild(routes);
+      let handler = createRequestHandler(build, ServerMode.Test);
+      // 30 distinct paths written in both forms: 60 entries, 30 distinct
+      let paths = Array.from({ length: 30 }, (_, i) =>
+        i % 2 ? `r${i}` : `/r${i}`,
+      )
+        .concat(Array.from({ length: 30 }, (_, i) => `/r${i}`))
+        .join(",");
+
+      let result = await handler(
+        new Request(
+          `${baseUrl}/__manifest?paths=${paths}&version=${build.assets.version}`,
+        ),
+      );
+      expect(result.status).toBe(200);
+      expect(result.headers.get("X-React-Router-Route-Discovery")).toBeNull();
+      expect(Object.keys(await result.json()).length).toBe(31);
     });
 
     test("marks full-route responses so clients switch to initial discovery", async () => {
