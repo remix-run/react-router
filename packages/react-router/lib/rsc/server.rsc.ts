@@ -1687,37 +1687,47 @@ async function getRSCRouteMatch({
       error = sanitizeServerBoundaryError(error);
     }
   }
-  const errorElement = ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(ErrorBoundary)
-          ? React.createElement(WithErrorBoundaryProps, {
-              Component: ErrorBoundary,
-            })
-          : React.createElement(ErrorBoundary, {
-              loaderData,
-              actionData,
-              params,
-              error,
-            } satisfies ErrorBoundaryProps),
-      )
-    : undefined;
-  const hydrateFallbackElement = HydrateFallback
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(HydrateFallback)
-          ? React.createElement(WithHydrateFallbackProps, {
-              Component: HydrateFallback,
-            })
-          : React.createElement(HydrateFallback, {
-              loaderData,
-              actionData,
-              params,
-            } satisfies HydrateFallbackProps),
-      )
-    : undefined;
+  // A route below the boundary rendering the error may not have run its
+  // middleware (an ancestor's middleware threw), so only send its client error
+  // and hydrate fallback UI.  Rendering the payload would run a server
+  // `ErrorBoundary`, `HydrateFallback` or `Layout` without that middleware.
+  const canRenderUI = (UI: React.ComponentType<any>) =>
+    !isBelowErrorBoundary ||
+    (isClientReference(UI) &&
+      (!route.Layout || isClientReference(route.Layout)));
+  const errorElement =
+    ErrorBoundary && canRenderUI(ErrorBoundary)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(ErrorBoundary)
+            ? React.createElement(WithErrorBoundaryProps, {
+                Component: ErrorBoundary,
+              })
+            : React.createElement(ErrorBoundary, {
+                loaderData,
+                actionData,
+                params,
+                error,
+              } satisfies ErrorBoundaryProps),
+        )
+      : undefined;
+  const hydrateFallbackElement =
+    HydrateFallback && canRenderUI(HydrateFallback)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(HydrateFallback)
+            ? React.createElement(WithHydrateFallbackProps, {
+                Component: HydrateFallback,
+              })
+            : React.createElement(HydrateFallback, {
+                loaderData,
+                actionData,
+                params,
+              } satisfies HydrateFallbackProps),
+        )
+      : undefined;
 
   const hmrRoute = route as RSCRouteConfigEntry & {
     __ensureClientRouteModuleForHMR?: unknown;

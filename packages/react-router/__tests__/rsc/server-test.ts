@@ -1193,6 +1193,177 @@ describe("RSC server", () => {
     expect(routeDiscovery.mode).toBe("lazy");
   });
 
+  describe("routes below a middleware error", () => {
+    async function render(
+      path: string,
+      throwFrom: "middleware" | "loader",
+      renderElements = true,
+    ) {
+      let calls: string[] = [];
+      let serverUI = (name: string) => ({
+        Layout: ({ children }: { children?: React.ReactNode }) => {
+          calls.push(`${name} layout`);
+          return React.createElement(React.Fragment, null, children);
+        },
+        ErrorBoundary: () => {
+          calls.push(`${name} error boundary`);
+          return null;
+        },
+        HydrateFallback: () => {
+          calls.push(`${name} hydrate fallback`);
+          return null;
+        },
+      });
+      let clientReference = <T extends object>(value: T) =>
+        Object.assign(value, {
+          $$typeof: Symbol.for("react.client.reference"),
+        });
+      let clientErrorBoundary = clientReference(() => null);
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request(`https://remix.run${path}`),
+        onError() {},
+        routes: [
+          {
+            id: "parent",
+            path: "/parent",
+            middleware: [
+              () => {
+                calls.push("parent middleware");
+                if (throwFrom === "middleware") {
+                  throw data("Forbidden", { status: 403 });
+                }
+              },
+            ],
+            Component: () => null,
+            ErrorBoundary: () => {
+              calls.push("parent error boundary");
+              return null;
+            },
+            children: [
+              {
+                id: "child",
+                path: "child",
+                middleware: [
+                  () => {
+                    calls.push("child middleware");
+                  },
+                ],
+                loader() {
+                  calls.push("child loader");
+                  if (throwFrom === "loader") {
+                    throw new Error("Child loader error");
+                  }
+                  return null;
+                },
+                Component: () => null,
+                ...serverUI("child"),
+                children: [
+                  {
+                    id: "grandchild",
+                    index: true,
+                    Component: () => null,
+                    ...serverUI("grandchild"),
+                  },
+                ],
+              },
+              {
+                id: "client-child",
+                path: "client-child",
+                Component: () => null,
+                ErrorBoundary: clientErrorBoundary,
+              },
+              {
+                id: "server-layout-child",
+                path: "server-layout-child",
+                Component: () => null,
+                Layout: serverUI("server-layout-child").Layout,
+                ErrorBoundary: clientReference(() => null),
+                HydrateFallback: clientReference(() => null),
+              },
+            ],
+          },
+        ],
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      if (match?.payload.type !== "render") {
+        throw new Error("Expected a render payload");
+      }
+      let matches = Object.fromEntries(
+        match.payload.matches.map((m) => [m.id, m]),
+      );
+      // Render the server UI in the matches the way Flight would when
+      // serializing them
+      if (renderElements) {
+        Object.values(matches).forEach((m) => {
+          for (let element of [
+            m.element,
+            m.errorElement,
+            m.hydrateFallbackElement,
+          ]) {
+            if (element) {
+              renderToString(element);
+            }
+          }
+        });
+      }
+      return { calls, matches };
+    }
+
+    test.each(["/parent/child", "/parent/child.rsc"])(
+      "%s does not render server UI for routes whose middleware didn't run",
+      async (path) => {
+        let { calls, matches } = await render(path, "middleware");
+        expect(calls).toEqual(["parent middleware", "parent error boundary"]);
+        expect(matches.child.errorElement).toBeUndefined();
+        expect(matches.child.hydrateFallbackElement).toBeUndefined();
+        expect(matches.grandchild.errorElement).toBeUndefined();
+      },
+    );
+
+    test.each(["/parent/client-child", "/parent/client-child.rsc"])(
+      "%s keeps client error UI for routes whose middleware didn't run",
+      async (path) => {
+        // Client components don't run when Flight serializes the payload
+        let { matches } = await render(path, "middleware", false);
+        expect(matches["client-child"].errorElement).toBeDefined();
+      },
+    );
+
+    test.each([
+      "/parent/server-layout-child",
+      "/parent/server-layout-child.rsc",
+    ])(
+      "%s omits client UI wrapped in a server Layout for routes whose middleware didn't run",
+      async (path) => {
+        let { calls, matches } = await render(path, "middleware");
+        expect(calls).toEqual(["parent middleware", "parent error boundary"]);
+        expect(matches["server-layout-child"].errorElement).toBeUndefined();
+        expect(
+          matches["server-layout-child"].hydrateFallbackElement,
+        ).toBeUndefined();
+      },
+    );
+
+    test("renders a route's server error UI when its middleware ran", async () => {
+      let { calls } = await render("/parent/child", "loader");
+      expect(calls).toEqual([
+        "parent middleware",
+        "child middleware",
+        "child loader",
+        "parent error boundary",
+        "child layout",
+        "child error boundary",
+        "child layout",
+        "child hydrate fallback",
+      ]);
+    });
+  });
+
   describe("server ErrorBoundary errors", () => {
     async function getBoundaryError(
       routeOverrides: Partial<RSCRouteConfigEntry>,
