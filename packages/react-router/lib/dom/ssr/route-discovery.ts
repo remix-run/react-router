@@ -181,7 +181,9 @@ export class RouteDiscoveryRuntime {
         this.update("complete");
       } catch (error) {
         this.fullLoadErrorListeners.forEach((listener) => listener(error));
-        this.update("partial");
+        // A fallback response may have completed discovery while this load was
+        // in flight; a failed asset load must not reopen discovery
+        if (!this.isComplete()) this.update("partial");
         throw error;
       } finally {
         this.fullLoad = undefined;

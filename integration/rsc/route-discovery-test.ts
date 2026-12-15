@@ -200,7 +200,10 @@ for (let implementation of implementations) {
           }
         `,
         "src/routes/page.tsx": js`
-          export default function Page() { return <h1>Page</h1>; }
+          import { Link } from "react-router";
+          export default function Page() {
+            return <><h1>Page</h1><Link to="/unlinked">Unlinked</Link></>;
+          }
         `,
       },
     });
@@ -225,6 +228,15 @@ for (let implementation of implementations) {
       });
       await page.getByRole("link", { name: `Link ${count - 1}` }).click();
       await expect(page).toHaveURL(`${origin}/r${count - 1}`);
+      await expect(page.getByRole("heading", { name: "Page" })).toBeVisible();
+      // The page links to a route outside the initial batch; its discovery must be skipped
+      await expect(page.getByRole("link", { name: "Unlinked" })).toBeVisible();
+      // Let the debounced discovery scan run before asserting no requests
+      await page.waitForTimeout(500);
+      expect(manifestRequests).toEqual([]);
+
+      await page.getByRole("link", { name: "Unlinked" }).click();
+      await expect(page).toHaveURL(`${origin}/unlinked`);
       await expect(page.getByRole("heading", { name: "Page" })).toBeVisible();
       expect(manifestRequests).toEqual([]);
     } finally {

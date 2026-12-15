@@ -159,14 +159,18 @@ for (let customDiscovery of [false, true]) {
         }
       `,
       "app/routes/_index.tsx": js`
+        import { useState } from "react";
         import { Link } from "react-router";
         ${hookImport}
         export default function Index() {
+          let [show, setShow] = useState(false);
           ${hookCall}
           return (
             <>
               <h1>Index</h1>
               ${stateOutput}
+              <button onClick={() => setShow(true)}>Show link</button>
+              {show ? <Link to="/unlinked">Unlinked</Link> : null}
               {Array.from({ length: ${count} }, (_, i) => (
                 <Link key={i} to={"/r" + i}>{"Link " + i}</Link>
               ))}
@@ -209,9 +213,16 @@ for (let customDiscovery of [false, true]) {
           manifestRequests.push(request.url());
         }
       });
-      await app.clickLink(`/r${count - 1}`);
+      // Revealing a link to a route outside the initial batch must not trigger discovery
+      await page.getByRole("button", { name: "Show link" }).click();
+      await expect(page.getByRole("link", { name: "Unlinked" })).toBeVisible();
+      // Let the debounced discovery scan run before asserting no requests
+      await page.waitForTimeout(500);
+      expect(manifestRequests).toEqual([]);
+
+      await page.getByRole("link", { name: "Unlinked" }).click();
       await expect(
-        page.getByRole("heading", { name: `Route ${count - 1}` }),
+        page.getByRole("heading", { name: "Unlinked" }),
       ).toBeVisible();
       expect(manifestRequests).toEqual([]);
     } finally {

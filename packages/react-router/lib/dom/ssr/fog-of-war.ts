@@ -458,6 +458,7 @@ export async function fetchAndApplyManifestPatches(
   }
 
   let serverPatches: AssetsManifest["routes"];
+  let allRoutesIncluded = false;
   try {
     let request = new Request(url, { signal });
     let res = await fetchImplementation(request, { type: "manifest" });
@@ -466,9 +467,8 @@ export async function fetchAndApplyManifestPatches(
       throw new Error(`${res.status} ${res.statusText}`);
     }
 
-    if (res.headers.get("X-React-Router-Route-Discovery") === "initial") {
-      allRoutesDiscovered = true;
-    }
+    allRoutesIncluded =
+      res.headers.get("X-React-Router-Route-Discovery") === "initial";
 
     if (
       await handleClientVersionMismatch(
@@ -535,6 +535,11 @@ export async function fetchAndApplyManifestPatches(
       ),
     ),
   );
+
+  // Only after every route is installed can navigations skip discovery
+  if (allRoutesIncluded) {
+    allRoutesDiscovered = true;
+  }
 }
 
 function addToFifoQueue(path: string, queue: Set<string>) {

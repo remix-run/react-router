@@ -1191,10 +1191,6 @@ async function fetchAndApplyManifestPatches(
   if (payload.type !== "manifest") {
     throw new Error("Failed to patch routes");
   }
-  if (payload.routeDiscovery?.mode === "initial") {
-    allRoutesDiscovered = true;
-  }
-
   let patches = await payload.patches;
 
   // Without the `allowElementMutations` flag, this will no-op if the route
@@ -1209,6 +1205,9 @@ async function fetchAndApplyManifestPatches(
   });
 
   // Navigation can only skip discovery once the streamed routes are installed.
+  if (payload.routeDiscovery?.mode === "initial") {
+    allRoutesDiscovered = true;
+  }
   paths.forEach((p) => addToFifoQueue(p, discoveredPaths));
 }
 
