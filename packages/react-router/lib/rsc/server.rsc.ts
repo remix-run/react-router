@@ -46,6 +46,8 @@ import { ServerMode } from "../server-runtime/mode";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
 import {
   URL_LIMIT,
+  MANIFEST_MATCH_COST_LIMIT,
+  MANIFEST_PATH_THRESHOLD,
   getPathsWithAncestors,
   shouldUseInitialRouteDiscovery,
 } from "../dom/ssr/fog-of-war";
@@ -519,6 +521,8 @@ export type RSCManifestPayload = {
   type: "manifest";
   // Routes we should patch into the router for subsequent navigations.
   patches: Promise<RSCRouteManifest[]>;
+  // Set when `patches` contains every route, so the client can stop discovery.
+  routeDiscovery?: { mode: "initial" };
 };
 
 export type RSCActionPayload = {
@@ -889,10 +893,11 @@ async function generateManifestResponse(
     });
   }
 
-  if (routeDiscovery?.mode === "initial") {
+  let generateAllRoutePatchesResponse = () => {
     let payload: RSCManifestPayload = {
       type: "manifest",
       patches: getAllRoutePatches(routes, basename),
+      routeDiscovery: { mode: "initial" },
     };
     return generateResponse(
       {
@@ -905,17 +910,41 @@ async function generateManifestResponse(
       },
       { temporaryReferences, onError: defaultOnError },
     );
+  };
+
+  if (routeDiscovery?.mode === "initial") {
+    return generateAllRoutePatchesResponse();
   }
 
   let pathParam = url.searchParams.get("paths");
   let pathnames = pathParam
-    ? pathParam.split(",").filter(Boolean)
+    ? Array.from(
+        new Set(
+          pathParam
+            .split(",")
+            .filter(Boolean)
+            .map((path) => (path.startsWith("/") ? path : `/${path}`)),
+        ),
+      )
     : [url.pathname.replace(/\.manifest$/, "")];
   // Only use the core router for matching; getManifestRoute loads RSC lazy modules.
   let staticHandler =
     routes.length > 0
       ? createStaticHandler(routes as RouteObject[], { basename })
       : undefined;
+
+  // Each path can scan every candidate branch, so respond with all routes once
+  // the batch is both large and over the matching budget. The client then
+  // switches to initial discovery.
+  if (
+    staticHandler &&
+    pathnames.length > MANIFEST_PATH_THRESHOLD &&
+    pathnames.length * (staticHandler._matchCost ?? 0) >
+      MANIFEST_MATCH_COST_LIMIT
+  ) {
+    return generateAllRoutePatchesResponse();
+  }
+
   let routeIds = new Set<string>();
   let matchedRoutes = staticHandler
     ? pathnames
@@ -940,16 +969,7 @@ async function generateManifestResponse(
     : [];
   let payload: RSCManifestPayload = {
     type: "manifest",
-    patches: Promise.all([
-      ...matchedRoutes.map((route) => getManifestRoute(route)),
-      staticHandler
-        ? getAdditionalRoutePatches(
-            pathnames,
-            staticHandler,
-            Array.from(routeIds),
-          )
-        : Promise.resolve([]),
-    ]).then((r) => r.flat(1)),
+    patches: Promise.all(matchedRoutes.map((route) => getManifestRoute(route))),
   };
 
   return generateResponse(
@@ -1856,7 +1876,7 @@ async function getAllRoutePatches(
     await traverse(route, undefined);
   }
 
-  return patches.filter((p) => !!p.parentId);
+  return patches;
 }
 
 async function getAdditionalRoutePatches(
