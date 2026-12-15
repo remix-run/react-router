@@ -21,6 +21,9 @@ const nextPaths = new Set<string>();
 const discoveredPathsMaxSize = 1000;
 const discoveredPaths = new Set<string>();
 
+// Set once the server has sent every route; further discovery is unnecessary
+let allRoutesDiscovered = false;
+
 // 7.5k to come in under the ~8k limit for most browsers
 // https://stackoverflow.com/a/417184
 export const URL_LIMIT = 7680;
@@ -57,7 +60,9 @@ export function isFogOfWarEnabled(
   return routeDiscovery.mode === "lazy" && ssr === true;
 }
 
-const MANIFEST_MATCH_COST_LIMIT = 50_000;
+export const MANIFEST_MATCH_COST_LIMIT = 50_000;
+// Batches up to this many paths are always matched, like normal link batches
+export const MANIFEST_PATH_THRESHOLD = 50;
 const MANIFEST_MATCH_COST_SEGMENT_THRESHOLD = 10;
 
 export function shouldUseInitialRouteDiscovery(
@@ -136,7 +141,7 @@ export function getPatchRoutesOnNavigationFunction(
   }
 
   return async ({ path, patch, signal, fetcherKey }) => {
-    if (discoveredPaths.has(path)) {
+    if (allRoutesDiscovered || discoveredPaths.has(path)) {
       return;
     }
     let { state } = getRouter();
@@ -198,6 +203,9 @@ export function useFogOFWarDiscovery(
 
     // Register and fetch patches for all initially-rendered links/forms
     async function fetchPatches() {
+      if (allRoutesDiscovered) {
+        return;
+      }
       // re-check/update registered links
       document
         .querySelectorAll("a[data-discover], form[data-discover]")
@@ -352,6 +360,10 @@ export async function fetchAndApplyManifestPatches(
       });
     } else if (res.status >= 400) {
       throw new Error(await res.text());
+    }
+
+    if (res.headers.get("X-React-Router-Route-Discovery") === "initial") {
+      allRoutesDiscovered = true;
     }
 
     // Reset loop-detection on a successful response
