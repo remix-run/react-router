@@ -85,21 +85,28 @@ const appFiles = {
   `,
 };
 
-// Record every `<link>` React Router adds to the document for one of the
-// route stylesheets, including the short-lived preloads which are removed
-// once they load
+type AddedLink = { rel: string; href: string; crossOrigin: string | null };
+
+// Record every `<link>` added to the document for one of the route
+// stylesheets (both the `links()` stylesheets and the route's CSS imports),
+// including the short-lived preloads which are removed once they load
 async function recordAddedStylesheetLinks(page: Page) {
   await page.addInitScript(() => {
-    let links: Array<{ rel: string; crossOrigin: string | null }> = [];
+    let links: AddedLink[] = [];
     (window as any).__addedStylesheetLinks = links;
     new MutationObserver((records) => {
       for (let record of records) {
         for (let node of Array.from(record.addedNodes)) {
           if (
             node instanceof HTMLLinkElement &&
-            /(prefetched|other)-links/.test(node.href)
+            (node.rel === "stylesheet" || node.as === "style") &&
+            /(prefetched|other)/.test(node.href)
           ) {
-            links.push({ rel: node.rel, crossOrigin: node.crossOrigin });
+            links.push({
+              rel: node.rel,
+              href: new URL(node.href).pathname,
+              crossOrigin: node.crossOrigin,
+            });
           }
         }
       }
@@ -117,7 +124,7 @@ async function recordAddedStylesheetLinks(page: Page) {
 
   return {
     preloadMismatches,
-    getLinks: (): Promise<Array<{ rel: string; crossOrigin: string | null }>> =>
+    getLinks: (): Promise<AddedLink[]> =>
       page.evaluate(() => (window as any).__addedStylesheetLinks),
   };
 }
@@ -145,6 +152,7 @@ async function expectMatchingCrossOrigin(page: Page) {
   );
   expect(links.filter((link) => link.crossOrigin !== "anonymous")).toEqual([]);
   expect(preloadMismatches).toEqual([]);
+  return links;
 }
 
 test.describe("<Links crossOrigin>", () => {
@@ -157,7 +165,15 @@ test.describe("<Links crossOrigin>", () => {
     try {
       let app = new PlaywrightFixture(appFixture, page);
       await app.goto("/", true);
-      await expectMatchingCrossOrigin(page);
+      let links = await expectMatchingCrossOrigin(page);
+
+      // The stylesheets for the route's CSS imports are only split out into
+      // their own files (and added by React Router) in production builds
+      expect(
+        links.filter(
+          (link) => link.rel === "stylesheet" && !link.href.includes("-links"),
+        ).length,
+      ).toBeGreaterThan(0);
     } finally {
       appFixture.close();
     }

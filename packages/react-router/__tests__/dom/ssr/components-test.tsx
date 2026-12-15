@@ -175,7 +175,14 @@ describe("<PrefetchPageLinks />", () => {
         root: { default: () => null },
         about: {
           default: () => null,
-          links: () => [{ rel: "stylesheet", href: "/about.css" }],
+          links: () => [
+            { rel: "stylesheet", href: "/about.css" },
+            {
+              rel: "stylesheet",
+              href: "/about-credentials.css",
+              crossOrigin: "use-credentials",
+            },
+          ],
         },
       },
       manifest: {
@@ -248,6 +255,17 @@ describe("<PrefetchPageLinks />", () => {
 
     expect(
       container.ownerDocument.querySelector("link[rel='prefetch'][as='style']"),
+    ).toHaveAttribute("crossorigin", "use-credentials");
+    unmount();
+  });
+
+  it("prefers a link descriptor's crossOrigin over the explicit and <Links> crossOrigin", async () => {
+    let { container, unmount } = await renderPrefetchLinks("anonymous");
+
+    expect(
+      container.ownerDocument.querySelector(
+        "link[rel='prefetch'][href='/about-credentials.css']",
+      ),
     ).toHaveAttribute("crossorigin", "use-credentials");
     unmount();
   });

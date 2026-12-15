@@ -241,6 +241,9 @@ function createHydratedRouter({
     router.initialize();
   }
 
+  // Forward the arguments from the HMR runtime positionally (don't spread them)
+  // so the manifest always lands in the final parameter regardless of how many
+  // arguments the runtime passes
   let createRoutesForHMR = (
     ...args: Parameters<typeof createClientRoutesWithHMRRevalidationOptOut>
   ) =>

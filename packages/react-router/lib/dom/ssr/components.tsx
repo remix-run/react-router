@@ -213,10 +213,10 @@ export interface LinksProps {
   /**
    * A [`crossOrigin`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin)
    * attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
-   * element. This is also applied to the stylesheet preload/prefetch links
-   * React Router adds during client-side navigations and for
-   * [`<Link prefetch>`](./Link#prefetch), unless a link descriptor specifies
-   * its own `crossOrigin`.
+   * element. This is also applied to the stylesheet preload links React
+   * Router adds during client-side navigations and to the prefetch links
+   * rendered for [`<Link prefetch>`](./Link#prefetch), unless a link
+   * descriptor specifies its own `crossOrigin`.
    */
   crossOrigin?: "anonymous" | "use-credentials";
 }
@@ -273,10 +273,12 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
   }
   // Record the CORS mode on the client manifest so stylesheet preloads and
   // prefetches created outside of this component use the same mode as the
-  // stylesheets rendered here - otherwise the browser can't reuse them
-  if (typeof document !== "undefined") {
+  // stylesheets rendered here - otherwise the browser can't reuse them. This
+  // is a layout effect so it only reflects committed renders, and so it runs
+  // before `<HydratedRouter>` initializes the router in its own layout effect.
+  React.useLayoutEffect(() => {
     manifest.crossOrigin = crossOrigin;
-  }
+  }, [manifest, crossOrigin]);
 
   return (
     <>
