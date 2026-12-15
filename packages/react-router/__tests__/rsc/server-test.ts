@@ -477,6 +477,160 @@ describe("RSC server", () => {
     });
   });
 
+  describe("route discovery patches", () => {
+    function clientReference<T extends object>(value: T) {
+      return Object.assign(value, {
+        $$typeof: Symbol.for("react.client.reference"),
+      });
+    }
+
+    function getRoutes() {
+      let calls: string[] = [];
+      let ServerLayout = ({ children }: { children?: React.ReactNode }) => {
+        calls.push("server layout");
+        return React.createElement(React.Fragment, null, children);
+      };
+      let ServerErrorBoundary = () => {
+        calls.push("server error boundary");
+        return React.createElement("p", null, "Protected");
+      };
+      let ClientLayout = clientReference(
+        ({ children }: { children?: React.ReactNode }) => children,
+      );
+      let ClientErrorBoundary = clientReference(() => null);
+      let routes: RSCRouteConfigEntry[] = [
+        {
+          id: "root",
+          path: "",
+          Component: () => null,
+          children: [
+            {
+              id: "protected",
+              path: "protected",
+              middleware: [
+                async (_, next) => {
+                  calls.push("middleware");
+                  return next();
+                },
+              ],
+              Component: () => null,
+              Layout: ServerLayout,
+              ErrorBoundary: ServerErrorBoundary,
+              children: [
+                {
+                  id: "server-layout",
+                  path: "server-layout",
+                  Component: () => null,
+                  Layout: ServerLayout,
+                  ErrorBoundary: ClientErrorBoundary,
+                  children: [
+                    {
+                      id: "client",
+                      path: "client",
+                      Component: () => null,
+                      Layout: ClientLayout,
+                      ErrorBoundary: ClientErrorBoundary,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      return { calls, routes };
+    }
+
+    async function getPatches(
+      request: Request,
+      routeDiscovery?: { mode: "initial" },
+    ) {
+      let { calls, routes } = getRoutes();
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request,
+        onError() {},
+        routes,
+        routeDiscovery,
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      let payload = match?.payload;
+      if (payload?.type !== "render" && payload?.type !== "manifest") {
+        throw new Error("Expected a render or manifest payload");
+      }
+      let patches = Object.fromEntries(
+        (await payload.patches)!.map((patch) => [patch.id, patch]),
+      );
+      // Render the patches the way Flight would when serializing them
+      Object.values(patches).forEach((patch) => {
+        if (patch.errorElement) {
+          renderToString(patch.errorElement);
+        }
+      });
+      return { calls, patches };
+    }
+
+    test.each([
+      [
+        "lazy discovery",
+        "/protected/server-layout/client/extra.rsc",
+        undefined,
+      ],
+      ["initial discovery", "/", { mode: "initial" as const }],
+      ["manifest", "/protected/server-layout/client.manifest", undefined],
+      [
+        "initial discovery manifest",
+        "/.manifest",
+        { mode: "initial" as const },
+      ],
+    ])(
+      "%s omits server error UI from patches",
+      async (_, path, routeDiscovery) => {
+        let { calls, patches } = await getPatches(
+          new Request(`https://remix.run${path}`),
+          routeDiscovery,
+        );
+        expect(calls).toEqual([]);
+        expect(patches.protected).toBeDefined();
+        expect(patches.protected.errorElement).toBeUndefined();
+        expect(patches["server-layout"]).toBeDefined();
+        expect(patches["server-layout"].errorElement).toBeUndefined();
+        expect(patches.client).toBeDefined();
+        expect(patches.client.errorElement).toBeDefined();
+      },
+    );
+
+    test("renders server error UI for a matched route after its middleware", async () => {
+      let { calls, routes } = getRoutes();
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request("https://remix.run/protected.rsc"),
+        routes,
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      if (match?.payload.type !== "render") {
+        throw new Error("Expected a render payload");
+      }
+      let protectedMatch = match.payload.matches.find(
+        (m) => m.id === "protected",
+      );
+      renderToString(protectedMatch!.errorElement!);
+      expect(calls).toEqual([
+        "middleware",
+        "server layout",
+        "server error boundary",
+      ]);
+    });
+  });
+
   describe("request methods", () => {
     test.each(["GET", "HEAD"])(
       "handles %s resource responses",

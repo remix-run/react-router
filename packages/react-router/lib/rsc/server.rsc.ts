@@ -1754,16 +1754,23 @@ async function getManifestRoute(
 ): Promise<RSCRouteManifest> {
   await explodeLazyRoute(route);
 
-  const Layout = (route as any).Layout || React.Fragment;
+  const Layout = route.Layout;
   // We send errorElement early in the manifest so we have it client
-  // side for any client-side errors thrown during dataStrategy
-  const errorElement = route.ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        React.createElement(route.ErrorBoundary),
-      )
-    : undefined;
+  // side for any client-side errors thrown during dataStrategy.  Patched routes
+  // aren't queried, so their middleware doesn't run.  Only include client
+  // references here, since rendering the payload would run a server
+  // `ErrorBoundary` or `Layout` without that middleware.  Server error UI is
+  // rendered when the route is matched through the normal query.
+  const errorElement =
+    route.ErrorBoundary &&
+    isClientReference(route.ErrorBoundary) &&
+    (!Layout || isClientReference(Layout))
+      ? React.createElement(
+          Layout || React.Fragment,
+          null,
+          React.createElement(route.ErrorBoundary),
+        )
+      : undefined;
 
   return {
     clientAction: route.clientAction,
