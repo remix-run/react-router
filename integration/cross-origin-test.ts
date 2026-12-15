@@ -167,8 +167,9 @@ test.describe("<Links crossOrigin>", () => {
       await app.goto("/", true);
       let links = await expectMatchingCrossOrigin(page);
 
-      // The stylesheets for the route's CSS imports are only split out into
-      // their own files (and added by React Router) in production builds
+      // Make sure the stylesheets for the route's CSS imports were covered by
+      // the checks above - they're only split out into their own files in
+      // production builds
       expect(
         links.filter(
           (link) => link.rel === "stylesheet" && !link.href.includes("-links"),

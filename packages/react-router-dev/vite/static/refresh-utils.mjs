@@ -74,7 +74,9 @@ const enqueueUpdate = debounce(async () => {
   }
 
   if (manifest) {
-    Object.assign(window.__reactRouterManifest, manifest);
+    // Only publish the routes we updated - the rest of the snapshot may be
+    // stale by now (i.e., the `crossOrigin` recorded by `<Links>`)
+    window.__reactRouterManifest.routes = manifest.routes;
   }
   exports.performReactRefresh();
 }, 16);

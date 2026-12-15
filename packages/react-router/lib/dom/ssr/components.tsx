@@ -215,8 +215,9 @@ export interface LinksProps {
    * attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
    * element. This is also applied to the stylesheet preload links React
    * Router adds during client-side navigations and to the prefetch links
-   * rendered for [`<Link prefetch>`](./Link#prefetch), unless a link
-   * descriptor specifies its own `crossOrigin`.
+   * rendered by [`<Link prefetch>`](./Link#prefetch) and
+   * [`<PrefetchPageLinks>`](./PrefetchPageLinks), unless they or a link
+   * descriptor specify their own `crossOrigin`.
    */
   crossOrigin?: "anonymous" | "use-credentials";
 }
