@@ -419,47 +419,6 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     await expect(input).toHaveValue("stateful");
     expect(page.errors).toEqual([]);
 
-    // everything everywhere all at once
-    await Promise.all([
-      edit("app/routes/hmr/route.tsx", (contents) =>
-        contents
-          .replace("HMR updated: 2", "HMR updated: 3")
-          .replace("HDR updated: ", "HDR updated: route & "),
-      ),
-      edit("app/imported-server-component.tsx", (contents) =>
-        contents.replace(
-          "Imported Server Component HMR: 1",
-          "Imported Server Component HMR: 2",
-        ),
-      ),
-      edit("app/imported-client-component.tsx", (contents) =>
-        contents.replace(
-          "Imported Client Component HMR: 2",
-          "Imported Client Component HMR: 3",
-        ),
-      ),
-      edit("app/direct-hdr-dep.ts", (contents) =>
-        contents.replace("direct 1 &", "direct 2 &"),
-      ),
-      edit("app/indirect-hdr-dep.ts", (contents) =>
-        contents.replace("indirect 1", "indirect 2"),
-      ),
-    ]);
-    await page.waitForLoadState("networkidle");
-    await expect(hmrStatus).toHaveText("HMR updated: 3");
-    await expect(serverComponent).toHaveText(
-      "Imported Server Component HMR: 2",
-    );
-    await expect(clientComponent).toHaveText(
-      "Imported Client Component HMR: 3",
-    );
-    await expect(clientButton).toBeVisible();
-    await expect(hdrStatus).toHaveText(
-      "HDR updated: route & direct 2 & indirect 2",
-    );
-    await expect(input).toHaveValue("stateful");
-    expect(page.errors).toEqual([]);
-
     // switch from server-first to client route
     const waitPromise = page.waitForLoadState("load");
     await edit("app/routes/hmr/route.tsx", (contents) =>
@@ -468,7 +427,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
           "export function ServerComponent",
           "export default function ClientComponent",
         )
-        .replace("HMR updated: 3", "Client Route HMR: 0"),
+        .replace("HMR updated: 2", "Client Route HMR: 0"),
     );
     await waitPromise;
     // await page.waitForLoadState("networkidle");
@@ -476,6 +435,129 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       "Mounted: yes",
     );
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
+  });
+
+  // Edits that land in the same tick produce a burst of `rsc:update` events, each
+  // of which revalidates the router. The sequential steps in "vite dev" can't
+  // cover that, and a dependency edited together with its importer (the HDR
+  // chain below) has to end up with every module on the latest value.
+  test("applies edits that land at the same time", async ({ page, dev }) => {
+    let files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/indirect-hdr-dep.ts": `export const indirect = "indirect 0"`,
+      "app/direct-hdr-dep.ts": `
+        import { indirect } from "./indirect-hdr-dep"
+        export const direct = "direct 0 & " + indirect
+      `,
+      "app/imported-server-component.tsx": `
+        export function ImportedServerComponent() {
+          return <p data-imported-server-component>Imported Server Component HMR: 0</p>;
+        }
+      `,
+      "app/imported-client-component.tsx": `
+        "use client";
+
+        import { useState } from "react";
+
+        export function ImportedClientComponent() {
+          const [count, setCount] = useState(0);
+          return (
+            <div>
+              <p data-imported-client-component>Imported Client Component HMR: 0</p>
+              <button data-imported-client-component-button onClick={() => setCount(count + 1)}>
+                Count: {count}
+              </button>
+            </div>
+          );
+        }
+      `,
+      "app/routes/hmr/route.tsx": `
+        import { direct } from "../../direct-hdr-dep";
+        import { ImportedServerComponent } from "../../imported-server-component";
+        import { ImportedClientComponent } from "../../imported-client-component";
+
+        export const loader = () => ({ message: "HDR updated: " + direct });
+
+        export function ServerComponent({ loaderData }: { loaderData: { message: string } }) {
+          return (
+            <div id="index">
+              <input />
+              <p data-hmr>HMR updated: 0</p>
+              <p data-hdr>{loaderData.message}</p>
+              <ImportedServerComponent />
+              <ImportedClientComponent />
+            </div>
+          );
+        }
+      `,
+    });
+    let { cwd, port } = await dev(files, templateName);
+    let edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/hmr`, {
+      waitUntil: "networkidle",
+    });
+    let hmrStatus = page.locator("#index [data-hmr]");
+    let hdrStatus = page.locator("#index [data-hdr]");
+    let serverComponent = page.locator(
+      "#index [data-imported-server-component]",
+    );
+    let clientComponent = page.locator(
+      "#index [data-imported-client-component]",
+    );
+    let clientButton = page.locator(
+      "#index [data-imported-client-component-button]",
+    );
+    let input = page.locator("#index input");
+
+    // setup: initial render, hydration, and browser state
+    await expect(hdrStatus).toHaveText("HDR updated: direct 0 & indirect 0");
+    await clientButton.click();
+    await expect(clientButton).toHaveText("Count: 1");
+    await input.fill("stateful");
+    expect(page.errors).toEqual([]);
+
+    // route HMR + server component HMR + client component HMR + HDR for a
+    // direct and an indirect dependency, all at once
+    await Promise.all([
+      edit("app/routes/hmr/route.tsx", (contents) =>
+        contents
+          .replace("HMR updated: 0", "HMR updated: 1")
+          .replace("HDR updated: ", "HDR updated: route & "),
+      ),
+      edit("app/imported-server-component.tsx", (contents) =>
+        contents.replace(
+          "Imported Server Component HMR: 0",
+          "Imported Server Component HMR: 1",
+        ),
+      ),
+      edit("app/imported-client-component.tsx", (contents) =>
+        contents.replace(
+          "Imported Client Component HMR: 0",
+          "Imported Client Component HMR: 1",
+        ),
+      ),
+      edit("app/direct-hdr-dep.ts", (contents) =>
+        contents.replace("direct 0 &", "direct 1 &"),
+      ),
+      edit("app/indirect-hdr-dep.ts", (contents) =>
+        contents.replace("indirect 0", "indirect 1"),
+      ),
+    ]);
+    await page.waitForLoadState("networkidle");
+    await expect(hmrStatus).toHaveText("HMR updated: 1");
+    await expect(serverComponent).toHaveText(
+      "Imported Server Component HMR: 1",
+    );
+    await expect(clientComponent).toHaveText(
+      "Imported Client Component HMR: 1",
+    );
+    await expect(clientButton).toBeVisible();
+    await expect(hdrStatus).toHaveText(
+      "HDR updated: route & direct 1 & indirect 1",
+    );
+    await expect(input).toHaveValue("stateful");
+    expect(page.errors).toEqual([]);
   });
 
   test("reloads when a route adds a client export", async ({ page, dev }) => {
