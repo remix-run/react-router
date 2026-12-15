@@ -2288,10 +2288,9 @@ describe("shared server runtime", () => {
       }
       let build = mockServerBuild(routes);
       let handler = createRequestHandler(build, ServerMode.Test);
-      // 30 distinct paths written in both forms: 60 entries, 30 distinct
-      let paths = Array.from({ length: 30 }, (_, i) =>
-        i % 2 ? `r${i}` : `/r${i}`,
-      )
+      // 30 paths written both without and with a leading slash: 60 distinct
+      // strings, but only 30 distinct paths once normalized
+      let paths = Array.from({ length: 30 }, (_, i) => `r${i}`)
         .concat(Array.from({ length: 30 }, (_, i) => `/r${i}`))
         .join(",");
 

@@ -363,6 +363,16 @@ describe("RSC server", () => {
         expect(routeDiscovery).toBeUndefined();
       });
 
+      test("counts paths with and without a leading slash once", async () => {
+        // 60 distinct strings, but only 30 distinct paths once normalized
+        let paths = Array.from({ length: 30 }, (_, i) => `r${i}`).concat(
+          Array.from({ length: 30 }, (_, i) => `/r${i}`),
+        );
+        let { ids, routeDiscovery } = await getManifestMatch(paths);
+        expect(ids.length).toBe(31);
+        expect(routeDiscovery).toBeUndefined();
+      });
+
       test("tells the client when it receives all routes", async () => {
         let paths = Array.from({ length: 60 }, (_, i) => `/r${i}`);
         let { ids, routeDiscovery } = await getManifestMatch(paths);
