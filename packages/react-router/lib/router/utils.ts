@@ -1224,6 +1224,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   };
 
   routes.forEach((route, index) => {
+    assertOptionalSegmentLimit(route, parentsMeta);
+
     // coarse-grain check for optional params
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
@@ -1553,6 +1555,27 @@ type Mutable<T> = {
 
 const MAX_OPTIONAL_PATH_SEGMENTS = 12;
 
+// Each optional segment doubles the branches generated for a route, and child
+// routes are expanded once per variant of their parents, so the limit counts
+// the optional segments of a route path together with those of its parents.
+export function assertOptionalSegmentLimit<
+  RouteObjectType extends RouteObject = RouteObject,
+>(route: RouteObjectType, parentsMeta: RouteMeta<RouteObjectType>[]): void {
+  let optionalSegments = countOptionalSegments(route.path);
+  for (let meta of parentsMeta) {
+    optionalSegments += countOptionalSegments(meta.route.path);
+  }
+  invariant(
+    optionalSegments <= MAX_OPTIONAL_PATH_SEGMENTS,
+    `Route path ${JSON.stringify(route.path)} exceeds the limit of ` +
+      `${MAX_OPTIONAL_PATH_SEGMENTS} optional segments, counting its parent routes.`,
+  );
+}
+
+function countOptionalSegments(path: string | undefined): number {
+  return path ? path.split("?").length - 1 : 0;
+}
+
 /**
  * Performs pattern matching on a URL pathname and returns information about
  * the match.
@@ -1578,17 +1601,10 @@ export function matchPath<Path extends string>(
   }
 
   let { path } = pattern;
-  let optionalSegments = 0;
-  for (
-    let index = path.indexOf("?");
-    index !== -1;
-    index = path.indexOf("?", index + 1)
-  ) {
-    if (++optionalSegments > MAX_OPTIONAL_PATH_SEGMENTS) {
-      throw new Error(
-        `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
-      );
-    }
+  if (countOptionalSegments(path) > MAX_OPTIONAL_PATH_SEGMENTS) {
+    throw new Error(
+      `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
+    );
   }
 
   let [matcher, compiledParams] = compilePath(
