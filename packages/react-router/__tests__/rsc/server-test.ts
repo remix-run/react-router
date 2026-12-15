@@ -14,7 +14,7 @@ import {
 } from "../../lib/rsc/server.ssr";
 import { URL_LIMIT } from "../../lib/dom/ssr/fog-of-war";
 import type { MiddlewareFunction } from "../../lib/router/utils";
-import { data } from "../../lib/router/utils";
+import { data, redirect } from "../../lib/router/utils";
 
 describe("RSC server", () => {
   describe("Await", () => {
@@ -217,6 +217,118 @@ describe("RSC server", () => {
     expect(response.headers.get("X-Lazy-Middleware")).toBe("true");
     expect(response.headers.get("React-Router-Resource")).toBe("true");
     expect(await response.text()).toBe("Resource body");
+  });
+
+  describe(".data suffixes", () => {
+    function getRoutes(calls: string[]): RSCRouteConfigEntry[] {
+      let lazyHandlers = (name: string) => ({
+        loader() {
+          calls.push(`${name} loader`);
+          return name;
+        },
+        action() {
+          calls.push(`${name} action`);
+          return name;
+        },
+        Component: () => null,
+      });
+      return [
+        {
+          id: "root",
+          path: "/",
+          Component: () => null,
+          children: [
+            {
+              id: "protected",
+              lazy: async () => ({
+                middleware: [
+                  () => {
+                    calls.push("protected middleware");
+                    throw redirect("/login");
+                  },
+                ],
+                Component: () => null,
+              }),
+              children: [
+                {
+                  id: "account",
+                  path: "account",
+                  lazy: async () => lazyHandlers("account"),
+                },
+                {
+                  id: "report",
+                  path: "report.data",
+                  lazy: async () => lazyHandlers("report"),
+                },
+              ],
+            },
+          ],
+        },
+      ];
+    }
+
+    async function request(method: string, path: string) {
+      let calls: string[] = [];
+      let match: RSCMatch | undefined;
+      let response = await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        request: new Request(`https://remix.run${path}`, {
+          method,
+          ...(method === "POST"
+            ? {
+                body: new URLSearchParams({ intent: "mutate" }),
+                headers: { Origin: "https://remix.run" },
+              }
+            : {}),
+        }),
+        onError() {},
+        routes: getRoutes(calls),
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+      return { calls, match, response };
+    }
+
+    test.each([
+      ["GET", "/account.data"],
+      ["GET", "/account.data.rsc"],
+      ["GET", "/account/_.data"],
+      ["GET", "/account/_.data.rsc"],
+      ["POST", "/account.data"],
+      ["POST", "/account.data.rsc"],
+    ])(
+      "%s %s does not match the route without the suffix",
+      async (method, path) => {
+        let { calls, response } = await request(method, path);
+        expect(response.status).toBe(404);
+        expect(calls).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["GET", "/report.data"],
+      ["GET", "/report.data.rsc"],
+      ["POST", "/report.data"],
+      ["POST", "/report.data.rsc"],
+    ])(
+      "%s %s runs lazy middleware for a route whose path ends in .data",
+      async (method, path) => {
+        let { calls, match } = await request(method, path);
+        expect(match?.payload.type).toBe("redirect");
+        expect(calls).toEqual(["protected middleware"]);
+      },
+    );
+
+    test.each(["/account", "/account.rsc"])(
+      "GET %s runs lazy middleware from a parent route",
+      async (path) => {
+        let { calls, match } = await request("GET", path);
+        expect(match?.payload.type).toBe("redirect");
+        expect(calls).toEqual(["protected middleware"]);
+      },
+    );
   });
 
   describe("request validation", () => {

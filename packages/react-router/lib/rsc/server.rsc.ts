@@ -760,11 +760,15 @@ export async function matchRSCServerRequest({
   // and if we move to `lazy: {}` then we lose all the other things from the
   // `RSCRouteConfigEntry` like `Layout` etc.
   // RSC lazy modules can export middleware, unlike core router lazy functions.
-  // We resolve them below before querying the static handler.
+  // We resolve them below before querying the static handler, matching on the
+  // same normalized path the static handler uses so that every route it runs
+  // has its lazy middleware attached.
   let staticHandler = createStaticHandler(routes as RouteObject[], {
     basename,
   });
-  let matches = staticHandler.match(url.pathname) as RSCRouteDataMatch[] | null;
+  let matches = staticHandler.match(getRSCNormalizedPath(routerRequest)) as
+    | RSCRouteDataMatch[]
+    | null;
   if (matches) {
     await Promise.all(matches.map((m) => explodeLazyRoute(m.route)));
   }
@@ -1107,7 +1111,7 @@ async function generateResourceResponse(
           return generateErrorResponse(error);
         }
       },
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
     });
     // Middleware can short-circuit before the response-generation callback runs.
     return tagResourceResponse(response);
@@ -1213,7 +1217,7 @@ async function generateRenderResponse(
       ...(routeIdsToLoad
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
       async generateMiddlewareResponse(query, { isErrorRender } = {}) {
         // If this is an RSC server action, process that and then call query as a
         // revalidation.  If this is a RR Form/Fetcher submission,
@@ -1866,6 +1870,13 @@ async function getAdditionalRoutePatches(
       .map((route) => getManifestRoute(route)),
   );
   return patches;
+}
+
+// The `.rsc` suffix is stripped from the request URL before it reaches here
+// and `.manifest` requests are handled separately. Any other suffix, such as
+// `.data`, is part of the path and only matches a route with that path.
+function getRSCNormalizedPath(request: Request) {
+  return getNormalizedPath(request, { stripDataSuffix: false });
 }
 
 export function isReactServerRequest(url: URL) {
