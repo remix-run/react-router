@@ -731,6 +731,52 @@ describe("RSC server", () => {
       },
     );
 
+    describe("rsc-action-id header", () => {
+      function route(method: string) {
+        let serverResponse = new Response("Encoded Flight", {
+          headers: {
+            "Cache-Control": "public, max-age=300",
+            "Content-Type": "text/x-component",
+          },
+        });
+        return {
+          serverResponse,
+          result: routeRSCServerRequest({
+            request: new Request("https://remix.run/pricing", {
+              method,
+              headers: { "rsc-action-id": "action-id" },
+              body: method === "POST" ? "[]" : undefined,
+            }),
+            serverResponse,
+            hydrate: false,
+            createFromReadableStream: async () => ({ type: "render" }),
+            renderHTML: () =>
+              new Response("<html><body>Pricing</body></html>").body!,
+          }),
+        };
+      }
+
+      test.each(["GET", "HEAD"])(
+        "renders HTML for %s document requests",
+        async (method) => {
+          let { serverResponse, result } = route(method);
+          let response = await result;
+          expect(response).not.toBe(serverResponse);
+          expect(response.headers.get("Content-Type")).toBe(
+            "text/html; charset=utf-8",
+          );
+          expect(await response.text()).toBe(
+            "<html><body>Pricing</body></html>",
+          );
+        },
+      );
+
+      test("returns the RSC payload for Server Function calls", async () => {
+        let { serverResponse, result } = route("POST");
+        expect(await result).toBe(serverResponse);
+      });
+    });
+
     test("routeRSCServerRequest passes through tagged resource response without decoding as Flight", async () => {
       let serverResponse = new Response("# MARKDOWN_BODY", {
         headers: {

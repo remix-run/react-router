@@ -13,6 +13,7 @@ import { isRouteErrorResponse, type DataRouteObject } from "../router/utils";
 import {
   createDataRouteMatcher,
   hasInvalidProtocol,
+  isMutationMethod,
   type StaticHandlerContext,
 } from "../router/router";
 import {
@@ -115,7 +116,9 @@ export async function routeRSCServerRequest({
   const respondWithRSCPayload =
     isDataRequest ||
     isManifestRequest(url) ||
-    request.headers.has("rsc-action-id");
+    // Server Function calls are submissions. Ignore the header on GET and HEAD
+    // requests so a document URL always responds with HTML.
+    (isMutationMethod(request.method) && request.headers.has("rsc-action-id"));
 
   if (
     respondWithRSCPayload ||
