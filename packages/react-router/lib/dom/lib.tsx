@@ -41,7 +41,7 @@ import {
   joinPaths,
   matchPath,
   parseToInfo,
-  resolveTo,
+  resolveMask,
   stripBasename,
 } from "../router/utils";
 import { ABSOLUTE_URL_REGEX } from "../router/url";
@@ -1250,6 +1250,11 @@ export interface LinkProps extends Omit<
    * This feature relies on `history.state` and is thus only intended for SPA uses
    * and SSR renders will not respect the masking.
    *
+   * An absolute URL mask (i.e. `https://example.com/images/1`) is trimmed to its
+   * path, search and hash, without the `basename` if it already has one. It
+   * must have the same origin as the app: navigating with a cross-origin mask
+   * throws an error.
+   *
    * ```tsx
    * // routes/gallery.tsx
    * export function clientLoader({ request }: Route.LoaderArgs) {
@@ -1350,31 +1355,13 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     let href = useHref(to, { relative });
     let location = useLocation();
 
-    let maskedHref: string | null = null;
-
-    if (mask) {
-      // Inlined version of the `useHref` logic operating off the masked location
-      // instead of the current location
-      let resolved = resolveTo(
-        mask,
-        [],
-        location.mask ? location.mask.pathname : "/",
-        true,
-      );
-
-      // If we're operating within a basename, prepend it to the pathname prior
-      // to creating the href.  If this is a root navigation, then just use the raw
-      // basename which allows the basename to have full control over the presence
-      // of a trailing slash on root links
-      if (basename !== "/") {
-        resolved.pathname =
-          resolved.pathname === "/"
-            ? basename
-            : joinPaths([basename, resolved.pathname]);
-      }
-
-      maskedHref = navigator.createHref(resolved);
-    }
+    // A cross-origin absolute mask renders as its path and navigate() rejects
+    // it when the link is clicked
+    let maskedHref = mask
+      ? navigator.createHref(
+          resolveMask(mask, location.mask?.pathname, basename),
+        )
+      : null;
 
     let [shouldPrefetch, prefetchRef, prefetchHandlers] = usePrefetchBehavior(
       prefetch,
@@ -2206,7 +2193,8 @@ ScrollRestoration.displayName = "ScrollRestoration";
  * behavior for the navigation. When not specified, loaders revalidate
  * according to the router's standard revalidation behavior.
  * @param options.mask Masked location to display in the browser instead
- * of the router location. Defaults to `undefined`.
+ * of the router location. An absolute URL is trimmed to its path and must be
+ * same-origin. Defaults to `undefined`.
  * @param options.useTransitions Wraps the navigation in
  * [`React.startTransition`](https://react.dev/reference/react/startTransition)
  * for concurrent rendering. Defaults to `false`.

@@ -175,6 +175,13 @@ describe("unstable route-pattern matching", () => {
     expect(router.state.matches[0].route.path).toBe("/archive/:year?/:month?");
   });
 
+  it("throws when a route path has more than 12 optional segments", () => {
+    let path = "/" + Array.from({ length: 13 }, (_, i) => `:p${i}?`).join("/");
+    expect(() =>
+      createStaticHandler([{ path }], { future: routePatternFuture }),
+    ).toThrow("exceeds the limit of 12 optional segments");
+  });
+
   it("matches multiple optional segments", () => {
     let router = createMemoryRouter(
       [

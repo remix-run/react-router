@@ -77,4 +77,7 @@ export interface AssetsManifest {
     runtime: string;
   };
   sri?: Record<string, string> | true;
+  // Client-only: set at runtime by `<Links crossOrigin>` so stylesheet
+  // preloads/prefetches created outside of `<Links>` use the same CORS mode
+  crossOrigin?: "anonymous" | "use-credentials";
 }

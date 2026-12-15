@@ -24,6 +24,9 @@ catalogs:
     react-server-dom-webpack:
       specifier: ^19.2.7
       version: 19.2.7
+    react-test-renderer:
+      specifier: ^19.2.7
+      version: 19.2.7
     tsdown:
       specifier: ^0.22.0
       version: 0.22.0
@@ -288,8 +291,8 @@ importers:
   integration/helpers/rsc-vite:
     dependencies:
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -343,8 +346,8 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/react-router-serve
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -694,7 +697,7 @@ importers:
         specifier: 'catalog:'
         version: 19.2.7(react@19.2.7)
       react-test-renderer:
-        specifier: ^19.2.7
+        specifier: 'catalog:'
         version: 19.2.7(react@19.2.7)
       tsdown:
         specifier: 'catalog:'
@@ -791,8 +794,8 @@ importers:
         specifier: workspace:*
         version: link:../react-router-node
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       babel-dead-code-elimination:
         specifier: ^1.0.12
         version: 1.0.12
@@ -983,8 +986,8 @@ importers:
   packages/react-router-node:
     dependencies:
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
     devDependencies:
       '@types/node':
         specifier: ^22.19.19
@@ -1029,8 +1032,8 @@ importers:
         specifier: workspace:*
         version: link:../react-router-node
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -1397,8 +1400,8 @@ importers:
   playground/rsc-vite:
     dependencies:
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -1449,8 +1452,8 @@ importers:
   playground/rsc-vite-7-framework:
     dependencies:
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -1497,6 +1500,9 @@ importers:
       '@types/react-dom':
         specifier: 'catalog:'
         version: 19.2.3(@types/react@19.2.17)
+      '@vitejs/plugin-react':
+        specifier: ^4.5.2
+        version: 4.5.2(vite@7.3.1(@types/node@22.19.19)(jiti@2.4.2)(lightningcss@1.32.0)(terser@5.48.0)(tsx@4.22.3)(yaml@2.9.0))
       '@vitejs/plugin-rsc':
         specifier: 'catalog:'
         version: 0.5.38(react-dom@19.2.7(react@19.2.7))(react-server-dom-webpack@19.2.7(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(webpack@5.103.0(esbuild@0.28.0)(lightningcss@1.32.0)))(react@19.2.7)(vite@7.3.1(@types/node@22.19.19)(jiti@2.4.2)(lightningcss@1.32.0)(terser@5.48.0)(tsx@4.22.3)(yaml@2.9.0))
@@ -1519,8 +1525,8 @@ importers:
   playground/rsc-vite-framework:
     dependencies:
       '@remix-run/node-fetch-server':
-        specifier: ^0.14.1
-        version: 0.14.1
+        specifier: ^1.1.0
+        version: 1.1.0
       compression:
         specifier: ^1.8.1
         version: 1.8.1
@@ -4152,8 +4158,8 @@ packages:
   '@quansync/fs@1.0.0':
     resolution: {integrity: sha512-4TJ3DFtlf1L5LDMaM6CanJ/0lckGNtJcMjQ1NAV6zDmA0tEHKZtxNKin8EgPaVX1YzljbxckyT2tJrpQKAtngQ==}
 
-  '@remix-run/node-fetch-server@0.14.1':
-    resolution: {integrity: sha512-pKenF5ysIN5lDCnCyvoUxDhKP0tfnGagvGbZh01xxHG6DJXSIXWVC9NpLSDGjxcxd1CKdCOKuZFleXBF3pChIg==}
+  '@remix-run/node-fetch-server@1.1.0':
+    resolution: {integrity: sha512-sNE3nIfTI3eUI30uxfNk6Ed9Tb+spmvBFO4vWCExVxgI62r+5uJR0dE1cx2AYu4rfsq5Smq7NtPRYu+XPB0aug==}
 
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
@@ -6076,6 +6082,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -11983,7 +11990,7 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@remix-run/node-fetch-server@0.14.1': {}
+  '@remix-run/node-fetch-server@1.1.0': {}
 
   '@remix-run/route-pattern@0.22.1': {}
 

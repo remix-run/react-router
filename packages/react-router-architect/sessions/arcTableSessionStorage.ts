@@ -3,7 +3,7 @@ import type {
   SessionStorage,
   SessionIdStorageStrategy,
 } from "react-router";
-import { createSessionStorage } from "react-router";
+import { createSession, createSessionStorage } from "react-router";
 import arc from "@architect/functions";
 import type { ArcTable } from "@architect/functions/types/tables";
 
@@ -58,7 +58,7 @@ export function createArcTableSessionStorage<
       return props.table;
     }
   }
-  return createSessionStorage({
+  let storage = createSessionStorage<Data, FlashData>({
     cookie,
     async createData(data, expires) {
       let table = await getTable();
@@ -91,15 +91,29 @@ export function createArcTableSessionStorage<
       }
     },
     async readData(id) {
+      if (!isValidSessionId(id)) {
+        return null;
+      }
       let table = await getTable();
       let data = await table.get({ [props.idx]: id });
       if (data) {
+        // DynamoDB deletes expired items lazily, so reads can still return them
+        if (
+          props.ttl &&
+          typeof data[props.ttl] === "number" &&
+          data[props.ttl] * 1000 <= Date.now()
+        ) {
+          return null;
+        }
         delete data[props.idx];
         if (props.ttl) delete data[props.ttl];
       }
       return data;
     },
     async updateData(id, data, expires) {
+      if (!isValidSessionId(id)) {
+        return;
+      }
       let table = await getTable();
       let params: Record<string, unknown> = {
         [props.idx]: id,
@@ -113,8 +127,34 @@ export function createArcTableSessionStorage<
       await table.put(params);
     },
     async deleteData(id) {
+      if (!isValidSessionId(id)) {
+        return;
+      }
       let table = await getTable();
       await table.delete({ [props.idx]: id });
     },
   });
+
+  return {
+    ...storage,
+    async getSession(cookieHeader, options) {
+      let session = await storage.getSession(cookieHeader, options);
+      return isValidSessionId(session.id)
+        ? session
+        : createSession<Data, FlashData>();
+    },
+    async commitSession(session, options) {
+      // A rejected id must create a new record instead of persisting in the cookie.
+      return storage.commitSession(
+        isValidSessionId(session.id) ? session : { ...session, id: "" },
+        options,
+      );
+    },
+  };
+}
+
+function isValidSessionId(id: unknown): id is string {
+  return (
+    typeof id === "string" && id.length === 16 && /^[0-9a-f]{16}$/i.test(id)
+  );
 }

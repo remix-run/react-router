@@ -355,7 +355,7 @@ That said, this API still works great with React Router middleware and can be us
 
 <docs-info>[`AsyncLocalStorage`][asynclocalstorage] is _especially_ powerful when using [React Server Components](../how-to/react-server-components) because it allows you to provide information from `middleware` to your Server Components and route actions because they run in the same server execution context 🤯</docs-info>
 
-<docs-warning>Do not rely on route middleware to provide access control for React Server Functions. Server Functions are not inherently associated with a route, and a client can call the same Server Function through a URL with different middleware. Server Functions must perform all of their own access control checks. Use a route `action` instead when you want middleware-driven access control.</docs-warning>
+<docs-warning>Do not rely on route middleware to provide access control for React Server Functions. A Server Function call runs the middleware of the routes matching the URL it's sent to, so the page it re-renders gets the same `context` as any other request (see [Middleware and revalidation][rsc-middleware-and-revalidation]). Server Functions are not inherently associated with a route, though, and a client can call the same Server Function through a URL with different middleware. Server Functions must perform all of their own access control checks. Use a route `action` instead when you want middleware-driven access control.</docs-warning>
 
 ```tsx filename=app/user-context.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -472,6 +472,8 @@ Which `ErrorBoundary` is rendered will differ based on whether your middleware t
 Middleware on a protected route or a common ancestor can authenticate and authorize a request before the matched loaders and actions run.
 
 Loaders run in parallel and can be requested independently, so parent loaders are not capable of "protecting" child route loaders or actions. Each protected loader and action must perform its own checks unless appropriate server middleware enforces them before the handler runs.
+
+Middleware doesn't run for a request that matches no route (a 404) or uses an unsupported method (a 405). When React Router renders an error page for one of these requests, it renders the root route's UI without running any middleware, including the root route's. Don't render data that requires authentication or authorization in any of the root route's components, such as its `Layout`, `ErrorBoundary`, `HydrateFallback`, or route component, including their server component equivalents in RSC Framework Mode.
 
 <docs-warning>Attach authorization middleware to the protected route or layout instead of gating its checks with literal pathname-prefix comparisons such as `url.pathname.startsWith("/admin")`. Literal checks may miss potential URL encodings that React Router route matching would cover.</docs-warning>
 
@@ -647,3 +649,4 @@ export async function loader({
 [bun]: https://bun.sh/blog/bun-v0.7.0#asynclocalstorage-support
 [deno]: https://docs.deno.com/api/node/async_hooks/~/AsyncLocalStorage
 [ErrorBoundary]: ../start/framework/route-module#errorboundary
+[rsc-middleware-and-revalidation]: ./react-server-components#middleware-and-revalidation

@@ -271,4 +271,105 @@ describe("location masking", () => {
       },
     });
   });
+
+  it("prepends the basename to an absolute mask", async () => {
+    let t = setup({
+      basename: "/app",
+      initialEntries: ["/app/gallery"],
+      routes: [
+        {
+          path: "/",
+          children: [
+            { id: "gallery", path: "gallery", loader: true },
+            { id: "images", path: "images/:id", loader: true },
+          ],
+        },
+      ],
+    });
+
+    let A = await t.navigate("/gallery?photo=123", {
+      mask: "/images/123",
+    });
+    await A.loaders.gallery.resolve("GALLERY DATA");
+
+    expect(t.router.state.location).toMatchObject({
+      pathname: "/app/gallery",
+      search: "?photo=123",
+      mask: {
+        pathname: "/app/images/123",
+        search: "",
+        hash: "",
+      },
+    });
+    expect(t.history.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pathname: "/app/gallery",
+        mask: expect.objectContaining({ pathname: "/app/images/123" }),
+      }),
+      null,
+    );
+  });
+
+  it("resolves a relative mask from the root and prepends the basename", async () => {
+    let t = setup({
+      basename: "/app",
+      initialEntries: ["/app/gallery/all"],
+      routes: [
+        {
+          path: "/",
+          children: [
+            { id: "gallery-all", path: "gallery/all", loader: true },
+            { id: "images", path: "images/:id", loader: true },
+          ],
+        },
+      ],
+    });
+
+    let A = await t.navigate("/gallery/all?photo=123", {
+      mask: "images/123",
+    });
+    await A.loaders["gallery-all"].resolve("GALLERY DATA");
+
+    expect(t.router.state.location).toMatchObject({
+      pathname: "/app/gallery/all",
+      search: "?photo=123",
+      mask: {
+        pathname: "/app/images/123",
+        search: "",
+        hash: "",
+      },
+    });
+    expect(t.history.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pathname: "/app/gallery/all",
+        mask: expect.objectContaining({ pathname: "/app/images/123" }),
+      }),
+      null,
+    );
+  });
+
+  it("leaves a mask without an explicit http(s) origin on the path handling", async () => {
+    let t = setup({
+      initialEntries: ["/"],
+      routes: [{ path: "/" }, { path: "/gallery" }],
+    });
+
+    await t.router.navigate("/gallery", { mask: "http:gallery/1" });
+    expect(t.router.state.location.mask?.pathname).toBe("/http:gallery/1");
+  });
+
+  it("rejects an absolute mask on another port", async () => {
+    let t = setup({
+      initialEntries: ["/"],
+      routes: [{ path: "/" }, { path: "/gallery" }],
+    });
+
+    await expect(
+      t.router.navigate("/gallery", {
+        mask: "http://localhost:3000/images/123",
+      }),
+    ).rejects.toThrow("External navigation is not allowed");
+    expect(t.router.state.location.pathname).toBe("/");
+    expect(t.history.push).not.toHaveBeenCalled();
+  });
 });

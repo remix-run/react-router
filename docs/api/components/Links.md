@@ -61,5 +61,10 @@ element. If not provided in Framework Mode, it will default to any
 
 A [`crossOrigin`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin)
 attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
-element
+element. This is also applied to the stylesheet preload links React
+Router adds during client-side navigations, and to the prefetch links
+that [`<Link prefetch>`](./Link#prefetch) and
+[`<PrefetchPageLinks>`](./PrefetchPageLinks) render for a route's
+[`links`](../../start/framework/route-module#links), unless a link
+descriptor or `<PrefetchPageLinks crossOrigin>` specifies its own.
 

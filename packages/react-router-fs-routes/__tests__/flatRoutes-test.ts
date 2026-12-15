@@ -143,6 +143,40 @@ describe("flatRoutes", () => {
     }
   });
 
+  it("keeps the _index suffix in ordinary route filenames", () => {
+    let files = [
+      "_index.tsx",
+      "search_index.tsx",
+      "[_index].tsx",
+      "products.tsx",
+      "products._index.tsx",
+      "products.search_index.tsx",
+    ].map((file) => path.join(APP_DIR, "routes", file));
+    let routes = flatRoutesUniversal(APP_DIR, files);
+
+    expect(routes["routes/search_index"]).toEqual({
+      id: "routes/search_index",
+      file: "routes/search_index.tsx",
+      parentId: "root",
+      path: "search_index",
+    });
+    expect(routes["routes/_index"]?.index).toBe(true);
+    expect(routes["routes/[_index]"]?.path).toBe("_index");
+    expect(routes["routes/products._index"]?.index).toBe(true);
+    expect(routes["routes/products.search_index"]?.path).toBe("search_index");
+  });
+
+  it("detects index routes when routes live in the app directory", () => {
+    let files = ["_index.tsx", "search_index.tsx"].map((file) =>
+      path.join(APP_DIR, file),
+    );
+    let routes = flatRoutesUniversal(APP_DIR, files, "");
+
+    expect(routes["_index"]?.index).toBe(true);
+    expect(routes["_index"]?.path).toBeUndefined();
+    expect(routes["search_index"]?.path).toBe("search_index");
+  });
+
   describe("should return the correct route hierarchy", () => {
     // we'll add some files manually before running the tests
     let testFiles: [string, Omit<RouteManifestEntry, "file">][] = [

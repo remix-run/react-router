@@ -469,12 +469,16 @@ export function RouterProvider({
         );
       }
 
+      // Copy instead of mutating so a render before this update commits
+      // doesn't see newer fetcher data
+      let nextFetcherData = new Map(fetcherData.current);
       newState.fetchers.forEach((fetcher, key) => {
         if (fetcher.data !== undefined) {
-          fetcherData.current.set(key, fetcher.data);
+          nextFetcherData.set(key, fetcher.data);
         }
       });
-      deletedFetchers.forEach((key) => fetcherData.current.delete(key));
+      deletedFetchers.forEach((key) => nextFetcherData.delete(key));
+      fetcherData.current = nextFetcherData;
 
       warnOnce(
         flushSync === false || reactDomFlushSyncImpl != null,
@@ -1477,6 +1481,14 @@ export function Router({
       return null;
     }
 
+    let trailingMask = mask;
+    if (mask && basename !== "/") {
+      let trailingMaskPathname = stripBasename(mask.pathname, basename);
+      if (trailingMaskPathname != null) {
+        trailingMask = { ...mask, pathname: trailingMaskPathname };
+      }
+    }
+
     return {
       location: {
         pathname: trailingPathname,
@@ -1484,7 +1496,7 @@ export function Router({
         hash,
         state,
         key,
-        mask,
+        mask: trailingMask,
       },
       navigationType,
     };

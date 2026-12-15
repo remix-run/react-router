@@ -392,7 +392,7 @@ function createRouterFromPayload({
         return;
       }
 
-      if (discoveredPaths.has(path)) {
+      if (allRoutesDiscovered || discoveredPaths.has(path)) {
         return;
       }
       let { state } = globalVar.__reactRouterDataRouter;
@@ -450,8 +450,10 @@ function createRouterFromPayload({
       }
     >,
   ) => {
-    const oldRoutes = (window as WindowWithRouterGlobals)
-      .__reactRouterDataRouter.routes;
+    const router = (window as WindowWithRouterGlobals).__reactRouterDataRouter;
+    // `routes` stays on the committed routes until a navigation or revalidation
+    // commits earlier HMR updates, while the manifest holds the routes in use
+    const oldRoutes = router.routes.map((route) => router.manifest[route.id]);
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
 
     function walkRoutes(
@@ -510,9 +512,7 @@ function createRouterFromPayload({
       ...walkRoutes(oldRoutes as DataRouteObjectWithManifestInfo[], undefined),
     );
 
-    (
-      window as WindowWithRouterGlobals
-    ).__reactRouterDataRouter._internalSetRoutes(newRoutes);
+    router._internalSetRoutes(newRoutes);
   };
 
   return {
@@ -896,6 +896,9 @@ export function RSCHydratedRouter({
 
     // Register and fetch patches for all initially-rendered links/forms
     async function fetchPatches() {
+      if (allRoutesDiscovered) {
+        return;
+      }
       // re-check/update registered links
       document
         .querySelectorAll("a[data-discover], form[data-discover]")
@@ -1108,6 +1111,9 @@ const nextPaths = new Set<string>();
 const discoveredPathsMaxSize = 1000;
 const discoveredPaths = new Set<string>();
 
+// Set once the server has sent every route; further discovery is unnecessary
+let allRoutesDiscovered = false;
+
 function getManifestUrl(
   paths: string[],
   clientVersion: string | undefined,
@@ -1200,6 +1206,9 @@ async function fetchAndApplyManifestPatches(
   });
 
   // Navigation can only skip discovery once the streamed routes are installed.
+  if (payload.routeDiscovery?.mode === "initial") {
+    allRoutesDiscovered = true;
+  }
   paths.forEach((p) => addToFifoQueue(p, discoveredPaths));
 }
 

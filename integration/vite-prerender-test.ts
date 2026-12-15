@@ -18,6 +18,7 @@ import {
   createProject,
   dev,
   reactRouterConfig,
+  viteBuild,
   viteConfig,
 } from "./helpers/vite.js";
 
@@ -834,6 +835,29 @@ test.describe(`Prerendering`, () => {
   });
 
   test.describe("ssr: true", () => {
+    test("direct vite build exits after prerendering", async () => {
+      let cwd = await createProject(
+        {
+          "react-router.config.ts": reactRouterConfig({
+            ssr: true,
+            prerender: ["/"],
+          }),
+        },
+        "vite-8-template",
+      );
+      let result = viteBuild({ cwd });
+      let output =
+        (result.stdout?.toString("utf8") ?? "") +
+        (result.stderr?.toString("utf8") ?? "");
+
+      // `result.error` is an ETIMEDOUT error if the build process never exits
+      expect(result.error, output).toBeFalsy();
+      expect(result.status, output).toBe(0);
+      expect(fs.existsSync(path.join(cwd, "build/client/index.html"))).toBe(
+        true,
+      );
+    });
+
     test("Serves the prerendered HTML file alongside runtime routes", async ({
       page,
     }) => {

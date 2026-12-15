@@ -12,6 +12,7 @@ import type {
   RouteObject,
 } from "./utils";
 import {
+  assertOptionalSegmentLimit,
   decodePath,
   explodeOptionalSegments,
   joinPaths,
@@ -180,6 +181,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   parentPath = "",
 ): RouteBranch<RouteObjectType>[] {
   routes.forEach((route, index) => {
+    assertOptionalSegmentLimit(route, parentsMeta);
+
     invariant(
       route.caseSensitive !== true,
       "`caseSensitive` routes are not supported with " +

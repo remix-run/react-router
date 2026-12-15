@@ -166,6 +166,49 @@ describe("In-memory session storage", () => {
     session = await getSession(getCookieFromSetCookie(setCookie));
     expect(session.id).toMatch(/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/);
   });
+
+  let invalidIds = [
+    "0123456789abcdef",
+    "not-a-session-id",
+    "01234567-89ab-cdef-0123-456789abcdef0",
+    "../../etc/passwd",
+    1234567890123456,
+    ["01234567-89ab-cdef-0123-456789abcdef"],
+    { id: "01234567-89ab-cdef-0123-456789abcdef" },
+  ];
+
+  it.each(invalidIds.map((id) => [id]))(
+    "returns a new session for unsupported session ID %j",
+    async (id) => {
+      let cookie = createCookie("__session", { secrets: ["secret1"] });
+      let { getSession } = createMemorySessionStorage({ cookie });
+
+      let session = await getSession(await cookie.serialize(id));
+
+      expect(session.id).toBe("");
+      expect(session.data).toEqual({});
+    },
+  );
+
+  it.each(invalidIds.map((id) => [id]))(
+    "stores committed data under a new session ID for unsupported session ID %j",
+    async (id) => {
+      let cookie = createCookie("__session", { secrets: ["secret1"] });
+      let { getSession, commitSession } = createMemorySessionStorage({
+        cookie,
+      });
+
+      let setCookie = await commitSession(
+        createSession({ user: "mjackson" }, id as string),
+      );
+      let newId = await cookie.parse(getCookieFromSetCookie(setCookie));
+
+      expect(newId).toMatch(/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/);
+      expect((await getSession(setCookie)).get("user")).toBe("mjackson");
+      let forged = await getSession(await cookie.serialize(id));
+      expect(forged.get("user")).toBeUndefined();
+    },
+  );
 });
 
 describe("Cookie session storage", () => {
