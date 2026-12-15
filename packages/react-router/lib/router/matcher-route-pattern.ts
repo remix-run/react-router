@@ -269,6 +269,7 @@ function convertReactRouterPathToRoutePattern(path: string): string {
 
   let segments = path.split("/");
   let pattern = segments.shift() || "";
+  let separator = "/";
   for (let i = 0; i < segments.length; ) {
     let optionalRun: string[] = [];
     while (i < segments.length && isOptionalRouteSegment(segments[i])) {
@@ -281,11 +282,23 @@ function convertReactRouterPathToRoutePattern(path: string): string {
         (child, segment) => `/${segment}${child ? `(${child})` : ""}`,
         "",
       );
+
+      // A leading optional group can't start with a `/` because route pattern
+      // pathnames have an implicit leading `/`, so move its `/` to the end
+      // (`:lang?/about` -> `(:lang/)about`). A trailing slash leaves an empty
+      // segment behind, which doesn't need a separator (`:lang?/` -> `(:lang)`).
+      if (pattern === "") {
+        let hasMoreSegments = segments.slice(i).some((s) => s !== "");
+        nested = nested.slice(1) + (hasMoreSegments ? "/" : "");
+        separator = "";
+      }
+
       pattern += `(${nested})`;
       continue;
     }
 
-    pattern += `/${convertRouteSegment(segments[i])}`;
+    pattern += `${separator}${convertRouteSegment(segments[i])}`;
+    separator = "/";
     i++;
   }
 
