@@ -204,6 +204,67 @@ describe("a router", () => {
       },
     );
 
+    it.each([true, false])(
+      "hydrates after Back and Forward before initialize (loader.hydrate=%s)",
+      async (hydrate) => {
+        let history = createMemoryHistory({ initialEntries: ["/one", "/two"] });
+        let location = { ...history.location, key: "activation" };
+        let loader = Object.assign(() => "client", { hydrate });
+        let getContext = jest.fn(() => new RouterContextProvider());
+        let init = {
+          history,
+          routes: [
+            { id: "book", path: "/:id", loader, shouldRevalidate: () => false },
+          ],
+          hydrationData: { loaderData: { book: "server" } },
+          getContext,
+          getHydrationTraversal: () =>
+            history.index === 0 ? { location, delta: -1 } : undefined,
+        };
+        history.go(-1);
+        let router = createRouter(init);
+        try {
+          history.go(1);
+          router.initialize();
+          await tick();
+          expect(router.state.location).toEqual(history.location);
+          expect(router.state.loaderData.book).toBe(
+            hydrate ? "client" : "server",
+          );
+          expect(getContext).toHaveBeenCalledTimes(hydrate ? 1 : 0);
+        } finally {
+          router.dispose();
+        }
+      },
+    );
+
+    it("hydrates the active entry when only history state changed before initialize", async () => {
+      let history = createMemoryHistory({
+        initialEntries: [
+          { pathname: "/book", state: { tab: "notes" } },
+          { pathname: "/book", state: { tab: "text" } },
+        ],
+      });
+      let init = {
+        history,
+        routes: [{ id: "book", path: "/book", loader: () => "chapter" }],
+        hydrationData: { loaderData: {} },
+        getHydrationTraversal: () => undefined,
+      };
+      let router = createRouter(init);
+      try {
+        expect(router.state.location.state).toEqual({ tab: "text" });
+        history.go(-1);
+        router.initialize();
+        await tick();
+        expect(router.state.location).toEqual(history.location);
+        expect(router.state.location.state).toEqual({ tab: "notes" });
+        expect(router.state.loaderData.book).toBe("chapter");
+      } finally {
+        router.dispose();
+      }
+    });
+
     it("converts routes to data routes", async () => {
       let history = createMemoryHistory({
         initialEntries: ["/child/grandchild"],

@@ -30,6 +30,7 @@ import {
 import { CRITICAL_CSS_DATA_ATTRIBUTE } from "../dom/ssr/components";
 import { RouterProvider } from "./dom-router-provider";
 import type { ClientInstrumentation } from "../router/instrumentation";
+import type { HydratedRouterInit } from "../router/router";
 import type { RouterFetch } from "../dom/ssr/single-fetch";
 
 type SSRInfo = {
@@ -83,6 +84,32 @@ function initSsrInfo(): void {
   }
 }
 
+// A same-document traversal can change the active entry while the entry
+// module is loading. Hydrate the document at the URL it was rendered for.
+function getHydrationTraversal() {
+  let entry = window.navigation?.activation?.entry;
+  let current = window.navigation?.currentEntry;
+  if (!entry?.url || !current || entry.key === current.key) return;
+
+  let { pathname, search, hash } = new URL(entry.url);
+  if (
+    !window.history.state?.masked &&
+    pathname === window.location.pathname &&
+    search === window.location.search
+  ) {
+    return;
+  }
+
+  return {
+    location: { pathname, search, hash, key: entry.key, state: null },
+    // An entry no longer in the list has index -1.
+    delta:
+      entry.index >= 0 && current.index >= 0
+        ? current.index - entry.index
+        : null,
+  };
+}
+
 function createHydratedRouter({
   getContext,
   instrumentations,
@@ -131,6 +158,10 @@ function createHydratedRouter({
     throw ssrInfo.stateDecodingPromise;
   }
 
+  let getTraversal =
+    ssr && !ssrInfo.context.isSpaMode ? getHydrationTraversal : undefined;
+  let hydrationLocation = getTraversal?.()?.location;
+
   let routes = createClientRoutes(
     ssrInfo.manifest.routes,
     ssrInfo.routeModules,
@@ -168,7 +199,7 @@ function createHydratedRouter({
         hasHydrateFallback:
           ssrInfo!.routeModules[routeId]?.HydrateFallback != null,
       }),
-      location: window.location,
+      location: hydrationLocation ?? window.location,
       basename: window.__reactRouterContext?.basename,
       future: ssrInfo.context.future,
       isSpaMode: ssrInfo.context.isSpaMode,
@@ -177,8 +208,8 @@ function createHydratedRouter({
 
   // We cannot support history-state-driven masking with SSR, so if a hard
   // reload is performed we remove the mask and hydrate according to the
-  // browser URL
-  if (window.history.state && window.history.state.masked) {
+  // browser URL. A traversed entry still owns its mask.
+  if (!hydrationLocation && window.history.state?.masked) {
     window.history.replaceState(
       { ...window.history.state, masked: undefined },
       "",
@@ -191,9 +222,10 @@ function createHydratedRouter({
 
   // We don't use createBrowserRouter here because we need fine-grained control
   // over initialization to support synchronous `clientLoader` flows.
-  let router = createRouter({
+  let routerInit: HydratedRouterInit = {
     routes,
     history: createBrowserHistory(),
+    getHydrationTraversal: getTraversal,
     future: {
       unstable_customRouteDiscovery:
         ssrInfo.context.future.unstable_customRouteDiscovery,
@@ -228,14 +260,15 @@ function createHydratedRouter({
           ssrInfo.context.unstable_apiServerOrigin,
           isApiOnly,
         ),
-  });
+  };
+  let router = createRouter(routerInit);
 
   ssrInfo.router = router;
   ssrInfo.routeDiscoveryRuntime = discoveryRuntime;
 
-  // We can call initialize() immediately if the router doesn't have any
-  // loaders to run on hydration
-  if (router.state.initialized) {
+  // Let the server HTML hydrate before running loaders or catching up
+  // with a traversal that happened before the history listener was ready.
+  if (router.state.initialized && !hydrationLocation) {
     ssrInfo.routerInitialized = true;
     router.initialize();
   }

@@ -474,6 +474,13 @@ export interface RouterInit {
   patchRoutesOnNavigation?: PatchRoutesOnNavigationFunction;
 }
 
+// Only HydratedRouter needs to reconcile the document and active entries.
+export interface HydratedRouterInit extends RouterInit {
+  getHydrationTraversal?: () =>
+    | { location: Location; delta: number | null }
+    | undefined;
+}
+
 /**
  * State returned from a server-side query() call
  */
@@ -1141,7 +1148,10 @@ export function createRouter(init: RouterInit): Router {
   // SSR did the initial scroll restoration.
   let initialScrollRestored = init.hydrationData != null;
 
-  let initialMatches = dataRouteMatcher.match(init.history.location);
+  let { getHydrationTraversal }: HydratedRouterInit = init;
+  let hydrationLocation = getHydrationTraversal?.()?.location;
+  let initialLocation = hydrationLocation ?? init.history.location;
+  let initialMatches = dataRouteMatcher.match(initialLocation);
   let initialMatchesIsFOW = false;
   let initialErrors: RouteData | null = null;
   let initialized: boolean;
@@ -1151,7 +1161,7 @@ export function createRouter(init: RouterInit): Router {
     // If we do not match a user-provided-route, fall back to the root
     // to allow the error boundary to take over
     let error = getInternalRouterError(404, {
-      pathname: init.history.location.pathname,
+      pathname: initialLocation.pathname,
     });
     let { matches, route } = getShortCircuitMatches(dataRoutes.activeRoutes);
     initialized = true;
@@ -1166,10 +1176,7 @@ export function createRouter(init: RouterInit): Router {
     // up the proper matched routes so we don't want to run lazy discovery on
     // initial hydration and want to hydrate into the splat route.
     if (initialMatches && !init.hydrationData) {
-      let fogOfWar = checkFogOfWar(
-        initialMatches,
-        init.history.location.pathname,
-      );
+      let fogOfWar = checkFogOfWar(initialMatches, initialLocation.pathname);
       if (fogOfWar.active) {
         initialMatches = null;
       }
@@ -1183,7 +1190,7 @@ export function createRouter(init: RouterInit): Router {
       // If partial hydration and fog of war is enabled, we will be running
       // `patchRoutesOnNavigation` during hydration so include any partial matches as
       // the initial matches so we can properly render `HydrateFallback`'s
-      let fogOfWar = checkFogOfWar(null, init.history.location.pathname);
+      let fogOfWar = checkFogOfWar(null, initialLocation.pathname);
       if (fogOfWar.active && fogOfWar.matches) {
         initialMatchesIsFOW = true;
         initialMatches = fogOfWar.matches;
@@ -1233,7 +1240,7 @@ export function createRouter(init: RouterInit): Router {
   let router: Router;
   let state: RouterState = {
     historyAction: init.history.action,
-    location: init.history.location,
+    location: initialLocation,
     matches: initialMatches,
     initialized,
     renderFallback,
@@ -1426,15 +1433,32 @@ export function createRouter(init: RouterInit): Router {
         routerWindow.removeEventListener("pagehide", _saveAppliedTransitions);
     }
 
-    // Kick off initial data load if needed.  Use Pop to avoid modifying history
-    // Note we don't do any handling of lazy here.  For SPA's it'll get handled
-    // in the normal navigation flow.  For SSR it's expected that lazy modules are
-    // resolved prior to router creation since we can't go into a fallback
-    // UI for SSR'd apps
-    if (!state.initialized) {
-      startNavigation(NavigationType.Pop, state.location, {
-        initialHydration: true,
-      });
+    // A traversal can happen before the entry loads, or between router
+    // creation and initialize(). The browser may even have gone back and
+    // forward again by the time React hydrates.
+    let hydratingDocument = state.location === hydrationLocation;
+    if (!state.initialized || hydratingDocument) {
+      let traversal = getHydrationTraversal?.();
+      let active = init.history.location;
+      let sameURL =
+        getHydrationTraversal &&
+        stripHashFromPath(active) === stripHashFromPath(state.location);
+
+      if (traversal || (hydratingDocument && !sameURL)) {
+        // Discovery cancellation must also undo a POP that preceded listen().
+        if (future.unstable_customRouteDiscovery) {
+          pendingPopstateDelta = traversal?.delta ?? 0;
+        }
+        startNavigation(NavigationType.Pop, active);
+      } else if (!state.initialized) {
+        // Preserve the active key, state and hash for the same loader URL.
+        startNavigation(NavigationType.Pop, sameURL ? active : state.location, {
+          initialHydration: true,
+        });
+      } else {
+        // Forward returned to the original document. Its loaders already ran.
+        updateState({ location: active });
+      }
     }
 
     return router;
@@ -2307,6 +2331,20 @@ export function createRouter(init: RouterInit): Router {
       pendingDiscoveryCancellation = undefined;
       popstateNavigationDfd?.resolve();
       cancellation.resolve();
+      if (delta && getHydrationTraversal) {
+        let restored = init.history.location;
+        if (createPath(restored) !== createPath(state.location)) return;
+
+        // Finish interrupted hydration or recover the key and state that
+        // weren't available from the document's activation entry.
+        if (!state.initialized) {
+          startNavigation(NavigationType.Pop, restored, {
+            initialHydration: true,
+          });
+        } else if (state.location === hydrationLocation) {
+          updateState({ location: restored });
+        }
+      }
     }
     if (delta) {
       // Use the same compensating POP as navigation blockers. Additional native
