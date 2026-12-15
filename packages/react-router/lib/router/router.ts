@@ -1047,6 +1047,9 @@ class DataRoutes {
 // Kept independently of subscribers for RouterProvider's missed-error recovery.
 export const clientErrors = new WeakMap<RouteData, RouteData | null>();
 
+// Only initialization requests can reuse a document's loader data.
+export const hydrationRequests = new WeakSet<Request>();
+
 /**
  * Create a router and listen to history POP navigations
  */
@@ -2066,6 +2069,9 @@ export function createRouter(init: RouterInit): Router {
       pendingNavigationController.signal,
       opts && opts.submission,
     );
+    if (opts?.initialHydration) {
+      hydrationRequests.add(request);
+    }
     let dataStrategyInitiator: DataStrategyInitiator = opts?.initialHydration
       ? "initialization"
       : (opts?.dataStrategyInitiator ?? "navigation");

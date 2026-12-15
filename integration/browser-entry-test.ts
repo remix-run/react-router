@@ -83,6 +83,65 @@ test(
   },
 );
 
+test("does not give hydration data to a fetcher that runs first", async ({
+  page,
+}) => {
+  let fixture = await createFixture({
+    files: {
+      "app/routes/books.$id.tsx": js`
+        import { useFetcher } from "react-router";
+        export function loader({ params }) {
+          return params.id;
+        }
+        export const clientMiddleware = [
+          async ({ params }, next) => {
+            if (params.id === "one") {
+              document.body.dataset.waiting = "one";
+              await new Promise(resolve =>
+                window.addEventListener("resume", resolve, { once: true })
+              );
+            }
+            return next();
+          },
+        ];
+        export async function clientLoader({ serverLoader }) {
+          return "client " + await serverLoader();
+        }
+        clientLoader.hydrate = true;
+        export default function Book({ loaderData }) {
+          let fetcher = useFetcher();
+          return (
+            <>
+              <h1>{loaderData}</h1>
+              <button onClick={() => fetcher.load("/books/two")}>Load two</button>
+              <output>{fetcher.data}</output>
+            </>
+          );
+        }
+      `,
+    },
+  });
+  let appFixture = await createAppFixture(fixture);
+  try {
+    let requests: string[] = [];
+    page.on("request", (request) => {
+      let path = new URL(request.url()).pathname;
+      if (path.endsWith(".data")) requests.push(path);
+    });
+
+    await page.goto(appFixture.serverUrl + "/books/one");
+    await expect(page.locator("body")).toHaveAttribute("data-waiting", "one");
+    await page.getByRole("button").click();
+    await expect(page.locator("output")).not.toBeEmpty();
+    await page.evaluate(() => window.dispatchEvent(new Event("resume")));
+    await expect(page.locator("h1")).toHaveText("client one");
+    await expect(page.locator("output")).toHaveText("client two");
+    expect(requests).toEqual(["/books/two.data"]);
+  } finally {
+    appFixture.close();
+  }
+});
+
 test("allows users to pass a client side context to HydratedRouter", async ({
   page,
 }) => {
