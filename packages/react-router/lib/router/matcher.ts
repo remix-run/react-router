@@ -7,6 +7,11 @@ export interface DataRouteMatcher {
     locationArg: Partial<Location> | string,
     allowPartial?: boolean,
   ): DataRouteMatch[] | null;
+  // Partially matching route chains, best first, that could still lead to a
+  // more specific match than the best full match once their children are known
+  matchDiscoveryCandidates?(
+    locationArg: Partial<Location> | string,
+  ): Iterable<DataRouteMatch[]>;
 }
 
 export class V6RegExMatcher implements DataRouteMatcher {

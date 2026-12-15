@@ -4163,6 +4163,8 @@ export function createRouter(init: RouterInit): Router {
     }
 
     let partialMatches: DataRouteMatch[] | null = matches;
+    // A route's ID identifies its whole chain
+    let patchedLeafIds = new Set([getLeafId(matches)]);
     while (true) {
       let localManifest = manifest;
       try {
@@ -4198,6 +4200,31 @@ export function createRouter(init: RouterInit): Router {
 
       let newMatches = dataRouteMatcher.match(pathname);
       let newPartialMatches: DataRouteMatch[] | null = null;
+
+      if (dataRouteMatcher.matchDiscoveryCandidates) {
+        if (newMatches && Object.keys(newMatches[0].params).length === 0) {
+          return { type: "success", matches: newMatches };
+        }
+        // The best partial match can be in a different branch than the route
+        // we're looking for (`/acme` instead of `/:org/projects/:project` for
+        // `/acme/projects/web/issues`), so patch each branch that could still
+        // lead to a better match once, best first, before using a dynamic
+        // match or a catch-all
+        for (let candidate of dataRouteMatcher.matchDiscoveryCandidates(
+          pathname,
+        )) {
+          if (!patchedLeafIds.has(getLeafId(candidate))) {
+            newPartialMatches = candidate;
+            break;
+          }
+        }
+        if (!newPartialMatches) {
+          return { type: "success", matches: newMatches };
+        }
+        patchedLeafIds.add(getLeafId(newPartialMatches));
+        partialMatches = newPartialMatches;
+        continue;
+      }
 
       if (newMatches) {
         if (Object.keys(newMatches[0].params).length === 0) {
@@ -4239,6 +4266,10 @@ export function createRouter(init: RouterInit): Router {
 
       partialMatches = newPartialMatches;
     }
+  }
+
+  function getLeafId(matches: DataRouteMatch[]) {
+    return matches[matches.length - 1]?.route.id;
   }
 
   function compareMatches(a: DataRouteMatch[], b: DataRouteMatch[]) {

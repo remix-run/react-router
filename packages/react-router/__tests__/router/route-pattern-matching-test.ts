@@ -156,7 +156,7 @@ describe("unstable route-pattern matching", () => {
     expect(router.match("/users")?.map((m) => m.route.id)).toEqual(["users"]);
   });
 
-  it("matches optional segments without exploding routes", () => {
+  it("keeps the route path when matching optional segments", () => {
     let router = createMemoryRouter(
       [
         {
@@ -207,6 +207,31 @@ describe("unstable route-pattern matching", () => {
     expect(matches?.map((m) => m.route.id)).toEqual(["root", "archive"]);
     expect(matches?.[1].params).toEqual({ year: "2025" });
     expect(matches?.[1].route.path).toBe("archive/:year?/:month?");
+  });
+
+  it("matches leading optional segments", () => {
+    let router = createMemoryRouter(
+      [
+        { path: ":lang?", id: "home" },
+        { path: ":lang?/categories", id: "categories" },
+        { path: "*", id: "splat" },
+      ],
+      {
+        future: routePatternFuture,
+        initialEntries: ["/categories"],
+      },
+    );
+
+    expect(router.state.matches.map((m) => m.route.id)).toEqual(["categories"]);
+    expect(router.state.matches[0].params).toEqual({});
+
+    let matches = router.match("/en/categories");
+    expect(matches?.map((m) => m.route.id)).toEqual(["categories"]);
+    expect(matches?.[0].params).toEqual({ lang: "en" });
+
+    matches = router.match("/en");
+    expect(matches?.map((m) => m.route.id)).toEqual(["home"]);
+    expect(matches?.[0].params).toEqual({ lang: "en" });
   });
 
   it("matches splat routes", () => {
@@ -497,6 +522,79 @@ describe("unstable route-pattern matching", () => {
         "parent",
         "child",
       ]);
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it.each([
+    ["", []],
+    [" with a catch-all route", [{ path: "*", id: "splat" }]],
+  ])(
+    "tries the next partially matching branch during route discovery%s",
+    async (_, catchAll) => {
+      let calls: string[][] = [];
+      let router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/acme", id: "acme" },
+          { path: "/:org/projects/:project", id: "project" },
+          ...catchAll,
+        ],
+        future: routePatternFuture,
+        patchRoutesOnNavigation({ matches, patch }) {
+          let leafId = matches.at(-1)?.route.id;
+          calls.push(matches.map((m) => m.route.id));
+          if (leafId === "acme") {
+            patch("acme", [{ path: "settings", id: "settings" }]);
+          } else if (leafId === "project") {
+            patch("project", [{ path: "issues", id: "issues" }]);
+          }
+        },
+      });
+
+      try {
+        await router.navigate("/acme/projects/website/issues");
+        // `/acme` is the most specific partial match, but its children don't
+        // match, so the router moves on to `/:org/projects/:project`
+        expect(calls).toEqual([["acme"], ["project"], ["project", "issues"]]);
+        expect(router.state.matches.map((m) => m.route.id)).toEqual([
+          "project",
+          "issues",
+        ]);
+      } finally {
+        router.dispose();
+      }
+    },
+  );
+
+  it("patches each partially matching branch once during route discovery", async () => {
+    let calls: string[][] = [];
+    let router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/acme", id: "acme" },
+        { path: "/:org/projects/:project", id: "project" },
+      ],
+      future: routePatternFuture,
+      patchRoutesOnNavigation({ matches }) {
+        calls.push(matches.map((m) => m.route.id));
+      },
+    });
+
+    try {
+      await router.navigate("/acme/projects/website/issues");
+      expect(calls).toEqual([["acme"], ["project"]]);
+      expect(Object.values(router.state.errors ?? {})).toEqual([
+        expect.objectContaining({ status: 404 }),
+      ]);
+
+      // A catch-all is only used once the other branches are exhausted
+      router.patchRoutes(null, [{ path: "*", id: "splat" }]);
+      calls = [];
+      await router.navigate("/acme/projects/website/settings");
+      expect(calls).toEqual([["acme"], ["project"], ["splat"]]);
+      expect(router.state.matches.map((m) => m.route.id)).toEqual(["splat"]);
     } finally {
       router.dispose();
     }
