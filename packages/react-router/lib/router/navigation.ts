@@ -17,7 +17,7 @@ export function getNavigatorCurrentUrl(navigator: Navigator): URL {
   }
 }
 
-function isSameOrigin(a: URL, b: URL): boolean {
+export function isSameOrigin(a: URL, b: URL): boolean {
   return (
     a.origin === b.origin &&
     (a.origin !== "null" || (a.protocol === b.protocol && a.host === b.host))

@@ -2844,7 +2844,11 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           // approach used by Astro as well, so there's some precedent.
           // https://github.com/withastro/roadmap/issues/466
           // https://github.com/withastro/astro/blob/main/packages/astro/src/core/routing/3xx.ts
-          html = getPrerenderRedirectHtml(response, pathname);
+          html = getPrerenderRedirectHtml(
+            response,
+            pathname,
+            new URL(request.url),
+          );
         } else if (response.status !== 200) {
           throw new Error(
             `Prerender (html): Received a ${response.status} status code from ` +

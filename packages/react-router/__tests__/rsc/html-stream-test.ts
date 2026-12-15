@@ -1,5 +1,7 @@
+import { createRedirectErrorDigest } from "../../lib/errors";
 import { injectRSCPayload } from "../../lib/rsc/html-stream/server";
 import { routeRSCServerRequest } from "../../lib/rsc/server.ssr";
+import { redirect } from "../../lib/router/utils";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -410,5 +412,105 @@ describe("routeRSCServerRequest", () => {
     await expect(
       withTimeout(htmlCancelled.promise, "Timed out cancelling HTML stream"),
     ).resolves.toBe(reason);
+  });
+});
+
+// Follows the HTML "shared declarative refresh steps" to find where a browser
+// navigates for a meta refresh tag, then resolves that URL against the document.
+function getMetaRefreshDestination(html: string, documentUrl: string) {
+  let match = /<meta http-equiv="refresh" content="([^"]*)"/.exec(html);
+  if (!match) {
+    throw new Error("No meta refresh tag in response");
+  }
+  let content = match[1]
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+  let ws = "[\\t\\n\\f\\r ]*";
+  let rest = content.replace(
+    new RegExp(`^${ws}\\d*(?:\\.\\d*)?${ws}[;,]?${ws}`),
+    "",
+  );
+  rest = rest.replace(new RegExp(`^url${ws}=${ws}`, "i"), "");
+  let quote = rest[0] === '"' || rest[0] === "'" ? rest[0] : null;
+  if (quote) {
+    rest = rest.slice(1);
+    let end = rest.indexOf(quote);
+    if (end !== -1) {
+      rest = rest.slice(0, end);
+    }
+  }
+  return new URL(rest.trim(), documentUrl).href;
+}
+
+describe("routeRSCServerRequest redirects that render a meta refresh", () => {
+  let documentUrl = "https://remix.run/some/page";
+
+  // Each path writes the meta refresh tag in a different place: a redirect
+  // thrown after the shell streams, and a redirect in the retry render.
+  async function renderRedirect(location: string, { retry }: { retry: boolean }) {
+    let digest = createRedirectErrorDigest(redirect(location));
+    let renders = 0;
+    let response = await routeRSCServerRequest({
+      request: new Request(documentUrl),
+      serverResponse: new Response(createRSCStream().stream),
+      createFromReadableStream: async (body) => {
+        await readStream(body);
+        return { type: "render" } as never;
+      },
+      async renderHTML(getPayload, options) {
+        renders++;
+        if (retry && renders === 1) {
+          throw new Error("render failed");
+        }
+        await getPayload();
+        // React reports a redirect from a suspended boundary after the shell
+        // has streamed, so the redirect is only known once the body is read.
+        return new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode("<html><body>shell</body></html>"));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            options.onError({ digest });
+            controller.close();
+          },
+        });
+      },
+    });
+    return readStream(response.body!);
+  }
+
+  it.each([
+    ["single quote", "'//evil.example/x"],
+    ["double quote", '"//evil.example/x'],
+  ])(
+    "keeps a %s location on the document origin",
+    async (_, location) => {
+      for (let retry of [false, true]) {
+        let html = await renderRedirect(location, { retry });
+        expect(
+          new URL(getMetaRefreshDestination(html, documentUrl)).origin,
+        ).toBe("https://remix.run");
+      }
+    },
+  );
+
+  it("navigates to a same-origin path with its query and hash", async () => {
+    for (let retry of [false, true]) {
+      let html = await renderRedirect("/dest?x=1#frag", { retry });
+      expect(getMetaRefreshDestination(html, documentUrl)).toBe(
+        "https://remix.run/dest?x=1#frag",
+      );
+    }
+  });
+
+  it("navigates to an explicit external URL", async () => {
+    for (let retry of [false, true]) {
+      let html = await renderRedirect("https://example.com/", { retry });
+      expect(getMetaRefreshDestination(html, documentUrl)).toBe(
+        "https://example.com/",
+      );
+    }
   });
 });

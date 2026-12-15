@@ -33,6 +33,7 @@ import type {
   NavigationStates,
 } from "./router/router";
 import { hasInvalidProtocol, IDLE_BLOCKER } from "./router/router";
+import { getRedirectDestination } from "./server-runtime/urls";
 import type {
   DataRouteMatch,
   ParamParseKey,
@@ -1182,6 +1183,12 @@ function RSCErrorHandler({
       if (hasInvalidProtocol(target)) {
         throw new Error("Invalid redirect location");
       }
+      // The server-rendered tag below is parsed by the browser's meta refresh
+      // rules, so it gets the same resolved destination as server redirects.
+      let destination = getRedirectDestination(
+        redirect.location,
+        getNavigatorCurrentUrl(navigator),
+      );
 
       if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
@@ -1204,7 +1211,7 @@ function RSCErrorHandler({
         }
       }
 
-      return <meta httpEquiv="refresh" content={`0;url=${target}`} />;
+      return <meta httpEquiv="refresh" content={`0;url=${destination}`} />;
     }
   }
   return children;

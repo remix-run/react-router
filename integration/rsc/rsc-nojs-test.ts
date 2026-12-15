@@ -156,6 +156,10 @@ implementations.forEach((implementation) => {
                 throw redirect("about:blank");
               }
 
+              if (id === "quoted-external") {
+                throw redirect("'//127.0.0.1:${port}/render-redirect/lazy/redirected");
+              }
+
               return (
                 <>
                   <h1>{id || "home"}</h1>
@@ -284,6 +288,16 @@ implementations.forEach((implementation) => {
       expect(await response.text()).not.toContain(
         '<meta http-equiv="refresh" content="0;url=about:',
       );
+    });
+
+    test("Keeps a quote-prefixed redirect Response from suspended render on the same origin", async ({
+      page,
+    }) => {
+      await page.goto(
+        `http://localhost:${port}/render-redirect/lazy/quoted-external`,
+      );
+      await page.waitForLoadState("networkidle");
+      expect(new URL(page.url()).host).toBe(`localhost:${port}`);
     });
   });
 });

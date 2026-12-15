@@ -808,7 +808,7 @@ export default assetsManifest.clientVersion;
         // https://github.com/withastro/roadmap/issues/466
         // https://github.com/withastro/astro/blob/main/packages/astro/src/core/routing/3xx.ts
         let redirectBody = isRedirect
-          ? getPrerenderRedirectHtml(response, url.pathname)
+          ? getPrerenderRedirectHtml(response, url.pathname, url)
           : "";
 
         let files: { path: string; contents: Uint8Array | string }[] = [

@@ -12,7 +12,6 @@ import { createRSCRouteModules } from "./route-modules";
 import { isRouteErrorResponse, type DataRouteObject } from "../router/utils";
 import {
   createDataRouteMatcher,
-  hasInvalidProtocol,
   isMutationMethod,
   type StaticHandlerContext,
 } from "../router/router";
@@ -21,6 +20,7 @@ import {
   decodeRouteErrorResponseDigest,
 } from "../errors";
 import { escapeAttribute } from "../dom/ssr/markup";
+import { getRedirectDestination } from "../server-runtime/urls";
 
 const defaultManifestPath = "/__manifest";
 
@@ -208,16 +208,17 @@ export async function routeRSCServerRequest({
       serverResponse.status === SINGLE_FETCH_REDIRECT_STATUS &&
       payload.type === "redirect"
     ) {
-      if (hasInvalidProtocol(payload.location)) {
-        throw new Error("Invalid redirect location");
-      }
+      const location = getRedirectDestination(
+        payload.location,
+        new URL(request.url),
+      );
 
       const headers = new Headers(serverResponse.headers);
       headers.delete("Content-Encoding");
       headers.delete("Content-Length");
       headers.delete("Content-Type");
       headers.delete("X-Remix-Response");
-      headers.set("Location", payload.location);
+      headers.set("Location", location);
 
       return new Response(serverResponseB?.body || "", {
         headers,
@@ -266,11 +267,10 @@ export async function routeRSCServerRequest({
     headers.set("Content-Type", "text/html; charset=utf-8");
 
     if (renderRedirect) {
-      if (hasInvalidProtocol(renderRedirect.location)) {
-        throw new Error("Invalid redirect location");
-      }
-
-      headers.set("Location", renderRedirect.location);
+      headers.set(
+        "Location",
+        getRedirectDestination(renderRedirect.location, new URL(request.url)),
+      );
       return new Response(html, {
         status: renderRedirect.status,
         headers,
@@ -280,13 +280,19 @@ export async function routeRSCServerRequest({
     const redirectTransform = new TransformStream({
       flush(controller) {
         if (renderRedirect) {
-          if (hasInvalidProtocol(renderRedirect.location)) {
+          let destination: string;
+          try {
+            destination = getRedirectDestination(
+              renderRedirect.location,
+              new URL(request.url),
+            );
+          } catch {
             return;
           }
 
           controller.enqueue(
             new TextEncoder().encode(
-              `<meta http-equiv="refresh" content="0;url=${escapeAttribute(renderRedirect.location)}"/>`,
+              `<meta http-equiv="refresh" content="0;url=${escapeAttribute(destination)}"/>`,
             ),
           );
         }
@@ -319,14 +325,15 @@ export async function routeRSCServerRequest({
     }
 
     if (renderRedirect) {
-      if (hasInvalidProtocol(renderRedirect.location)) {
-        throw new Error("Invalid redirect location");
-      }
+      let destination = getRedirectDestination(
+        renderRedirect.location,
+        new URL(request.url),
+      );
 
-      return new Response(`Redirect: ${renderRedirect.location}`, {
+      return new Response(`Redirect: ${destination}`, {
         status: renderRedirect.status,
         headers: {
-          Location: renderRedirect.location,
+          Location: destination,
         },
       });
     }
@@ -413,11 +420,10 @@ export async function routeRSCServerRequest({
       headers.set("Content-Type", "text/html; charset=utf-8");
 
       if (retryRedirect) {
-        if (hasInvalidProtocol(retryRedirect.location)) {
-          throw new Error("Invalid redirect location");
-        }
-
-        headers.set("Location", retryRedirect.location);
+        headers.set(
+          "Location",
+          getRedirectDestination(retryRedirect.location, new URL(request.url)),
+        );
         return new Response(html, {
           status: retryRedirect.status,
           headers,
@@ -427,13 +433,19 @@ export async function routeRSCServerRequest({
       const retryRedirectTransform = new TransformStream({
         flush(controller) {
           if (retryRedirect) {
-            if (hasInvalidProtocol(retryRedirect.location)) {
+            let destination: string;
+            try {
+              destination = getRedirectDestination(
+                retryRedirect.location,
+                new URL(request.url),
+              );
+            } catch {
               return;
             }
 
             controller.enqueue(
               new TextEncoder().encode(
-                `<meta http-equiv="refresh" content="0;url=${escapeAttribute(retryRedirect.location)}"/>`,
+                `<meta http-equiv="refresh" content="0;url=${escapeAttribute(destination)}"/>`,
               ),
             );
           }
@@ -536,9 +548,10 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
   const payload = React.use(decoded);
 
   if (payload.type === "redirect") {
-    if (hasInvalidProtocol(payload.location)) {
-      throw new Error("Invalid redirect location");
-    }
+    // No request URL is available here, so validate against the default
+    // origin. The Location header is written as given, because the browser
+    // reads it with the same URL parser that the validator uses.
+    getRedirectDestination(payload.location, new URL("http://localhost/"));
 
     throw new Response(null, {
       status: payload.status,

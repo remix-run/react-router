@@ -15,6 +15,27 @@ const invalidProtocols = new Set([
   "vbscript:",
 ]);
 
+// Keep in sync with isExplicitUrl in react-router/lib/router/navigation.ts.
+// An external destination must be written on purpose: a scheme, or exactly two
+// slashes followed by a host.
+const EXPLICIT_SLASHES_REGEX = /^\/\/[^\\/]/;
+
+function hasExplicitSlashes(value: string) {
+  return EXPLICIT_SLASHES_REGEX.test(value.replace(/[\t\n\r]/g, ""));
+}
+
+function isExplicitUrl(location: string, url: URL) {
+  if (location.startsWith("//")) {
+    return hasExplicitSlashes(location);
+  }
+  let protocol = url.protocol.toLowerCase();
+  if (!location.toLowerCase().startsWith(protocol)) {
+    return false;
+  }
+  let rest = location.slice(protocol.length);
+  return url.host === "" || (rest.startsWith("//") && hasExplicitSlashes(rest));
+}
+
 // Keep in sync with escapeAttribute in react-router/lib/dom/ssr/markup.ts.
 // HTML entities work in both text and double-quoted attributes;
 // JavaScript escapes do not.
@@ -26,18 +47,49 @@ function escapeHtml(value: string) {
     .replace(/>/g, "&gt;");
 }
 
-export function getPrerenderRedirectHtml(response: Response, pathname: string) {
-  let location = response.headers.get("Location") ?? "";
-  let protocol: string | undefined;
-  try {
-    // Parse as the browser does, including case and embedded tabs/newlines.
-    protocol = new URL(location).protocol;
-  } catch {
-    // Relative URLs do not have a protocol.
+// Keep in sync with getRedirectDestination in react-router/lib/router/router.ts.
+// The meta refresh parser strips a leading quote and whitespace from the URL,
+// so the tag gets the destination the browser resolves, not the raw location.
+function getRedirectDestination(location: string, documentUrl: URL) {
+  // Parse as the browser does, including case and embedded tabs/newlines.
+  let url = new URL(location, documentUrl);
+  if (invalidProtocols.has(url.protocol)) {
+    throw new Error(`unsafe URL protocol ${JSON.stringify(url.protocol)}`);
   }
-  if (protocol && invalidProtocols.has(protocol)) {
+  if (url.origin === documentUrl.origin) {
+    // A path that starts with `//` would be read as protocol-relative. The
+    // `/.` prefix keeps the same path and starts it with a single slash.
+    let path = url.pathname.startsWith("//")
+      ? `/.${url.pathname}`
+      : url.pathname;
+    return path + url.search + url.hash;
+  }
+  if (!isExplicitUrl(location, url)) {
+    throw new Error("external navigation is not allowed");
+  }
+  return location;
+}
+
+export function getPrerenderRedirectHtml(
+  response: Response,
+  pathname: string,
+  requestUrl: URL,
+) {
+  // The page is written to `${pathname}/index.html`, so the browser resolves
+  // the location against that directory, not the bare pathname.
+  let documentUrl = new URL(
+    pathname.endsWith("/") ? pathname : `${pathname}/`,
+    requestUrl,
+  );
+  let location: string;
+  try {
+    location = getRedirectDestination(
+      response.headers.get("Location") ?? "",
+      documentUrl,
+    );
+  } catch (error) {
     throw new Error(
-      `Cannot prerender redirect for ${JSON.stringify(pathname)}: unsafe URL protocol ${JSON.stringify(protocol)}`,
+      `Cannot prerender redirect for ${JSON.stringify(pathname)}: ${(error as Error).message}`,
     );
   }
 
