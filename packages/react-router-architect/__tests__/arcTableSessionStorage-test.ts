@@ -1,4 +1,5 @@
 import type { ArcTable } from "@architect/functions/types/tables";
+import { createCookie, createSession } from "react-router";
 
 import { createArcTableSessionStorage } from "../sessions/arcTableSessionStorage";
 
@@ -73,4 +74,76 @@ describe("Arc table session storage", () => {
 
     expect(session.get("user")).toBeUndefined();
   });
+
+  let invalidIds = [
+    "0123456789abcdeg",
+    "0123456789abcde",
+    "0123456789abcdef0",
+    "../../etc/passwd",
+    1234567890123456,
+    ["0123456789abcdef"],
+    { id: "0123456789abcdef" },
+  ];
+
+  it.each(invalidIds.map((id) => [id]))(
+    "returns a new session for unsupported session ID %j",
+    async (id) => {
+      let table = createMockTable();
+      let get = jest.spyOn(table, "get");
+      let cookie = createCookie("__session", { secrets: ["secret1"] });
+      let { getSession } = createArcTableSessionStorage({
+        table,
+        idx: "_idx",
+        cookie,
+      });
+
+      let session = await getSession(await cookie.serialize(id));
+
+      expect(session.id).toBe("");
+      expect(get).not.toHaveBeenCalledWith({ _idx: id });
+    },
+  );
+
+  it.each(invalidIds.map((id) => [id]))(
+    "stores committed data under a new session ID for unsupported session ID %j",
+    async (id) => {
+      let table = createMockTable();
+      let put = jest.spyOn(table, "put");
+      let cookie = createCookie("__session", { secrets: ["secret1"] });
+      let { getSession, commitSession } = createArcTableSessionStorage({
+        table,
+        idx: "_idx",
+        cookie,
+      });
+
+      let session = createSession({ user: "mjackson" }, id as string);
+      let setCookie = await commitSession(session);
+      let newId = await cookie.parse(getCookieFromSetCookie(setCookie));
+
+      expect(newId).toMatch(/^[0-9a-f]{16}$/);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(put).toHaveBeenCalledWith(
+        expect.objectContaining({ _idx: newId, user: "mjackson" }),
+      );
+      expect((await getSession(setCookie)).get("user")).toBe("mjackson");
+    },
+  );
+
+  it.each(invalidIds.map((id) => [id]))(
+    "does not delete data for unsupported session ID %j",
+    async (id) => {
+      let table = createMockTable();
+      let del = jest.spyOn(table, "delete");
+      let cookie = createCookie("__session", { secrets: ["secret1"] });
+      let { destroySession } = createArcTableSessionStorage({
+        table,
+        idx: "_idx",
+        cookie,
+      });
+
+      await destroySession(createSession({}, id as string));
+
+      expect(del).not.toHaveBeenCalled();
+    },
+  );
 });
