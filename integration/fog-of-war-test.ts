@@ -126,6 +126,86 @@ test("switches to initial discovery above the pathname work limit", async ({
   }
 });
 
+test("discovers all routes when links exceed the manifest matching budget", async ({
+  page,
+}) => {
+  let count = 200;
+  let files: Record<string, string> = {
+    "app/root.tsx": js`
+      import { Links, Meta, Outlet, Scripts } from "react-router";
+      export default function Root() {
+        return (
+          <html lang="en">
+            <head><Meta /><Links /></head>
+            <body><Outlet /><Scripts /></body>
+          </html>
+        );
+      }
+    `,
+    "app/routes/_index.tsx": js`
+      import { useState } from "react";
+      import { Link } from "react-router";
+      export default function Index() {
+        let [show, setShow] = useState(false);
+        return (
+          <>
+            <h1>Index</h1>
+            <button onClick={() => setShow(true)}>Show link</button>
+            {show ? <Link to="/unlinked">Unlinked</Link> : null}
+            {Array.from({ length: ${count} }, (_, i) => (
+              <Link key={i} to={"/r" + i}>{"Link " + i}</Link>
+            ))}
+          </>
+        );
+      }
+    `,
+    "app/routes/unlinked.tsx": js`
+      export default function Unlinked() {
+        return <h1>Unlinked</h1>;
+      }
+    `,
+  };
+  for (let i = 0; i < count; i++) {
+    files[`app/routes/r${i}.tsx`] = js`
+      export default function Route() {
+        return <h1>Route ${i}</h1>;
+      }
+    `;
+  }
+  let fixture = await createFixture({ files });
+  let appFixture = await createAppFixture(fixture);
+  let app = new PlaywrightFixture(appFixture, page);
+
+  try {
+    let manifestResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/__manifest",
+    );
+    await app.goto("/", true);
+    let manifest = await (await manifestResponse).json();
+    expect(Object.keys(manifest)).toContain("routes/unlinked");
+    expect(Object.keys(manifest)).toContain(`routes/r${count - 1}`);
+
+    let manifestRequests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/__manifest") {
+        manifestRequests.push(request.url());
+      }
+    });
+    // Revealing a link to a route outside the initial batch must not trigger discovery
+    await page.getByRole("button", { name: "Show link" }).click();
+    await expect(page.getByRole("link", { name: "Unlinked" })).toBeVisible();
+    // Let the debounced discovery scan run before asserting no requests
+    await page.waitForTimeout(500);
+    expect(manifestRequests).toEqual([]);
+
+    await page.getByRole("link", { name: "Unlinked" }).click();
+    await expect(page.getByRole("heading", { name: "Unlinked" })).toBeVisible();
+    expect(manifestRequests).toEqual([]);
+  } finally {
+    await appFixture.close();
+  }
+});
+
 test.describe("Fog of War", () => {
   let oldConsoleError: typeof console.error;
 

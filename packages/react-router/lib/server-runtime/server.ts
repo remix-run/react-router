@@ -42,6 +42,8 @@ import type { EntryRoute } from "../dom/ssr/routes";
 import type { MiddlewareEnabled } from "../types/future";
 import {
   URL_LIMIT,
+  MANIFEST_MATCH_COST_LIMIT,
+  MANIFEST_PATH_THRESHOLD,
   getManifestPath,
   isFogOfWarEnabled,
   shouldUseInitialRouteDiscovery,
@@ -205,6 +207,7 @@ function derive(build: ServerBuild, mode?: string) {
           build,
           staticHandler.dataRoutes,
           staticHandler._internalRouteBranches,
+          staticHandler._matchCost,
           requestUrl,
         );
         return res;
@@ -372,6 +375,7 @@ async function handleManifestRequest(
   build: ServerBuild,
   dataRoutes: DataRouteObject[],
   branches: RouteBranch<DataRouteObject>[],
+  matchCost: number | undefined,
   url: URL,
 ) {
   if (url.toString().length > URL_LIMIT) {
@@ -391,14 +395,28 @@ async function handleManifestRequest(
   }
 
   let patches: Record<string, EntryRoute> = {};
+  let headers = { "Cache-Control": "public, max-age=31536000, immutable" };
 
   if (url.searchParams.has("paths")) {
     let pathParam = url.searchParams.get("paths") || "";
-    let paths = new Set(pathParam.split(",").filter(Boolean));
+    let paths = new Set(
+      pathParam
+        .split(",")
+        .filter(Boolean)
+        .map((path) => (path.startsWith("/") ? path : `/${path}`)),
+    );
+    // Each path can scan every candidate branch, so respond with all routes
+    // once the batch is both large and over the matching budget. The client
+    // then switches to initial discovery.
+    if (
+      paths.size > MANIFEST_PATH_THRESHOLD &&
+      paths.size * (matchCost ?? 0) > MANIFEST_MATCH_COST_LIMIT
+    ) {
+      return Response.json(build.assets.routes, {
+        headers: { ...headers, "X-React-Router-Route-Discovery": "initial" },
+      });
+    }
     for (let path of paths) {
-      if (!path.startsWith("/")) {
-        path = `/${path}`;
-      }
       let matches = matchServerRoutes(
         build.routes,
         dataRoutes,
@@ -417,11 +435,7 @@ async function handleManifestRequest(
       }
     }
 
-    return Response.json(patches, {
-      headers: {
-        "Cache-Control": "public, max-age=31536000, immutable",
-      },
-    });
+    return Response.json(patches, { headers });
   }
 
   return new Response("Invalid Request", { status: 400 });
