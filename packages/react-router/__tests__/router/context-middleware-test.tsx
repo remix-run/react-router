@@ -50,6 +50,36 @@ function respondWithJson(staticContext: StaticHandlerContext | Response) {
   );
 }
 
+// Locations that only become external once the browser parses them
+const IMPLICIT_EXTERNAL_LOCATIONS = [
+  "///example.com/path",
+  "//\\example.com/path",
+  "/\\example.com/path",
+  "\\\\example.com/path",
+  "/\t/example.com/path",
+  "https:///example.com/path",
+];
+
+const ALLOWED_REDIRECT_LOCATIONS = [
+  "/target",
+  "https://example.com/path",
+  "//example.com/path",
+];
+
+function rawRedirect(location: string) {
+  return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+// A middleware redirect can be thrown or returned without calling next()
+function getRawRedirectMiddlewares(location: string): MiddlewareFunction[] {
+  return [
+    async () => {
+      throw rawRedirect(location);
+    },
+    async () => rawRedirect(location),
+  ];
+}
+
 describe("context/middleware", () => {
   // Simple context for just asserting that middlewares execute
   let countContext = createContext(0);
@@ -3071,6 +3101,41 @@ describe("context/middleware", () => {
         expect(response.status).toBe(302);
         expect(response.headers.get("Location")).toBe("/target");
       });
+
+      it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+        "rejects raw redirects to an implicit external location: %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            await expect(
+              handler.query(request, {
+                generateMiddlewareResponse: async (q) =>
+                  respondWithJson(await q(request)),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          }
+        },
+      );
+
+      it.each(ALLOWED_REDIRECT_LOCATIONS)(
+        "allows raw redirects to %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            let response = (await handler.query(request, {
+              generateMiddlewareResponse: async (q) =>
+                respondWithJson(await q(request)),
+            })) as Response;
+            expect(response.headers.get("Location")).toBe(location);
+          }
+        },
+      );
     });
   });
 
@@ -4087,6 +4152,39 @@ describe("context/middleware", () => {
         expect(response.status).toBe(302);
         expect(response.headers.get("Location")).toBe("/target");
       });
+
+      it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+        "rejects raw redirects to an implicit external location: %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            await expect(
+              handler.queryRoute(request, {
+                generateMiddlewareResponse: (q) => q(request),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          }
+        },
+      );
+
+      it.each(ALLOWED_REDIRECT_LOCATIONS)(
+        "allows raw redirects to %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            let response = (await handler.queryRoute(request, {
+              generateMiddlewareResponse: (q) => q(request),
+            })) as Response;
+            expect(response.headers.get("Location")).toBe(location);
+          }
+        },
+      );
     });
   });
 });

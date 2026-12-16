@@ -4700,10 +4700,10 @@ export function createStaticHandler(
         );
 
         invariant(isResponse(response), "Expected a response in query()");
-        return response;
+        return validateRedirectResponse(response, request);
       } catch (e) {
         if (isResponse(e)) {
-          return e;
+          return validateRedirectResponse(e, request);
         }
         throw e;
       }
@@ -4853,7 +4853,7 @@ export function createStaticHandler(
           throw error;
         },
       );
-      return response;
+      return validateRedirectResponse(response, request);
     }
 
     let result = await queryImpl(
@@ -7184,6 +7184,21 @@ async function convertDataStrategyResultToDataResult(
   }
 
   return { type: ResultType.data, data: result };
+}
+
+// Middleware can throw or return a redirect Response without going through a
+// loader or action, so apply the same external navigation check here
+function validateRedirectResponse(response: Response, request: Request) {
+  if (isRedirectResponse(response)) {
+    let location = response.headers.get("Location")!;
+    validateNavigationTarget(
+      location,
+      location,
+      new URL(request.url),
+      "allow-explicit",
+    );
+  }
+  return response;
 }
 
 // Support relative routing in internal redirects
