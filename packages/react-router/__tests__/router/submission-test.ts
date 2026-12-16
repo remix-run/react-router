@@ -1270,6 +1270,7 @@ describe("submissions", () => {
       let body = new FormData();
       body.append("a", "1");
       body.append("b", "2");
+      body.append("attachment", new File(["report contents"], "report.txt"));
       let nav = await t.navigate("/", {
         formMethod: "post",
         formEncType: "text/plain",
@@ -1278,6 +1279,7 @@ describe("submissions", () => {
       expect(t.router.state.navigation.text).toMatchInlineSnapshot(`
       "a=1
       b=2
+      attachment=report.txt
       "
     `);
       expect(t.router.state.navigation.formData).toBeUndefined();
@@ -1302,6 +1304,7 @@ describe("submissions", () => {
       expect(await request.text()).toMatchInlineSnapshot(`
       "a=1
       b=2
+      attachment=report.txt
       "
     `);
     });

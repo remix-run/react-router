@@ -75,7 +75,7 @@ Create change files under the affected package:
 packages/<package>/.changes/<type>.<unique-meaningful-name>.md
 ```
 
-Use `patch`, `minor`, `major`, or `unstable` for `<type>`. For bug fixes and narrow behavior fixes, default to `patch`. Keep the content concise:
+Use `patch`, `minor`, `major`, or `unstable` for `<type>`. For bug fixes and narrow behavior fixes, default to `patch`, unless the fix only affects unstable features (RSC Data or RSC Framework modes, or `unstable_*` APIs), in which case use `unstable`. See the "Change Files" section of `AGENTS.md`. Keep the content concise:
 
 ```markdown
 Brief description of the user-facing change

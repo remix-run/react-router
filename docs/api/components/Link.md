@@ -250,6 +250,11 @@ the masked location without the underlying contextual location.
 This feature relies on `history.state` and is thus only intended for SPA uses
 and SSR renders will not respect the masking.
 
+An absolute URL mask (i.e. `https://example.com/images/1`) is trimmed to its
+path, search and hash, without the `basename` if it already has one. It
+must have the same origin as the app: navigating with a cross-origin mask
+throws an error.
+
 ```tsx
 // routes/gallery.tsx
 export function clientLoader({ request }: Route.LoaderArgs) {

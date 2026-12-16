@@ -16,7 +16,7 @@ import type {
   RouteModules,
 } from "./routeModules";
 import { loadRouteModule } from "./routeModules";
-import type { FutureConfig } from "./entry";
+import type { AssetsManifest, FutureConfig } from "./entry";
 import { prefetchRouteCss, prefetchStyleLinks } from "./links";
 import { RemixRootDefaultErrorBoundary } from "./errorBoundaries";
 import { RemixRootDefaultHydrateFallback } from "./fallback";
@@ -181,6 +181,7 @@ export function createClientRoutesWithHMRRevalidationOptOut(
   initialState: HydrationState,
   ssr: boolean,
   isSpaMode: boolean,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ) {
   return createClientRoutes(
     manifest,
@@ -191,6 +192,8 @@ export function createClientRoutesWithHMRRevalidationOptOut(
     "",
     groupRoutesByParentId(manifest),
     needsRevalidation,
+    undefined,
+    assets,
   );
 }
 
@@ -236,6 +239,7 @@ export function createClientRoutes(
   > = groupRoutesByParentId(manifest),
   needsRevalidation?: Set<string>,
   isApiOnly: boolean = false,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ): DataRouteObject[] {
   return (routesByParentId[parentId] || []).map((route) => {
     let routeModule = routeModulesCache[route.id];
@@ -293,7 +297,7 @@ export function createClientRoutes(
       // prefetching style links via loadRouteModuleWithBlockingLinks.
       let cachedModule = routeModulesCache[route.id];
       let linkPrefetchPromise = cachedModule
-        ? prefetchStyleLinks(route, cachedModule)
+        ? prefetchStyleLinks(route, cachedModule, assets?.crossOrigin)
         : Promise.resolve();
       try {
         return handler();
@@ -332,11 +336,6 @@ export function createClientRoutes(
       let initialData = hasInitialData
         ? initialState?.loaderData?.[route.id]
         : undefined;
-      let hasInitialError =
-        initialState && initialState.errors && route.id in initialState.errors;
-      let initialError = hasInitialError
-        ? initialState?.errors?.[route.id]
-        : undefined;
       let isHydrationRequest =
         needsRevalidation == null &&
         (routeModule.clientLoader?.hydrate === true || !route.hasLoader);
@@ -369,14 +368,11 @@ export function createClientRoutes(
             async serverLoader() {
               preventInvalidServerHandlerCall("loader", route);
 
-              // On the first call, resolve with the server result
-              if (_isHydrationRequest) {
-                if (hasInitialData) {
-                  return initialData;
-                }
-                if (hasInitialError) {
-                  throw initialError;
-                }
+              // On the first call, resolve with the server data.  A route that
+              // errored on the server doesn't load on hydration, so it calls the
+              // server instead of replaying the initial error on a later load
+              if (_isHydrationRequest && hasInitialData) {
+                return initialData;
               }
 
               // Call the server loader for client-side navigations
@@ -466,6 +462,7 @@ export function createClientRoutes(
           let routeModulePromise = loadRouteModuleWithBlockingLinks(
             route,
             routeModulesCache,
+            assets,
           );
           prefetchRouteModuleChunks(route);
           return await routeModulePromise;
@@ -559,6 +556,7 @@ export function createClientRoutes(
       routesByParentId,
       needsRevalidation,
       isApiOnly,
+      assets,
     );
     if (children.length > 0) dataRoute.children = children;
     return dataRoute;
@@ -635,16 +633,17 @@ function wrapShouldRevalidateForHdr(
 async function loadRouteModuleWithBlockingLinks(
   route: EntryRoute,
   routeModules: RouteModules,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ) {
   // Ensure the route module and its static CSS links are loaded in parallel as
   // soon as possible before blocking on the route module
   let routeModulePromise = loadRouteModule(route, routeModules);
-  let prefetchRouteCssPromise = prefetchRouteCss(route);
+  let prefetchRouteCssPromise = prefetchRouteCss(route, assets?.crossOrigin);
 
   let routeModule = await routeModulePromise;
   await Promise.all([
     prefetchRouteCssPromise,
-    prefetchStyleLinks(route, routeModule),
+    prefetchStyleLinks(route, routeModule, assets?.crossOrigin),
   ]);
 
   // Include all `browserSafeRouteExports` fields, except `HydrateFallback`

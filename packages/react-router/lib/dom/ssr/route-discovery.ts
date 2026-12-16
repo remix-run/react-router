@@ -180,6 +180,10 @@ export class RouteDiscoveryRuntime {
         this.nextPaths.clear();
         this.update("complete");
       } catch (error) {
+        // A fallback response may have completed discovery while this load was
+        // in flight; every route is installed, so a failed asset load is not an
+        // error and must not reopen discovery
+        if (this.isComplete()) return;
         this.fullLoadErrorListeners.forEach((listener) => listener(error));
         this.update("partial");
         throw error;
@@ -402,6 +406,14 @@ export class RouteDiscoveryRuntime {
           patch,
           context.unstable_apiOnly === true,
         );
+        // The server sends every route when a batch is too expensive to match
+        // (see the fallback in `handleManifestRequest`), so discovery is complete
+        if (
+          response.headers.get("X-React-Router-Route-Discovery") === "initial"
+        ) {
+          this.nextPaths.clear();
+          this.update("complete");
+        }
         batch.forEach((path) => {
           if (this.discoveredPaths.size >= 1000)
             this.discoveredPaths.delete(
@@ -679,6 +691,7 @@ function applyManifestPatches(
         undefined,
         undefined,
         isApiOnly,
+        manifest,
       ),
     ),
   );

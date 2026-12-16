@@ -1378,7 +1378,8 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         let mode = _viteConfigEnv.mode;
 
-        if (viteCommand === "serve") {
+        let isDevServer = viteCommand === "serve" && !viteIsPreview;
+        if (isDevServer) {
           typegenWatcherPromise = Typegen.watch(rootDirectory, {
             mode,
             rsc: false,
@@ -1817,6 +1818,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
                   nodeRes,
                 ) => {
                   let req = await fromNodeRequest(nodeReq, nodeRes);
+                  if (!req) return;
                   let res = await handler(
                     req,
                     await reactRouterDevLoadContext(req),
@@ -1991,6 +1993,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
               }
               let handler = await getHandler();
               let request = await fromNodeRequest(req, res);
+              if (!request) return;
               let response = await handler(
                 request,
                 await reactRouterDevLoadContext(request),

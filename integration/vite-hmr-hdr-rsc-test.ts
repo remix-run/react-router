@@ -76,9 +76,19 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     });
     await expect(page.locator("[data-context]")).toHaveText("a: middleware: 0");
 
+    // Under load, the HMR update can take longer than the assertion timeout to
+    // reach the browser, so wait for Vite to apply it before asserting
+    let hmrUpdated = page.waitForEvent("console", (message) =>
+      message
+        .text()
+        .endsWith(
+          "hot updated: /app/routes/parent.tsx?client-route-module=shared",
+        ),
+    );
     await edit("app/routes/parent.tsx", (contents) =>
       contents.replace("Parent: 0", "Parent: 1"),
     );
+    await hmrUpdated;
     await expect(page.getByRole("heading")).toHaveText("Parent: 1");
     expect(documentRequests).toHaveLength(1);
     await page.getByRole("link", { name: "B", exact: true }).click();
@@ -409,47 +419,6 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     await expect(input).toHaveValue("stateful");
     expect(page.errors).toEqual([]);
 
-    // everything everywhere all at once
-    await Promise.all([
-      edit("app/routes/hmr/route.tsx", (contents) =>
-        contents
-          .replace("HMR updated: 2", "HMR updated: 3")
-          .replace("HDR updated: ", "HDR updated: route & "),
-      ),
-      edit("app/imported-server-component.tsx", (contents) =>
-        contents.replace(
-          "Imported Server Component HMR: 1",
-          "Imported Server Component HMR: 2",
-        ),
-      ),
-      edit("app/imported-client-component.tsx", (contents) =>
-        contents.replace(
-          "Imported Client Component HMR: 2",
-          "Imported Client Component HMR: 3",
-        ),
-      ),
-      edit("app/direct-hdr-dep.ts", (contents) =>
-        contents.replace("direct 1 &", "direct 2 &"),
-      ),
-      edit("app/indirect-hdr-dep.ts", (contents) =>
-        contents.replace("indirect 1", "indirect 2"),
-      ),
-    ]);
-    await page.waitForLoadState("networkidle");
-    await expect(hmrStatus).toHaveText("HMR updated: 3");
-    await expect(serverComponent).toHaveText(
-      "Imported Server Component HMR: 2",
-    );
-    await expect(clientComponent).toHaveText(
-      "Imported Client Component HMR: 3",
-    );
-    await expect(clientButton).toBeVisible();
-    await expect(hdrStatus).toHaveText(
-      "HDR updated: route & direct 2 & indirect 2",
-    );
-    await expect(input).toHaveValue("stateful");
-    expect(page.errors).toEqual([]);
-
     // switch from server-first to client route
     const waitPromise = page.waitForLoadState("load");
     await edit("app/routes/hmr/route.tsx", (contents) =>
@@ -458,7 +427,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
           "export function ServerComponent",
           "export default function ClientComponent",
         )
-        .replace("HMR updated: 3", "Client Route HMR: 0"),
+        .replace("HMR updated: 2", "Client Route HMR: 0"),
     );
     await waitPromise;
     // await page.waitForLoadState("networkidle");
@@ -466,5 +435,323 @@ test.describe("Vite HMR & HDR (RSC)", () => {
       "Mounted: yes",
     );
     await expect(hmrStatus).toHaveText("Client Route HMR: 0");
+  });
+
+  // Edits that land in the same tick produce a burst of `rsc:update` events, each
+  // of which revalidates the router. The sequential steps in "vite dev" can't
+  // cover that, and a dependency edited together with its importer (the HDR
+  // chain below) has to end up with every module on the latest value.
+  test("applies edits that land at the same time", async ({ page, dev }) => {
+    let files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/indirect-hdr-dep.ts": `export const indirect = "indirect 0"`,
+      "app/direct-hdr-dep.ts": `
+        import { indirect } from "./indirect-hdr-dep"
+        export const direct = "direct 0 & " + indirect
+      `,
+      "app/imported-server-component.tsx": `
+        export function ImportedServerComponent() {
+          return <p data-imported-server-component>Imported Server Component HMR: 0</p>;
+        }
+      `,
+      "app/imported-client-component.tsx": `
+        "use client";
+
+        import { useState } from "react";
+
+        export function ImportedClientComponent() {
+          const [count, setCount] = useState(0);
+          return (
+            <div>
+              <p data-imported-client-component>Imported Client Component HMR: 0</p>
+              <button data-imported-client-component-button onClick={() => setCount(count + 1)}>
+                Count: {count}
+              </button>
+            </div>
+          );
+        }
+      `,
+      "app/routes/hmr/route.tsx": `
+        import { direct } from "../../direct-hdr-dep";
+        import { ImportedServerComponent } from "../../imported-server-component";
+        import { ImportedClientComponent } from "../../imported-client-component";
+
+        export const loader = () => ({ message: "HDR updated: " + direct });
+
+        export function ServerComponent({ loaderData }: { loaderData: { message: string } }) {
+          return (
+            <div id="index">
+              <input />
+              <p data-hmr>HMR updated: 0</p>
+              <p data-hdr>{loaderData.message}</p>
+              <ImportedServerComponent />
+              <ImportedClientComponent />
+            </div>
+          );
+        }
+      `,
+    });
+    let { cwd, port } = await dev(files, templateName);
+    let edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/hmr`, {
+      waitUntil: "networkidle",
+    });
+    let hmrStatus = page.locator("#index [data-hmr]");
+    let hdrStatus = page.locator("#index [data-hdr]");
+    let serverComponent = page.locator(
+      "#index [data-imported-server-component]",
+    );
+    let clientComponent = page.locator(
+      "#index [data-imported-client-component]",
+    );
+    let clientButton = page.locator(
+      "#index [data-imported-client-component-button]",
+    );
+    let input = page.locator("#index input");
+
+    // setup: initial render, hydration, and browser state
+    await expect(hdrStatus).toHaveText("HDR updated: direct 0 & indirect 0");
+    await clientButton.click();
+    await expect(clientButton).toHaveText("Count: 1");
+    await input.fill("stateful");
+    expect(page.errors).toEqual([]);
+
+    // route HMR + server component HMR + client component HMR + HDR for a
+    // direct and an indirect dependency, all at once
+    await Promise.all([
+      edit("app/routes/hmr/route.tsx", (contents) =>
+        contents
+          .replace("HMR updated: 0", "HMR updated: 1")
+          .replace("HDR updated: ", "HDR updated: route & "),
+      ),
+      edit("app/imported-server-component.tsx", (contents) =>
+        contents.replace(
+          "Imported Server Component HMR: 0",
+          "Imported Server Component HMR: 1",
+        ),
+      ),
+      edit("app/imported-client-component.tsx", (contents) =>
+        contents.replace(
+          "Imported Client Component HMR: 0",
+          "Imported Client Component HMR: 1",
+        ),
+      ),
+      edit("app/direct-hdr-dep.ts", (contents) =>
+        contents.replace("direct 0 &", "direct 1 &"),
+      ),
+      edit("app/indirect-hdr-dep.ts", (contents) =>
+        contents.replace("indirect 0", "indirect 1"),
+      ),
+    ]);
+    await page.waitForLoadState("networkidle");
+    await expect(hmrStatus).toHaveText("HMR updated: 1");
+    await expect(serverComponent).toHaveText(
+      "Imported Server Component HMR: 1",
+    );
+    await expect(clientComponent).toHaveText(
+      "Imported Client Component HMR: 1",
+    );
+    await expect(clientButton).toBeVisible();
+    await expect(hdrStatus).toHaveText(
+      "HDR updated: route & direct 1 & indirect 1",
+    );
+    await expect(input).toHaveValue("stateful");
+    expect(page.errors).toEqual([]);
+  });
+
+  test("reloads when a route adds a client export", async ({ page, dev }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index } from "@react-router/dev/routes";
+
+        export default [index("./routes/index.tsx")];
+      `,
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+
+        export default function Index({ loaderData }) {
+          return (
+            <>
+              <p data-loader>{loaderData ?? "none"}</p>
+              <Link to="?again">Again</Link>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const loaderData = page.locator("[data-loader]");
+    await expect(loaderData).toHaveText("none");
+
+    // The `clientLoader` chunk was never loaded, so it can't be hot updated
+    const reloaded = page.waitForEvent("load");
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace(
+        "export default",
+        `export function clientLoader() {
+          return "clientLoader";
+        }
+
+        export default`,
+      ),
+    );
+    await reloaded;
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("link", { name: "Again" }).click();
+    await expect(loaderData).toHaveText("clientLoader");
+    expect(documentRequests).toHaveLength(2);
+    expect(page.errors).toEqual([]);
+  });
+
+  test("keeps routes discovered between HMR updates", async ({ page, dev }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index, route } from "@react-router/dev/routes";
+
+        export default [
+          index("./routes/index.tsx"),
+          route("other", "./routes/other.tsx"),
+        ];
+      `,
+      "app/routes/index.tsx": `
+        import { Link } from "react-router";
+
+        export default function Index() {
+          return <h1>Index: 0</h1>;
+        }
+      `,
+      "app/routes/other.tsx": `
+        export default function Other() {
+          return <h1>Other</h1>;
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/`, {
+      waitUntil: "networkidle",
+    });
+    const heading = page.getByRole("heading");
+
+    // Fast Refresh renders the link, which discovers the route
+    const discovered = page.waitForResponse((response) =>
+      response.url().includes("/other.manifest"),
+    );
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace(
+        "<h1>Index: 0</h1>",
+        `<><h1>Index: 1</h1><Link to="/other">Other</Link></>`,
+      ),
+    );
+    await expect(heading).toHaveText("Index: 1");
+    await discovered;
+    await page.waitForFunction(
+      () => "routes/other" in (window as any).__reactRouterDataRouter.manifest,
+    );
+
+    await edit("app/routes/index.tsx", (contents) =>
+      contents.replace("Index: 1", "Index: 2"),
+    );
+    await expect(heading).toHaveText("Index: 2");
+    await page.getByRole("link", { name: "Other" }).click();
+    await expect(heading).toHaveText("Other");
+    expect(page.errors).toEqual([]);
+  });
+
+  test("Fast Refreshes a route component without a loader", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { index, layout, route } from "@react-router/dev/routes";
+
+        export default [
+          layout("./routes/layout.tsx", [
+            route("apps", "./routes/apps/layout.tsx", [
+              index("./routes/apps/index.tsx"),
+            ]),
+          ]),
+        ];
+      `,
+      "app/routes/layout.tsx": `
+        import { Outlet } from "react-router";
+
+        export function loader() {
+          return { ready: true };
+        }
+
+        export default function Layout() {
+          return <main><h1>Apps</h1><Outlet /></main>;
+        }
+      `,
+      "app/routes/apps/layout.tsx": `
+        import { Outlet } from "react-router";
+
+        export default function AppsLayout() {
+          return <Outlet />;
+        }
+      `,
+      "app/routes/apps/index.tsx": `
+        import { useState } from "react";
+
+        export default function AppsIndex() {
+          const [count, setCount] = useState(0);
+          return (
+            <>
+              <h2 data-hmr>Index: before</h2>
+              <button onClick={() => setCount(count + 1)}>Count: {count}</button>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+
+    await page.goto(`http://localhost:${port}/apps`, {
+      waitUntil: "networkidle",
+    });
+    const message = page.locator("[data-hmr]");
+    await expect(message).toHaveText("Index: before");
+    const button = page.getByRole("button");
+    await button.click();
+    await expect(button).toHaveText("Count: 1");
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.resourceType() === "document" ||
+        new URL(request.url()).pathname.endsWith(".rsc")
+      ) {
+        requests.push(request.url());
+      }
+    });
+
+    await edit("app/routes/apps/index.tsx", (contents) =>
+      contents.replace("Index: before", "Index: after"),
+    );
+
+    // A reload or revalidation would start in the same HMR update, before Fast
+    // Refresh renders the change
+    await expect(message).toHaveText("Index: after");
+    await expect(button).toHaveText("Count: 1");
+    expect(requests).toEqual([]);
+    expect(page.errors).toEqual([]);
   });
 });

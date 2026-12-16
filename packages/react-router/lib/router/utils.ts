@@ -1244,10 +1244,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     };
 
     if (meta.relativePath.startsWith("/")) {
-      if (
-        !meta.relativePath.startsWith(parentPath) &&
-        hasParentOptionalSegments
-      ) {
+      let isValid = isAbsoluteChildPath(meta.relativePath, parentPath);
+      if (!isValid && hasParentOptionalSegments) {
         // If we're inside of a parent route that has optional segments, we don't
         // want to throw a hard error here because due to the route exploding
         // approach, some of the routes won't match by design and we can just
@@ -1256,7 +1254,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         return;
       }
       invariant(
-        meta.relativePath.startsWith(parentPath),
+        isValid,
         `Absolute route path "${meta.relativePath}" nested under path ` +
           `"${parentPath}" is not valid. An absolute child route path ` +
           `must start with the combined path of all its parent routes.`,
@@ -1313,17 +1311,41 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   };
 
   routes.forEach((route, index) => {
+    assertOptionalSegmentLimit(route, parentsMeta);
+
     // coarse-grain check for optional params
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
     } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, true, exploded);
+      let paths = explodeOptionalSegments(route.path);
+      // Invalid absolute variants are discarded. When the parent routes have no
+      // optional segments and no variant fits the parent path, the first one
+      // throws instead.
+      let discardInvalid =
+        _hasParentOptionalSegments ||
+        !route.path.startsWith("/") ||
+        paths.some((path) => isAbsoluteChildPath(path, parentPath));
+      for (let exploded of paths) {
+        flattenRoute(route, index, discardInvalid, exploded);
       }
     }
   });
 
   return branches;
+}
+
+// An absolute child path must start with its parent path at a segment
+// boundary, so `/users` is not a child of `/user`. `/files*` is the legacy
+// form of `/files/*`.
+function isAbsoluteChildPath(path: string, parentPath: string) {
+  let rest = path.slice(parentPath.length);
+  return (
+    path.startsWith(parentPath) &&
+    (parentPath.endsWith("/") ||
+      rest === "" ||
+      rest === "*" ||
+      rest.startsWith("/"))
+  );
 }
 
 /*
@@ -1705,6 +1727,27 @@ export type Mutable<T> = {
 
 const MAX_OPTIONAL_PATH_SEGMENTS = 12;
 
+// Each optional segment doubles the branches generated for a route, and child
+// routes are expanded once per variant of their parents, so the limit counts
+// the optional segments of a route path together with those of its parents.
+export function assertOptionalSegmentLimit<
+  RouteObjectType extends RouteObject = RouteObject,
+>(route: RouteObjectType, parentsMeta: RouteMeta<RouteObjectType>[]): void {
+  let optionalSegments = countOptionalSegments(route.path);
+  for (let meta of parentsMeta) {
+    optionalSegments += countOptionalSegments(meta.route.path);
+  }
+  invariant(
+    optionalSegments <= MAX_OPTIONAL_PATH_SEGMENTS,
+    `Route path ${JSON.stringify(route.path)} exceeds the limit of ` +
+      `${MAX_OPTIONAL_PATH_SEGMENTS} optional segments, counting its parent routes.`,
+  );
+}
+
+function countOptionalSegments(path: string | undefined): number {
+  return path ? path.split("?").length - 1 : 0;
+}
+
 /**
  * Performs pattern matching on a URL pathname and returns information about
  * the match.
@@ -1730,17 +1773,10 @@ export function matchPath<Path extends string>(
   }
 
   let { path } = pattern;
-  let optionalSegments = 0;
-  for (
-    let index = path.indexOf("?");
-    index !== -1;
-    index = path.indexOf("?", index + 1)
-  ) {
-    if (++optionalSegments > MAX_OPTIONAL_PATH_SEGMENTS) {
-      throw new Error(
-        `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
-      );
-    }
+  if (countOptionalSegments(path) > MAX_OPTIONAL_PATH_SEGMENTS) {
+    throw new Error(
+      `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
+    );
   }
 
   let [matcher, compiledParams] = compilePath(
@@ -1925,6 +1961,48 @@ export function prependBasename({
 }
 
 export const isAbsoluteUrl = (url: string) => ABSOLUTE_URL_REGEX.test(url);
+
+// Resolve a mask the way `<Link mask>` renders its href and `navigate()` writes
+// it to history, so both produce the same URL.  A relative mask pathname
+// resolves from the root; only a mask without a pathname (search or hash only)
+// keeps the current mask's pathname (without the basename).  The current mask's
+// search and hash are never inherited.  The basename is then prepended.
+export function resolveMask(
+  mask: To,
+  currentMaskPathname: string | undefined,
+  basename: string,
+): Path {
+  let path = resolveTo(
+    trimAbsoluteMask(mask, basename) ?? mask,
+    [],
+    currentMaskPathname ?? "/",
+    true,
+  );
+  if (basename !== "/") {
+    path.pathname = prependBasename({ basename, pathname: path.pathname });
+  }
+  return path;
+}
+
+// Trim an explicit http(s) mask URL to its path, search and hash so it resolves
+// like a path mask, stripping the basename when it already has it so it isn't
+// prepended twice.  Anything else returns `null` and resolves as a path.
+function trimAbsoluteMask(mask: To, basename: string): Path | null {
+  if (typeof mask !== "string" || !/^https?:\/\//i.test(mask)) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(mask);
+  } catch {
+    return null;
+  }
+  return {
+    pathname: stripBasename(url.pathname, basename) ?? url.pathname,
+    search: url.search,
+    hash: url.hash,
+  };
+}
 
 /**
  * Returns a resolved {@link Path} object relative to the given pathname.

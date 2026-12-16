@@ -550,7 +550,7 @@ test.describe("Client Data", () => {
                     `,
 
                     ...getFiles(
-                      "client-loader-critical.server-loader-errors-are-re-thrown-from-serverloader",
+                      "client-loader-critical.server-loader-errors-stay-rendered-through-hydration",
                       {
                         parentClientLoader: false,
                         parentClientLoaderHydrate: false,
@@ -558,7 +558,7 @@ test.describe("Client Data", () => {
                         childClientLoaderHydrate: false,
                       },
                     ),
-                    "app/routes/client-loader-critical.server-loader-errors-are-re-thrown-from-serverloader.parent.child.tsx": js`
+                    "app/routes/client-loader-critical.server-loader-errors-stay-rendered-through-hydration.parent.child.tsx": js`
                       import { useRouteError } from "react-router";
 
                       export function loader() {
@@ -577,6 +577,39 @@ test.describe("Client Data", () => {
                       export function ErrorBoundary() {
                         let error = useRouteError();
                         return <p id="child-error">{error.message}</p>;
+                      }
+                    `,
+
+                    "app/routes/client-loader-critical.server-loader-errors-are-not-replayed.$id.tsx": js`
+                      import { Link, useLoaderData, useRouteError } from "react-router";
+
+                      export function loader({ params }) {
+                        if (params.id === "1") {
+                          throw new Error("Broken 1!");
+                        }
+                        return { message: "Item " + params.id };
+                      }
+
+                      export async function clientLoader({ serverLoader }) {
+                        return await serverLoader();
+                      }
+                      clientLoader.hydrate = true;
+
+                      export default function Item() {
+                        let data = useLoaderData();
+                        return <h1 id="item">{data.message}</h1>;
+                      }
+
+                      export function ErrorBoundary() {
+                        let error = useRouteError();
+                        return (
+                          <>
+                            <p id="item-error">{error.message}</p>
+                            <Link to="/client-loader-critical/server-loader-errors-are-not-replayed/2">
+                              Item 2
+                            </Link>
+                          </>
+                        );
                       }
                     `,
 
@@ -1277,7 +1310,7 @@ test.describe("Client Data", () => {
               );
             });
 
-            test("server loader errors are re-thrown from serverLoader()", async ({
+            test("server loader errors stay rendered through hydration", async ({
               page,
             }) => {
               let _consoleError = console.error;
@@ -1285,7 +1318,7 @@ test.describe("Client Data", () => {
               let app = new PlaywrightFixture(appFixture, page);
 
               await app.goto(
-                "/client-loader-critical/server-loader-errors-are-re-thrown-from-serverloader/parent/child",
+                "/client-loader-critical/server-loader-errors-stay-rendered-through-hydration/parent/child",
               );
               let html = await app.getHtml("main");
               expect(html).toMatch("Broken!");
@@ -1294,6 +1327,26 @@ test.describe("Client Data", () => {
               html = await app.getHtml("main");
               expect(html).toMatch("Broken!");
               expect(html).not.toMatch("Should not see me");
+              console.error = _consoleError;
+            });
+
+            test("server loader errors are not replayed from a later serverLoader() call", async ({
+              page,
+            }) => {
+              let _consoleError = console.error;
+              console.error = () => {};
+              let app = new PlaywrightFixture(appFixture, page);
+
+              await app.goto(
+                "/client-loader-critical/server-loader-errors-are-not-replayed/1",
+                true,
+              );
+              await page.waitForSelector("#item-error");
+              await app.clickLink(
+                "/client-loader-critical/server-loader-errors-are-not-replayed/2",
+              );
+              await page.waitForSelector("#item");
+              expect(await app.getHtml("#item")).toMatch("Item 2");
               console.error = _consoleError;
             });
 

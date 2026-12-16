@@ -394,7 +394,7 @@ export function configRoutesToRouteManifest(
   return routeManifest;
 }
 
-function createRouteId(file: string) {
+export function createRouteId(file: string) {
   return Path.normalize(stripFileExtension(file));
 }
 

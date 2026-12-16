@@ -9,10 +9,12 @@ export {
   Router,
   RouterProvider,
   Routes,
+} from "./lib/components";
+export {
   WithComponentProps as UNSAFE_WithComponentProps,
   WithErrorBoundaryProps as UNSAFE_WithErrorBoundaryProps,
   WithHydrateFallbackProps as UNSAFE_WithHydrateFallbackProps,
-} from "./lib/components";
+} from "./lib/rsc/with-props";
 export {
   BrowserRouter,
   HashRouter,

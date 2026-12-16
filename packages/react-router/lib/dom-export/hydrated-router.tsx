@@ -141,6 +141,7 @@ function createHydratedRouter({
     undefined,
     undefined,
     isApiOnly,
+    ssrInfo.manifest,
   );
 
   let hydrationData: HydrationState | undefined = undefined;
@@ -240,10 +241,26 @@ function createHydratedRouter({
     router.initialize();
   }
 
+  // Forward the arguments from the HMR runtime positionally (don't spread them)
+  // so the manifest always lands in the final parameter regardless of how many
+  // arguments the runtime passes
+  let createRoutesForHMR = (
+    ...args: Parameters<typeof createClientRoutesWithHMRRevalidationOptOut>
+  ) =>
+    createClientRoutesWithHMRRevalidationOptOut(
+      args[0],
+      args[1],
+      args[2],
+      args[3],
+      args[4],
+      args[5],
+      localSsrInfo.manifest,
+    );
+
   // @ts-ignore
   router.createRoutesForHMR =
     /* spacer so ts-ignore does not affect the right hand of the assignment */
-    createClientRoutesWithHMRRevalidationOptOut;
+    createRoutesForHMR;
   window.__reactRouterDataRouter = router;
 
   return router;
