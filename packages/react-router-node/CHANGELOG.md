@@ -1,5 +1,13 @@
 # `@react-router/node`
 
+## v7.18.8
+
+### Patch Changes
+
+- Inline `node-fetch-server` and remove the `@mjackson/node-fetch-server` dependency ([#15922](https://github.com/remix-run/react-router/pull/15922))
+- Updated dependencies:
+  - [`react-router@7.18.8`](https://github.com/remix-run/react-router/releases/tag/react-router@7.18.8)
+
 ## v7.18.7
 
 ### Patch Changes

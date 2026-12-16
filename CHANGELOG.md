@@ -13,6 +13,7 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   <summary>Table of Contents</summary>
 
 - [React Router Releases](#react-router-releases)
+  - [v7.18.8](#v7188)
   - [v7.18.7](#v7187)
   - [v7.18.6](#v7186)
   - [v7.18.5](#v7185)
@@ -185,6 +186,47 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   - [v6.0.0](#v600)
 
 </details>
+
+## v7.18.8
+
+Date: 2026-12-16
+
+### Patch Changes
+
+- `react-router` - Align lazy route discovery manifest responses with document route discovery behavior ([#15938](https://github.com/remix-run/react-router/pull/15938))
+
+- `react-router` - Align optional segments in route definitions with the existing optional segment limit in `matchPath` ([#15941](https://github.com/remix-run/react-router/pull/15941))
+
+- `react-router` - Reject redirect and navigation targets that begin with three or more slashes, or with a backslash after the first two slashes ([#15933](https://github.com/remix-run/react-router/pull/15933))
+
+  - Protocol-relative destinations must be exactly `//` followed by a host, as before. `//example.com/path` still works when passed explicitly
+  - Scheme-prefixed destinations with extra slashes, such as `https:///example.com/path`, are rejected as external navigations
+
+- `@react-router/architect` - Align request handling with `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+
+- `@react-router/architect` - Improve handling of invalid sessions in Architect table session storage ([#15942](https://github.com/remix-run/react-router/pull/15942))
+
+- `@react-router/dev` - Remove the `@remix-run/node-fetch-server` dependency in favor of the copy inlined in `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+
+- `@react-router/express` - Align `X-Forwarded-Proto` handling with the dev server ([#15935](https://github.com/remix-run/react-router/pull/15935))
+
+  - With `trust proxy` enabled, only `http` or `https` is used for `request.url`. Other values fall back to the connection's protocol
+
+- `@react-router/express` - Align request handling with `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+
+- `@react-router/node` - Inline `node-fetch-server` and remove the `@mjackson/node-fetch-server` dependency ([#15922](https://github.com/remix-run/react-router/pull/15922))
+
+- `@react-router/serve` - Remove the `@mjackson/node-fetch-server` dependency in favor of the copy inlined in `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+
+### Unstable Changes
+
+⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- `react-router` - Align RSC manifest responses with document route discovery behavior ([#15938](https://github.com/remix-run/react-router/pull/15938))
+
+  - Include top-level routes when sending all route patches, so RSC Data Mode apps with multiple top-level routes receive every route
+
+**Full Changelog**: [`v7.18.7...v7.18.8`](https://github.com/remix-run/react-router/compare/react-router@7.18.7...react-router@7.18.8)
 
 ## v7.18.7
 

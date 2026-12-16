@@ -1,5 +1,12 @@
 # `@react-router/cloudflare`
 
+## v7.18.8
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`react-router@7.18.8`](https://github.com/remix-run/react-router/releases/tag/react-router@7.18.8)
+
 ## v7.18.7
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # `@react-router/architect`
 
+## v7.18.8
+
+### Patch Changes
+
+- Align request handling with `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+- Improve handling of invalid sessions in Architect table session storage ([#15942](https://github.com/remix-run/react-router/pull/15942))
+- Updated dependencies:
+  - [`react-router@7.18.8`](https://github.com/remix-run/react-router/releases/tag/react-router@7.18.8)
+  - [`@react-router/node@7.18.8`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@7.18.8)
+
 ## v7.18.7
 
 ### Patch Changes
