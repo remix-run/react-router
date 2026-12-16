@@ -31,7 +31,6 @@ env:
   CI: true
   # Disable build caching for now: we've seen cache hits with missing build outputs.
   WIREIT_CACHE: none
-  NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
 jobs:
   integration:
@@ -113,14 +112,20 @@ jobs:
 
       - name: Build packages
         if: inputs.shards > 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: pnpm build
 
       - name: Run Integration Tests ${{ inputs.browser }} (shard ${{ matrix.shard }}/${{ inputs.shards }})
         if: inputs.shards > 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: "node integration/helpers/shard.mjs --shard=${{ matrix.shard }}/${{ inputs.shards }} --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}
 
       - name: Run Integration Tests ${{ inputs.browser }}
         if: inputs.shards == 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: "pnpm test:integration --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}
