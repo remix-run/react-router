@@ -7194,8 +7194,9 @@ async function convertDataStrategyResultToDataResult(
   return { type: ResultType.data, data: result };
 }
 
-// Throws if a redirect Response returned or thrown by `run` leaves the origin
-// without an explicit external location. A thrown Response stays thrown.
+// Throws if a redirect Response returned or thrown by `run` has a location
+// that is external without being explicit, such as `///host` or `/\host`,
+// even when it names the request's own host. A thrown Response stays thrown.
 async function withRedirectCheck<T>(
   request: Request,
   run: () => Promise<T>,

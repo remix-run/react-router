@@ -3141,6 +3141,14 @@ describe("context/middleware", () => {
               respondWithJson(await q(request)),
           }),
         ).rejects.toThrow("External navigation is not allowed");
+
+        // A raw redirect from a loader gets the same check
+        let loaderHandler = createStaticHandler([
+          { path: "/parent", loader: () => rawRedirect("///localhost/path") },
+        ]);
+        await expect(
+          loaderHandler.query(new Request("http://localhost/parent")),
+        ).rejects.toThrow("External navigation is not allowed");
       });
 
       it.each(ALLOWED_REDIRECT_LOCATIONS)(
