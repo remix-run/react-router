@@ -596,8 +596,8 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
     });
   }
 
-  describe("a redirect the renderer throws", () => {
-    function throwRedirect(location: string) {
+  describe("a Response the renderer throws", () => {
+    function throwResponse(response: Response) {
       return routeRSCServerRequest({
         request: new Request(documentUrl),
         serverResponse: new Response(createRSCStream().stream),
@@ -606,24 +606,44 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
           return { type: "render" } as never;
         },
         async renderHTML() {
-          throw new Response(null, {
-            status: 302,
-            headers: { Location: location },
-          });
+          throw response;
         },
       });
     }
 
-    it("is returned with the location as given", async () => {
-      let response = await throwRedirect("'//other.example/x");
+    it("is returned as given for a redirect to an allowed location", async () => {
+      let response = await throwResponse(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "'//other.example/x" },
+        }),
+      );
       expect(response.status).toBe(302);
       expect(response.headers.get("Location")).toBe("'//other.example/x");
     });
 
-    it("is rejected for an implicit external location", async () => {
-      await expect(throwRedirect("///other.example/path")).rejects.toThrow(
-        "External navigation is not allowed",
-      );
+    it("is returned as given when it is not a redirect", async () => {
+      let thrown = new Response("Not Found", { status: 404 });
+      await expect(throwResponse(thrown)).resolves.toBe(thrown);
+    });
+
+    it("is rejected, with its body cancelled, for an implicit external location", async () => {
+      let onCancel = jest.fn();
+      let body = new ReadableStream<Uint8Array>({
+        cancel() {
+          onCancel();
+        },
+      });
+      await expect(
+        throwResponse(
+          new Response(body, {
+            status: 302,
+            headers: { Location: "///other.example/path" },
+          }),
+        ),
+      ).rejects.toThrow("External navigation is not allowed");
+      await tick();
+      expect(onCancel).toHaveBeenCalled();
     });
   });
 

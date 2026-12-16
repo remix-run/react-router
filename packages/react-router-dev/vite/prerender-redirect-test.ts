@@ -47,8 +47,9 @@ describe("prerender redirect HTML", () => {
 
   // The meta refresh must resolve where a Location header would: a leading
   // quote is kept with a `./` prefix so the refresh steps don't strip it, and a
-  // leading control character is dropped as the URL parser drops it
-  // The anchor is read as a URL, so it keeps the location as given
+  // leading control character is dropped as the URL parser drops it.
+  //
+  // The anchor is read as a URL, so it keeps the location as given.
   test.each([
     [
       "'//other.example/target",
