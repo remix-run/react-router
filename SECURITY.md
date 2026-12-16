@@ -31,7 +31,7 @@ Examples of issues that are generally in scope include:
 
 - Bypasses of route middleware, so that a loader or action runs without the middleware that guards it
 - Cross-site scripting through markup or script content that React Router generates
-- Requests that make the server adapters build a `Request` whose URL differs from the one the server received
+- Requests that make the server adapters build a `Request` whose origin or intended URL differs from the one the server received
 - Access to server-only code or data from the client
 - Denial of service where a small request causes a disproportionate amount of work
 - Exposure of server error details that React Router documents as sanitized in production
