@@ -1,5 +1,14 @@
 # `@react-router/node`
 
+## v8.5.5
+
+### Patch Changes
+
+- Replace invalid file-session IDs with fresh sessions so subsequent commits persist their data, and reject non-string IDs before filesystem access ([#15793](https://github.com/remix-run/react-router/pull/15793))
+- Bump `@remix-run/node-fetch-server` dependency ([#15920](https://github.com/remix-run/react-router/pull/15920))
+- Updated dependencies:
+  - [`react-router@8.5.5`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.5)
+
 ## v8.5.4
 
 ### Patch Changes

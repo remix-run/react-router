@@ -1,5 +1,15 @@
 # `@react-router/dev`
 
+## v8.5.5
+
+### Patch Changes
+
+- Bump `@remix-run/node-fetch-server` dependency ([#15920](https://github.com/remix-run/react-router/pull/15920))
+- Updated dependencies:
+  - [`react-router@8.5.5`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.5)
+  - [`@react-router/node@8.5.5`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.5)
+  - [`@react-router/serve@8.5.5`](https://github.com/remix-run/react-router/releases/tag/@react-router/serve@8.5.5)
+
 ## v8.5.4
 
 ### Patch Changes
