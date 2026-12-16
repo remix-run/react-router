@@ -15,6 +15,8 @@ import {
 
 const tsx = dedent;
 
+test.describe.configure({ mode: "parallel" });
+
 const fixtures = [
   {
     templateName: "vite-7-template",

@@ -11,6 +11,8 @@ import * as Stream from "./helpers/stream";
 import { viteMajorTemplates, getTemplates } from "./helpers/templates";
 import { createEditor, test as viteTest, viteConfig } from "./helpers/vite.js";
 
+test.describe.configure({ mode: "parallel" });
+
 const templates = [
   ...viteMajorTemplates,
   ...getTemplates(["rsc-vite-framework"]),

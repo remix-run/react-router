@@ -97,6 +97,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
+      shards: 6
 
   # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
@@ -108,6 +109,7 @@ jobs:
       node_version: "24"
       browser: "chromium"
       react_version: "19.3.1"
+      shards: 6
 
   # dev/full add Node 22/Chromium
   integration-chromium-node-22:

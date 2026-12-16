@@ -9,6 +9,8 @@ import {
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
 import { reactRouterConfig as reactRouterConfigBase } from "./helpers/vite.js";
 
+test.describe.configure({ mode: "parallel" });
+
 function getFiles() {
   return {
     "app/root.tsx": js`

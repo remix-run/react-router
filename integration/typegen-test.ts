@@ -6,6 +6,8 @@ import * as Path from "pathe";
 import { test } from "./helpers/fixtures";
 import { reactRouterConfig } from "./helpers/vite";
 
+test.describe.configure({ mode: "parallel" });
+
 const viteConfig = ({ rsc }: { rsc: boolean }) => {
   const reactRouterImportSpecifier = rsc
     ? "unstable_reactRouterRSC as reactRouter"

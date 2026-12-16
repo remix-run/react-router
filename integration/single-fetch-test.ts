@@ -22,6 +22,8 @@ import getPort from "get-port";
 
 const ISO_DATE = "2024-03-12T12:00:00.000Z";
 
+test.describe.configure({ mode: "parallel" });
+
 const files = {
   "app/root.tsx": js`
     import { Form, Link, Links, Meta, Outlet, Scripts } from "react-router";
