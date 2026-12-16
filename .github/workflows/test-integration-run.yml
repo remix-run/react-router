@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: ""
+      shards:
+        description: "Number of duration-balanced shards to split tests across"
+        required: false
+        type: number
+        default: 1
 
 env:
   CI: true
@@ -29,9 +34,13 @@ env:
 
 jobs:
   integration:
-    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}${{ inputs.react_version && format(' / react@{0}', inputs.react_version) || '' }}"
+    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}${{ inputs.react_version && format(' / react@{0}', inputs.react_version) || '' }}${{ inputs.shards > 1 && format(' ({0}/{1})', matrix.shard, inputs.shards) || '' }}"
 
     runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards == 8 && '[1,2,3,4,5,6,7,8]' || inputs.shards == 6 && '[1,2,3,4,5,6]' || inputs.shards == 4 && '[1,2,3,4]' || inputs.shards == 3 && '[1,2,3]' || inputs.shards == 2 && '[1,2]' || '[1]') }}
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
@@ -101,6 +110,16 @@ jobs:
             Write-Host "Using preinstalled Microsoft Edge"
           }
 
+      - name: Build packages
+        if: inputs.shards > 1
+        run: pnpm build
+
+      - name: Run Integration Tests ${{ inputs.browser }} (shard ${{ matrix.shard }}/${{ inputs.shards }})
+        if: inputs.shards > 1
+        run: "node integration/helpers/shard.mjs --shard=${{ matrix.shard }}/${{ inputs.shards }} --project=${{ inputs.browser }}"
+        timeout-minutes: ${{inputs.timeout}}
+
       - name: Run Integration Tests ${{ inputs.browser }}
+        if: inputs.shards == 1
         run: "pnpm test:integration --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}
