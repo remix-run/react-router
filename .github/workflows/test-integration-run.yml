@@ -77,11 +77,11 @@ jobs:
             ~/.cache/ms-playwright
             ~/Library/Caches/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright.outputs.version }}
+          key: playwright-v2-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright.outputs.version }}
 
-      - name: Install Playwright (Chromium headless shell)
+      - name: Install Playwright (Chromium)
         if: inputs.browser == 'chromium' && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --only-shell chromium
+        run: pnpm exec playwright install chromium
 
       - name: Install Playwright (non-Chromium)
         if: inputs.browser != 'chromium' && inputs.browser != 'msedge' && steps.playwright-cache.outputs.cache-hit != 'true'
