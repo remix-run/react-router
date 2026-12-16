@@ -1,1 +1,1 @@
-Improve handling of invalid sessions in in-memory session storage.
+Improve handling of invalid sessions in in-memory session storage
