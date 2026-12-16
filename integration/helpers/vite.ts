@@ -92,6 +92,7 @@ export const viteConfig = {
   }: ViteConfigBuildArgs = {}) => {
     return dedent`
       build: {
+        reportCompressedSize: false,
         assetsInlineLimit: ${assetsInlineLimit ?? "undefined"},
         assetsDir: ${assetsDir ? `"${assetsDir}"` : "undefined"},
         cssCodeSplit: ${

@@ -29,7 +29,7 @@ pattern=$(IFS='|'; echo "${packages[*]}")
 PATTERN="$pattern" VERSION="$version" perl -pi -e \
   's/^  ($ENV{PATTERN}): .*/  $1: $ENV{VERSION}/' pnpm-workspace.yaml
 
-pnpm install --no-frozen-lockfile
+pnpm install --no-frozen-lockfile --prefer-offline
 
 # Every copy of each package in the lockfile must be the requested version
 for pkg in "${packages[@]}"; do
