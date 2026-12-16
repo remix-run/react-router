@@ -1,8 +1,10 @@
 import { globSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import url from "node:url";
 
+const require = createRequire(import.meta.url);
 const __dirname = url.fileURLToPath(new URL(".", import.meta.url));
 const integrationDir = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(integrationDir, "..");
@@ -104,12 +106,14 @@ if (dryRun) {
 }
 
 let targetFiles = bucket.files.map((f) => `integration/${f}`);
-let pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+let playwrightCli = path.join(
+  path.dirname(require.resolve("@playwright/test/package.json")),
+  "cli.js",
+);
 let result = spawnSync(
-  pnpmCmd,
+  process.execPath,
   [
-    "exec",
-    "playwright",
+    playwrightCli,
     "test",
     "--config",
     "./integration/playwright.config.ts",
@@ -119,7 +123,6 @@ let result = spawnSync(
   {
     cwd: repoRoot,
     stdio: "inherit",
-    shell: process.platform === "win32",
   },
 );
 

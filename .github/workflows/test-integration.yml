@@ -68,8 +68,8 @@ jobs:
             echo "Selected integration suite: full (push to main)"
             echo "type=full" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.pull_request.draft }}" = "true" ]; then
-            echo "Selected integration suite: base (draft PR)"
-            echo "type=base" >> "$GITHUB_OUTPUT"
+            echo "Selected integration suite: dev (temporary H7 full-matrix measurement)"
+            echo "type=dev" >> "$GITHUB_OUTPUT"
           else
             set +e
             OUTPUT=$(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only)
@@ -91,7 +91,7 @@ jobs:
   # base only runs Node 24/Chromium
   integration-chromium:
     name: "Chromium (24)"
-    if: github.repository == 'remix-run/react-router'
+    if: false
     uses: ./.github/workflows/test-integration-run.yml
     with:
       os: "ubuntu-latest"
@@ -102,7 +102,7 @@ jobs:
   # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
     name: "Chromium (24, React 19.3.1)"
-    if: github.repository == 'remix-run/react-router'
+    if: false
     uses: ./.github/workflows/test-integration-run.yml
     with:
       os: "ubuntu-latest"
@@ -121,6 +121,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "22.22"
       browser: "chromium"
+      shards: 4
 
   # dev/full add Node 24/Firefox
   integration-firefox:
@@ -132,6 +133,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "firefox"
+      shards: 4
 
   # dev/full add Node 24/Edge
   integration-msedge:
@@ -143,6 +145,7 @@ jobs:
       os: "windows-latest"
       node_version: "24"
       browser: "msedge"
+      shards: 4
       timeout: 60
 
   # dev/full add Node 24/WebKit
@@ -155,6 +158,7 @@ jobs:
       os: "macos-latest"
       node_version: "24"
       browser: "webkit"
+      shards: 2
       timeout: 40
 
   # full adds Node 22/Firefox
@@ -167,6 +171,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "22.22"
       browser: "firefox"
+      shards: 4
 
   # full adds Node 22/WebKit
   integration-webkit-node-22:
@@ -178,4 +183,5 @@ jobs:
       os: "macos-latest"
       node_version: "22.22"
       browser: "webkit"
+      shards: 2
       timeout: 40
