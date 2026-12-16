@@ -28,6 +28,38 @@ describe("prerender redirect HTML", () => {
     expect(html).toContain(`href="${location}"`);
   });
 
+  test.each([
+    "/\\other.example/target",
+    "\\\\other.example/target",
+    "///other.example/target",
+    "https:///other.example/target",
+    // No origin is assumed, so a host that matches the prerender origin is
+    // still rejected
+    "///localhost/target",
+  ])("rejects implicit external redirect target %s", (location) => {
+    expect(() =>
+      getPrerenderRedirectHtml(
+        new Response(null, { status: 302, headers: { Location: location } }),
+        "/redirect",
+      ),
+    ).toThrow("external navigation is not allowed");
+  });
+
+  // The meta refresh must resolve where a Location header would: a leading
+  // quote is kept with a `./` prefix so the refresh steps don't strip it, and a
+  // leading control character is dropped as the URL parser drops it
+  test.each([
+    ["'//other.example/target", "./'//other.example/target"],
+    ['"//other.example/target', "./&quot;//other.example/target"],
+    ["\f/target", "/target"],
+  ])("writes %j to the meta refresh as %s", (location, expected) => {
+    let html = getPrerenderRedirectHtml(
+      new Response(null, { status: 301, headers: { Location: location } }),
+      "/source",
+    );
+    expect(html).toContain(`content="0;url=${expected}"`);
+  });
+
   test("escapes the source pathname as text", () => {
     let html = getPrerenderRedirectHtml(
       new Response(null, { status: 302, headers: { Location: "/target" } }),
