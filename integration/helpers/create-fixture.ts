@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { Readable } from "node:stream";
@@ -517,12 +518,56 @@ export async function createFixtureProject(
     projectDir,
   );
 
-  reactRouterBuild(
-    projectDir,
-    init.buildStdio,
-    mode,
-    templateName.includes("rsc"),
-  );
+  let canCacheBuild = !init.buildStdio && init.port === undefined;
+  let cacheDir: string | undefined;
+  if (canCacheBuild) {
+    let buildMode =
+      mode === ServerMode.Test
+        ? ServerMode.Production
+        : mode || ServerMode.Production;
+    let hash = createHash("sha256");
+    hash.update(
+      JSON.stringify({
+        templateName,
+        buildMode,
+        spaMode: Boolean(spaMode),
+        prerender: Boolean(init.prerender),
+        files: Object.entries(init.files ?? {}).sort(([a], [b]) =>
+          a.localeCompare(b),
+        ),
+      }),
+    );
+    cacheDir = path.join(TMP_DIR, "build-cache", hash.digest("hex"));
+  }
+
+  let cachedBuildDir = cacheDir ? path.join(cacheDir, "build") : undefined;
+  if (cachedBuildDir && existsSync(cachedBuildDir)) {
+    await cp(cachedBuildDir, path.join(projectDir, "build"), {
+      recursive: true,
+    });
+  } else {
+    reactRouterBuild(
+      projectDir,
+      init.buildStdio,
+      mode,
+      templateName.includes("rsc"),
+    );
+
+    if (cacheDir && existsSync(path.join(projectDir, "build"))) {
+      let stagingDir = `${cacheDir}.tmp-${Math.random().toString(32).slice(2)}`;
+      try {
+        await mkdir(path.join(TMP_DIR, "build-cache"), { recursive: true });
+        await cp(
+          path.join(projectDir, "build"),
+          path.join(stagingDir, "build"),
+          { recursive: true },
+        );
+        await rename(stagingDir, cacheDir);
+      } catch {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
 
   return projectDir;
 }
