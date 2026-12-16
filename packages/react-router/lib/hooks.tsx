@@ -233,6 +233,10 @@ const navigateEffectWarning =
  * It's often better to use {@link redirect} in [`action`](../../start/framework/route-module#action)/[`loader`](../../start/framework/route-module#loader)
  * functions than this hook.
  *
+ * Applications should validate any user-supplied destinations before passing
+ * them to `navigate()` rather than relying on React Router's internal
+ * navigation checks.
+ *
  * The returned function signature is `navigate(to, options?)`/`navigate(delta)` where:
  *
  * * `to` can be a string path, a {@link To} object, or a number (delta)

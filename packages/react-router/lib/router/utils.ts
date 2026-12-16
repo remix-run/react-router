@@ -1603,8 +1603,9 @@ export function encodePathParam(value: string): string {
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are interpolated without
- * per-segment encoding. Leading URL separators and schemes are handled so
- * interpolated values remain paths.
+ * per-segment encoding. Leading URL separators and schemes are handled as
+ * best-effort hardening, so applications should still validate any
+ * user-supplied inputs (especially splat values).
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -2292,7 +2293,8 @@ export type RedirectFunction = (
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { redirect } from "react-router";
@@ -2340,7 +2342,8 @@ export const redirect: RedirectFunction = (url, init = 302) => {
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * ```tsx filename=routes/logout.tsx
  * import { redirectDocument } from "react-router";
@@ -2378,6 +2381,10 @@ export const redirectDocument: RedirectFunction = (url, init) => {
  * instead of a [`history.pushState`](https://developer.mozilla.org/en-US/docs/Web/API/History/pushState)
  * for client-side navigation redirects. Sets the status code and the [`Location`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Location)
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
+ *
+ * This utility accepts absolute URLs and can navigate to external domains, so
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { replace } from "react-router";
