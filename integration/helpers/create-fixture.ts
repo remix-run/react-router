@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
@@ -472,10 +472,24 @@ export async function createAppFixture(
 
 ////////////////////////////////////////////////////////////////////////////////
 
+const PROFILE_PATH = path.join(
+  root,
+  "integration",
+  "test-results",
+  "profile-events.jsonl",
+);
+function recordProfile(event: Record<string, unknown>) {
+  try {
+    mkdirSync(path.dirname(PROFILE_PATH), { recursive: true });
+    appendFileSync(PROFILE_PATH, JSON.stringify(event) + "\n");
+  } catch {}
+}
+
 export async function createFixtureProject(
   init: FixtureInit = {},
   mode?: ServerMode,
 ): Promise<string> {
+  let t0 = performance.now();
   let templateName = init.templateName ?? defaultTemplateName;
   let integrationTemplateDir = path.resolve(__dirname, templateName);
   let projectName = `rr-${templateName}-${Math.random().toString(32).slice(2)}`;
@@ -483,7 +497,9 @@ export async function createFixtureProject(
   let port = init.port ?? (await getPort());
 
   await mkdir(projectDir, { recursive: true });
+  let tCp0 = performance.now();
   await cp(integrationTemplateDir, projectDir, { recursive: true });
+  let cpMs = performance.now() - tCp0;
 
   let hasViteConfig = Object.keys(init.files ?? {}).some((filename) =>
     filename.startsWith("vite.config."),
@@ -495,6 +511,7 @@ export async function createFixtureProject(
 
   let { spaMode } = init;
 
+  let tWrite0 = performance.now();
   await writeTestFiles(
     {
       ...(hasViteConfig
@@ -516,13 +533,25 @@ export async function createFixtureProject(
     },
     projectDir,
   );
+  let writeMs = performance.now() - tWrite0;
 
+  let tBuild0 = performance.now();
   reactRouterBuild(
     projectDir,
     init.buildStdio,
     mode,
     templateName.includes("rsc"),
   );
+  let buildMs = performance.now() - tBuild0;
+
+  recordProfile({
+    kind: "createFixtureProject",
+    templateName,
+    cpMs: Math.round(cpMs),
+    writeMs: Math.round(writeMs),
+    buildMs: Math.round(buildMs),
+    totalMs: Math.round(performance.now() - t0),
+  });
 
   return projectDir;
 }

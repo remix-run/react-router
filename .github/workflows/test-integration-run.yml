@@ -64,6 +64,18 @@ jobs:
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps ${{ inputs.browser }}
 
+      - name: Print runner info
+        run: |
+          node -e "const os = require('os'); console.log({platform: os.platform(), arch: os.arch(), cpus: os.cpus().length, model: os.cpus()[0]?.model, totalmemGB: +(os.totalmem()/1e9).toFixed(1)})"
+
       - name: Run Integration Tests ${{ inputs.browser }}
         run: "pnpm test:integration --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}
+
+      - name: Upload profile artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile-${{ inputs.os }}-node${{ inputs.node_version }}-${{ inputs.browser }}-${{ inputs.react_version || 'catalog' }}
+          path: integration/test-results/
+          retention-days: 7

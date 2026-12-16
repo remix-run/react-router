@@ -31,7 +31,10 @@ const config: PlaywrightTestConfig = {
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 3 : 0,
   reporter: process.env.CI
-    ? [["./reporters/progress.ts"]]
+    ? [
+        ["./reporters/progress.ts"],
+        ["json", { outputFile: "test-results/playwright-report.json" }],
+      ]
     : [["html", { open: "never" }]],
   use: { actionTimeout: 0 },
 

@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { sync as spawnSync, spawn } from "cross-spawn";
-import { globSync } from "node:fs";
+import { appendFileSync, globSync, mkdirSync } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { platform } from "node:os";
@@ -262,19 +262,36 @@ export const rscBundlerTemplates = [
   templateDisplayName: string;
 }>;
 
+const PROFILE_PATH = path.join(
+  root,
+  "integration",
+  "test-results",
+  "profile-events.jsonl",
+);
+function recordProfile(event: Record<string, unknown>) {
+  try {
+    mkdirSync(path.dirname(PROFILE_PATH), { recursive: true });
+    appendFileSync(PROFILE_PATH, JSON.stringify(event) + "\n");
+  } catch {}
+}
+
 export async function createProject(
   files: Record<string, string> = {},
   templateName: TemplateName = "vite-7-template",
 ) {
+  let t0 = performance.now();
   let projectName = `rr-${Math.random().toString(32).slice(2)}`;
   let projectDir = path.join(TMP_DIR, projectName);
   await mkdir(projectDir, { recursive: true });
 
   // base template
   let templateDir = path.resolve(__dirname, templateName);
+  let tCp0 = performance.now();
   await cp(templateDir, projectDir, { errorOnExist: true, recursive: true });
+  let cpMs = performance.now() - tCp0;
 
   // user-defined files
+  let tWrite0 = performance.now();
   await Promise.all(
     Object.entries(files).map(async ([filename, contents]) => {
       let filepath = path.join(projectDir, filename);
@@ -282,6 +299,15 @@ export async function createProject(
       await writeFile(filepath, stripIndent(contents));
     }),
   );
+  let writeMs = performance.now() - tWrite0;
+
+  recordProfile({
+    kind: "createProject",
+    templateName,
+    cpMs: Math.round(cpMs),
+    writeMs: Math.round(writeMs),
+    totalMs: Math.round(performance.now() - t0),
+  });
 
   return projectDir;
 }
@@ -302,8 +328,8 @@ export const build = ({
   env?: Record<string, string>;
 }) => {
   let nodeBin = process.argv[0];
-
-  return spawnSync(nodeBin, [reactRouterBin, "build"], {
+  let t0 = performance.now();
+  let res = spawnSync(nodeBin, [reactRouterBin, "build"], {
     cwd,
     env: {
       ...process.env,
@@ -311,6 +337,11 @@ export const build = ({
       ...env,
     },
   });
+  recordProfile({
+    kind: "vite.build",
+    buildMs: Math.round(performance.now() - t0),
+  });
+  return res;
 };
 
 export const viteBuild = ({
@@ -322,8 +353,8 @@ export const viteBuild = ({
 }) => {
   let nodeBin = process.argv[0];
   let viteBin = "node_modules/vite/bin/vite.js";
-
-  return spawnSync(nodeBin, [viteBin, "build"], {
+  let t0 = performance.now();
+  let res = spawnSync(nodeBin, [viteBin, "build"], {
     cwd,
     timeout,
     env: {
@@ -331,6 +362,11 @@ export const viteBuild = ({
       ...colorEnv,
     },
   });
+  recordProfile({
+    kind: "vite.viteBuild",
+    buildMs: Math.round(performance.now() - t0),
+  });
+  return res;
 };
 
 export const reactRouterServe = async ({
@@ -575,6 +611,7 @@ async function waitForServer(
   proc: ChildProcess & { stdout: Readable; stderr: Readable },
   args: { port: number; host?: string; basename?: string },
 ) {
+  let t0 = performance.now();
   let devStdout = bufferize(proc.stdout);
   let devStderr = bufferize(proc.stderr);
 
@@ -598,6 +635,10 @@ async function waitForServer(
         "stderr: " + stderr ? `\n${stderr}\n` : "<empty>",
       ].join("\n"),
     );
+  });
+  recordProfile({
+    kind: "waitForServer",
+    waitMs: Math.round(performance.now() - t0),
   });
 }
 
