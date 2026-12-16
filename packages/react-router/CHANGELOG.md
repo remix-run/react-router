@@ -1,5 +1,26 @@
 # `react-router`
 
+## v7.18.8
+
+### Patch Changes
+
+- Align lazy route discovery manifest responses with document route discovery behavior ([#15938](https://github.com/remix-run/react-router/pull/15938))
+
+- Align optional segments in route definitions with the existing optional segment limit in `matchPath` ([#15941](https://github.com/remix-run/react-router/pull/15941))
+
+- Reject redirect and navigation targets that begin with three or more slashes, or with a backslash after the first two slashes ([#15933](https://github.com/remix-run/react-router/pull/15933))
+
+  - Protocol-relative destinations must be exactly `//` followed by a host, as before. `//example.com/path` still works when passed explicitly
+  - Scheme-prefixed destinations with extra slashes, such as `https:///example.com/path`, are rejected as external navigations
+
+### Unstable Changes
+
+⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- Align RSC manifest responses with document route discovery behavior ([#15938](https://github.com/remix-run/react-router/pull/15938))
+
+  - Include top-level routes when sending all route patches, so RSC Data Mode apps with multiple top-level routes receive every route
+
 ## v7.18.7
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # `@react-router/express`
 
+## v7.18.8
+
+### Patch Changes
+
+- Align `X-Forwarded-Proto` handling with the dev server ([#15935](https://github.com/remix-run/react-router/pull/15935))
+
+  - With `trust proxy` enabled, only `http` or `https` is used for `request.url`. Other values fall back to the connection's protocol
+
+- Align request handling with `@react-router/node` ([#15922](https://github.com/remix-run/react-router/pull/15922))
+- Updated dependencies:
+  - [`react-router@7.18.8`](https://github.com/remix-run/react-router/releases/tag/react-router@7.18.8)
+  - [`@react-router/node@7.18.8`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@7.18.8)
+
 ## v7.18.7
 
 ### Patch Changes
