@@ -9,6 +9,8 @@ name: Integration Test
 # | full | Commits on `main`                  | + Firefox/Webkit (Node 22)                          |
 
 on:
+  schedule:
+    - cron: "0 7 * * *"
   push:
     branches:
       - main
@@ -64,8 +66,8 @@ jobs:
         # has >300 files, or it could be for any number of unknown reasons.  If
         # that happens take the conservative route and run the larger `dev` suite.
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            echo "Selected integration suite: full (push to main)"
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "Selected integration suite: full (${{ github.event_name }})"
             echo "type=full" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.pull_request.draft }}" = "true" ]; then
             echo "Selected integration suite: base (draft PR)"
@@ -88,7 +90,7 @@ jobs:
             fi
           fi
 
-  # base only runs Node 24/Chromium
+  # base only runs Node 24/Chromium (8 shards = 8 jobs, avoiding org concurrency queueing)
   integration-chromium:
     name: "Chromium (24)"
     if: github.repository == 'remix-run/react-router'
@@ -97,12 +99,13 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
-      shards: 6
+      shards: 8
 
-  # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
+  # dev/full/nightly run Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
     name: "Chromium (24, React 19.3.1)"
-    if: github.repository == 'remix-run/react-router'
+    needs: changes
+    if: github.repository == 'remix-run/react-router' && contains(fromJSON('["dev", "full"]'), needs.changes.outputs.type)
     uses: ./.github/workflows/test-integration-run.yml
     with:
       os: "ubuntu-latest"
