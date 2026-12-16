@@ -15,12 +15,15 @@ const DEFAULT_WEIGHT = 10;
 function parseArgs(argv) {
   let shardArg = null;
   let dryRun = false;
+  let browserOnly = false;
   let passthrough = [];
 
   for (let i = 0; i < argv.length; i++) {
     let arg = argv[i];
     if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--browser-only") {
+      browserOnly = true;
     } else if (arg === "--shard") {
       shardArg = argv[++i];
     } else if (arg.startsWith("--shard=")) {
@@ -41,15 +44,21 @@ function parseArgs(argv) {
     throw new Error(`Invalid shard ${index}/${total}`);
   }
 
-  return { index, total, dryRun, passthrough };
+  return { index, total, dryRun, browserOnly, passthrough };
 }
 
-function discoverTestFiles() {
+function usesBrowser(file) {
+  let src = readFileSync(path.join(integrationDir, file), "utf8");
+  return /\bpage\b/.test(src) || /PlaywrightFixture/.test(src) || /\bbrowser\b/.test(src);
+}
+
+function discoverTestFiles(browserOnly) {
   let files = globSync("**/*-test.ts", {
     cwd: integrationDir,
     exclude: ["helpers/**", "node_modules/**"],
   });
-  return files.map((f) => f.split(path.sep).join("/")).sort();
+  let normalized = files.map((f) => f.split(path.sep).join("/")).sort();
+  return browserOnly ? normalized.filter(usesBrowser) : normalized;
 }
 
 function assignShards(files, weights, total) {
@@ -86,9 +95,11 @@ function assignShards(files, weights, total) {
   return buckets;
 }
 
-let { index, total, dryRun, passthrough } = parseArgs(process.argv.slice(2));
+let { index, total, dryRun, browserOnly, passthrough } = parseArgs(
+  process.argv.slice(2),
+);
 let weights = JSON.parse(readFileSync(weightsPath, "utf8"));
-let allFiles = discoverTestFiles();
+let allFiles = discoverTestFiles(browserOnly);
 let buckets = assignShards(allFiles, weights, total);
 let bucket = buckets[index - 1];
 
