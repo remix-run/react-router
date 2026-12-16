@@ -26,7 +26,8 @@ function stringify(p: any) {
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators.
+ * preserving `/` separators. Encoding is not a substitute for validating
+ * untrusted inputs.
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
