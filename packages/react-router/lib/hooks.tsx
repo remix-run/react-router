@@ -1093,21 +1093,20 @@ export class RenderErrorBoundary extends React.Component<
     // `_renderMatches`), so for them we can render `children` and keep the
     // element tree's shape stable — that way ancestor layouts don't remount
     // (and lose their state) when an error appears or clears. The `children`
-    // are always wrapped in `RouteErrorContext.Provider` so the tree shape
-    // is identical with and without an error. The `component` branch below
-    // is still required for render errors caught via
-    // `getDerivedStateFromError` (the `children` tree is what crashed), for
-    // errors retained in state after router state cleared them, and for RSC
-    // errors whose digest was decoded above.
+    // are always wrapped in `RouteErrorContext.Provider` (with `error` already
+    // decoded above for RSC digests) so the tree shape is identical with and
+    // without an error. The `component` branch below is still required for
+    // render errors caught via `getDerivedStateFromError` (the `children` tree
+    // is what crashed) and for errors retained in state after router state
+    // cleared them.
     let isActiveDataError =
-      !this.context &&
       this.props.error !== undefined &&
-      this.props.error === this.state.error;
+      Object.is(this.props.error, this.state.error);
 
     let result =
       error === undefined || isActiveDataError ? (
         <RouteErrorContext.Provider
-          value={this.props.error}
+          value={error}
           children={this.props.children}
         />
       ) : (
@@ -1178,15 +1177,23 @@ function RSCErrorHandler({
 interface RenderedRouteProps {
   routeContext: RouteContextObject;
   match: RouteMatch<string, RouteObject>;
+  hasError?: boolean;
   children: React.ReactNode | null;
 }
 
-function RenderedRoute({ routeContext, match, children }: RenderedRouteProps) {
+function RenderedRoute({
+  routeContext,
+  match,
+  hasError,
+  children,
+}: RenderedRouteProps) {
   let dataRouterContext = React.useContext(DataRouterContext);
 
   // Track how deep we got in our render pass to emulate SSR componentDidCatch
-  // in a DataStaticRouter
+  // in a DataStaticRouter. Skip routes that are already rendering their own
+  // error boundary so a throw inside that boundary bubbles to its ancestor.
   if (
+    !hasError &&
     dataRouterContext &&
     dataRouterContext.static &&
     dataRouterContext.staticContext &&
@@ -1340,7 +1347,7 @@ export function _renderMatches(
       let matches = parentMatches.concat(renderedMatches.slice(0, index + 1));
       let getChildren = () => {
         let children: React.ReactNode;
-        if (error) {
+        if (error !== undefined) {
           children = errorElement;
         } else if (shouldRenderHydrateFallback) {
           children = hydrateFallbackElement;
@@ -1361,6 +1368,7 @@ export function _renderMatches(
         return (
           <RenderedRoute
             match={match}
+            hasError={error !== undefined}
             routeContext={{
               outlet,
               matches,

@@ -1,1 +1,3 @@
-Keep ancestor layouts mounted when a data error surfaces to an error boundary — for data errors, `RenderErrorBoundary` now renders the same `RenderedRoute` element tree as the happy path instead of swapping in a different element type, which previously remounted the entire subtree (including the framework-mode root `Layout`) and lost its state
+Keep ancestor layouts (including the Framework Mode root `Layout`) mounted when a data error surfaces to or clears from an error boundary
+
+- `useRouteError()` now returns `undefined` instead of `null` when called outside of an error state (e.g. inside a root `Layout` on the happy path)
