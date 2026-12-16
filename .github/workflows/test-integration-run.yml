@@ -31,6 +31,7 @@ env:
   CI: true
   # Disable build caching for now: we've seen cache hits with missing build outputs.
   WIREIT_CACHE: none
+  NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
 jobs:
   integration:

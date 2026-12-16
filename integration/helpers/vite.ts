@@ -584,6 +584,7 @@ async function waitForServer(
         args.basename ?? "/favicon.ico"
       }`,
     ],
+    interval: 50,
     timeout: platform() === "win32" ? 20000 : 10000,
   }).catch((err) => {
     let stdout = devStdout();
