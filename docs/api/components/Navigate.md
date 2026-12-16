@@ -56,5 +56,7 @@ State to pass to the new [`Location`](https://api.reactrouter.com/v8/interfaces/
 
 ### to
 
-The path to navigate to. This can be a string or a [`Path`](https://api.reactrouter.com/v8/interfaces/react-router.Path.html) object
+The path to navigate to. This can be a string or a [`Path`](https://api.reactrouter.com/v8/interfaces/react-router.Path.html) object.
+Applications should validate any user-supplied values before passing them
+to `to` rather than relying on React Router's internal navigation checks.
 
