@@ -137,6 +137,7 @@ jobs:
       node_version: "24"
       browser: "firefox"
       shards: 4
+      browser_only: true
 
   # dev/full add Node 24/Edge
   integration-msedge:
@@ -175,6 +176,7 @@ jobs:
       node_version: "22.22"
       browser: "firefox"
       shards: 4
+      browser_only: true
 
   # full adds Node 22/WebKit
   integration-webkit-node-22:

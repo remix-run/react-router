@@ -26,6 +26,11 @@ on:
         required: false
         type: number
         default: 1
+      browser_only:
+        description: "Skip server/build/typegen-only test files that never open a browser"
+        required: false
+        type: boolean
+        default: false
 
 env:
   CI: true
@@ -112,7 +117,7 @@ jobs:
         if: inputs.shards > 1
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-        run: "node integration/helpers/shard.mjs --shard=${{ matrix.shard }}/${{ inputs.shards }} --project=${{ inputs.browser }}"
+        run: "node integration/helpers/shard.mjs --shard=${{ matrix.shard }}/${{ inputs.shards }} ${{ inputs.browser_only && '--browser-only' || '' }} --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}
 
       - name: Run Integration Tests ${{ inputs.browser }}
