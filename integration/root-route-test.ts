@@ -581,15 +581,10 @@ test.describe("root route Layout error boundary stability", () => {
         `,
       },
     });
-    let localAppFixture = await createAppFixture(localFixture);
-    try {
-      let res = await localFixture.requestDocument("/child");
-      expect(res.status).toBe(500);
-      let html = await res.text();
-      expect(html).toContain('id="root-boundary"');
-      expect(html).toContain("Root caught:");
-    } finally {
-      localAppFixture.close();
-    }
+    let res = await localFixture.requestDocument("/child");
+    expect(res.status).toBe(500);
+    let html = await res.text();
+    expect(html).toContain('id="root-boundary"');
+    expect(html).toContain("Root caught:");
   });
 });

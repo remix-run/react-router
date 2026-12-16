@@ -1000,6 +1000,7 @@ type RenderErrorBoundaryProps = React.PropsWithChildren<{
   revalidation: RevalidationState;
   error: any;
   component: React.ReactNode;
+  match: RouteMatch<string, RouteObject>;
   routeContext: RouteContextObject;
   onError?: (error: unknown, errorInfo?: React.ErrorInfo) => void;
 }>;
@@ -1008,6 +1009,7 @@ type RenderErrorBoundaryState = {
   location: Location;
   revalidation: RevalidationState;
   error: any;
+  errorSource: "data" | "render" | null;
 };
 
 export class RenderErrorBoundary extends React.Component<
@@ -1020,13 +1022,14 @@ export class RenderErrorBoundary extends React.Component<
       location: props.location,
       revalidation: props.revalidation,
       error: props.error,
+      errorSource: props.error !== undefined ? "data" : null,
     };
   }
 
   static contextType = RSCRouterContext;
 
   static getDerivedStateFromError(error: any) {
-    return { error: error };
+    return { error: error, errorSource: "render" as const };
   }
 
   static getDerivedStateFromProps(
@@ -1047,6 +1050,7 @@ export class RenderErrorBoundary extends React.Component<
     ) {
       return {
         error: props.error,
+        errorSource: props.error !== undefined ? ("data" as const) : null,
         location: props.location,
         revalidation: props.revalidation,
       };
@@ -1058,6 +1062,8 @@ export class RenderErrorBoundary extends React.Component<
     // the location changing.
     return {
       error: props.error !== undefined ? props.error : state.error,
+      errorSource:
+        props.error !== undefined ? ("data" as const) : state.errorSource,
       location: state.location,
       revalidation: props.revalidation || state.revalidation,
     };
@@ -1088,27 +1094,28 @@ export class RenderErrorBoundary extends React.Component<
       if (decoded) error = decoded;
     }
 
-    // Data errors are already rendered as the route's `errorElement` inside
-    // the same `RenderedRoute` wrapper as the happy path (see
-    // `_renderMatches`), so for them we can render `children` and keep the
-    // element tree's shape stable — that way ancestor layouts don't remount
-    // (and lose their state) when an error appears or clears. The `children`
-    // are always wrapped in `RouteErrorContext.Provider` (with `error` already
-    // decoded above for RSC digests) so the tree shape is identical with and
-    // without an error. The `component` branch below is still required for
-    // render errors caught via `getDerivedStateFromError` (the `children` tree
-    // is what crashed) and for errors retained in state after router state
-    // cleared them.
-    let isActiveDataError =
-      this.props.error !== undefined &&
-      Object.is(this.props.error, this.state.error);
-
+    // Keep the element tree shape (`RouteErrorContext.Provider` ->
+    // `RenderedRoute`) identical across the happy path and data errors (both
+    // active and retained after router state clears errors without a location
+    // change) so ancestor layouts don't remount and lose state. Render errors
+    // caught via `getDerivedStateFromError` intentionally keep the separate
+    // fallback branch so React unmounts the crashed subtree instead of reusing
+    // potentially corrupted layout state.
     let result =
-      error === undefined || isActiveDataError ? (
+      error === undefined ? (
         <RouteErrorContext.Provider
           value={error}
           children={this.props.children}
         />
+      ) : this.state.errorSource === "data" ? (
+        <RouteErrorContext.Provider value={error}>
+          <RenderedRoute
+            match={this.props.match}
+            hasError={true}
+            routeContext={this.props.routeContext}
+            children={this.props.component}
+          />
+        </RouteErrorContext.Provider>
       ) : (
         <RouteContext.Provider value={this.props.routeContext}>
           <RouteErrorContext.Provider
@@ -1390,6 +1397,7 @@ export function _renderMatches(
           revalidation={dataRouterState.revalidation}
           component={errorElement}
           error={error}
+          match={match}
           children={getChildren()}
           routeContext={{ outlet: null, matches, isDataRoute: true }}
           onError={onError}

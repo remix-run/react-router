@@ -11,6 +11,7 @@ import {
   createMemoryRouter,
   Outlet,
   RouterProvider,
+  useFetcher,
   useMatches,
   useOutlet,
   useParams,
@@ -263,6 +264,90 @@ describe("RenderErrorBoundary", () => {
 
     fireEvent.click(screen.getByText("Retry"));
     await waitFor(() => screen.getByText("Recovered!"));
+    expect(mountCount).toBe(1);
+  });
+
+  it("keeps ancestor layouts mounted when a fetcher action clears router errors without a location change", async () => {
+    let mountCount = 0;
+    let shouldFail = true;
+
+    function Layout({ children }: { children: React.ReactNode }) {
+      let fetcher = useFetcher();
+      React.useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <div>
+          <button
+            onClick={() => fetcher.submit({}, { method: "post", action: "/" })}
+          >
+            Submit Fetcher
+          </button>
+          {fetcher.data ? <p>Fetcher:{fetcher.data}</p> : null}
+          {children}
+        </div>
+      );
+    }
+
+    function Boundary() {
+      let error = useRouteError() as Error;
+      return <p>Err: {error.message}</p>;
+    }
+
+    let router = createMemoryRouter([
+      {
+        id: "root",
+        path: "/",
+        action() {
+          return "Subscribed!";
+        },
+        element: (
+          <Layout>
+            <Outlet />
+          </Layout>
+        ),
+        errorElement: (
+          <Layout>
+            <Boundary />
+          </Layout>
+        ),
+        children: [
+          { index: true, element: <h2>Home</h2> },
+          {
+            path: "flaky",
+            loader() {
+              if (shouldFail) {
+                shouldFail = false;
+                throw new Error("Transient");
+              }
+              return "ok";
+            },
+            element: <h2>Recovered!</h2>,
+          },
+        ],
+      },
+    ]);
+
+    render(<RouterProvider router={router} />);
+    await waitFor(() => screen.getByText("Home"));
+    expect(mountCount).toBe(1);
+
+    await act(async () => {
+      await router.navigate("/flaky");
+    });
+    await waitFor(() => screen.getByText("Err: Transient"));
+    expect(mountCount).toBe(1);
+
+    fireEvent.click(screen.getByText("Submit Fetcher"));
+    await waitFor(() => screen.getByText("Fetcher:Subscribed!"));
+    expect(router.state.errors).toBeNull();
+    expect(screen.getByText("Err: Transient")).toBeInTheDocument();
+    expect(mountCount).toBe(1);
+
+    await act(async () => {
+      await router.navigate("/");
+    });
+    await waitFor(() => screen.getByText("Home"));
     expect(mountCount).toBe(1);
   });
 
