@@ -66,7 +66,7 @@ export interface Session<Data = SessionData, FlashData = Data> {
   /**
    * Removes a value from the session.
    */
-  unset(name: keyof Data & string): void;
+  unset(name: (keyof Data | keyof FlashData) & string): void;
 }
 
 export type FlashSessionData<Data, FlashData> = Partial<
@@ -89,6 +89,12 @@ export type CreateSessionFunction = <Data = SessionData, FlashData = Data>(
  *
  * Note: This function is typically not invoked directly by application code.
  * Instead, use a `SessionStorage` object's `getSession` method.
+ *
+ * @category Utils
+ * @param initialData The initial data for the session.
+ * @param id The identifier for the session. Defaults to an empty string for a
+ * new session.
+ * @returns A new {@link Session} object.
  */
 export const createSession: CreateSessionFunction = <
   Data = SessionData,
@@ -134,17 +140,36 @@ export const createSession: CreateSessionFunction = <
       map.set(flash(name), value);
     },
     unset(name) {
-      map.delete(name);
+      map.delete(name as keyof Data);
+      map.delete(flash(name as keyof FlashData & string));
     },
   };
 };
 
+/**
+ * A function that determines whether a value is a React Router {@link Session}
+ * object.
+ *
+ * @public
+ * @category Utils
+ * @mode framework
+ * @mode data
+ * @param object The value to check.
+ * @returns `true` if the value is a React Router {@link Session} object;
+ * otherwise, `false`.
+ */
 export type IsSessionFunction = (object: any) => object is Session;
 
 /**
- * Returns true if an object is a React Router session.
+ * Returns `true` if a value is a React Router {@link Session} object.
  *
- * @see https://reactrouter.com/api/utils/isSession
+ * @public
+ * @category Utils
+ * @mode framework
+ * @mode data
+ * @param object The value to check.
+ * @returns `true` if the value is a React Router {@link Session} object;
+ * otherwise, `false`.
  */
 export const isSession: IsSessionFunction = (object): object is Session => {
   return (
@@ -248,6 +273,11 @@ export interface SessionIdStorageStrategy<
  *
  * Note: This is a low-level API that should only be used if none of the
  * existing session storage options meet your requirements.
+ *
+ * @category Utils
+ * @param strategy The strategy used to store session identifiers and data.
+ * @returns A {@link SessionStorage} object that persists session data using the
+ * provided strategy.
  */
 export function createSessionStorage<Data = SessionData, FlashData = Data>({
   cookie: cookieArg,
@@ -264,9 +294,11 @@ export function createSessionStorage<Data = SessionData, FlashData = Data>({
 
   return {
     async getSession(cookieHeader, options) {
-      let id = cookieHeader && (await cookie.parse(cookieHeader, options));
-      let data = id && (await readData(id));
-      return createSession(data || {}, id || "");
+      let parsedId =
+        cookieHeader && (await cookie.parse(cookieHeader, options));
+      let id = typeof parsedId === "string" && parsedId ? parsedId : "";
+      let data = id ? await readData(id) : null;
+      return createSession<Data, FlashData>((data || {}) as Data, id);
     },
     async commitSession(session, options) {
       let { id, data } = session;
@@ -286,7 +318,9 @@ export function createSessionStorage<Data = SessionData, FlashData = Data>({
       return cookie.serialize(id, options);
     },
     async destroySession(session, options) {
-      await deleteData(session.id);
+      if (session.id) {
+        await deleteData(session.id);
+      }
       return cookie.serialize("", {
         ...options,
         maxAge: undefined,

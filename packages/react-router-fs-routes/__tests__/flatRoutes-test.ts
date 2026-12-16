@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -141,6 +141,40 @@ describe("flatRoutes", () => {
         expect(() => getRouteSegments(invalid)).toThrow(regex);
       });
     }
+  });
+
+  it("keeps the _index suffix in ordinary route filenames", () => {
+    let files = [
+      "_index.tsx",
+      "search_index.tsx",
+      "[_index].tsx",
+      "products.tsx",
+      "products._index.tsx",
+      "products.search_index.tsx",
+    ].map((file) => path.join(APP_DIR, "routes", file));
+    let routes = flatRoutesUniversal(APP_DIR, files);
+
+    expect(routes["routes/search_index"]).toEqual({
+      id: "routes/search_index",
+      file: "routes/search_index.tsx",
+      parentId: "root",
+      path: "search_index",
+    });
+    expect(routes["routes/_index"]?.index).toBe(true);
+    expect(routes["routes/[_index]"]?.path).toBe("_index");
+    expect(routes["routes/products._index"]?.index).toBe(true);
+    expect(routes["routes/products.search_index"]?.path).toBe("search_index");
+  });
+
+  it("detects index routes when routes live in the app directory", () => {
+    let files = ["_index.tsx", "search_index.tsx"].map((file) =>
+      path.join(APP_DIR, file),
+    );
+    let routes = flatRoutesUniversal(APP_DIR, files, "");
+
+    expect(routes["_index"]?.index).toBe(true);
+    expect(routes["_index"]?.path).toBeUndefined();
+    expect(routes["search_index"]?.path).toBe("search_index");
   });
 
   describe("should return the correct route hierarchy", () => {
@@ -880,6 +914,44 @@ describe("flatRoutes", () => {
       expect(routes).toHaveLength(3);
     });
   });
+
+  test.each(["routes", "file-routes"])(
+    "matches ignored route files and folders relative to the app directory with root %s",
+    (rootDirectory) => {
+      let appDirectory = mkdtempSync(path.join(os.tmpdir(), "rr-flat-routes-"));
+      try {
+        let routesDirectory = path.join(appDirectory, rootDirectory);
+        mkdirSync(path.join(routesDirectory, "staff"), { recursive: true });
+        writeFileSync(path.join(appDirectory, "root.tsx"), "");
+        writeFileSync(path.join(routesDirectory, "home.tsx"), "");
+        writeFileSync(path.join(routesDirectory, "staff", "route.tsx"), "");
+
+        let routes = flatRoutes(
+          appDirectory,
+          ["home.tsx", "**/staff/**/*"],
+          rootDirectory,
+        );
+        expect(Object.keys(routes).sort()).toEqual([
+          `${rootDirectory}/home`,
+          `${rootDirectory}/staff`,
+        ]);
+
+        let staffFolder =
+          process.platform === "win32"
+            ? String.raw`${rootDirectory}\\staff`
+            : `${rootDirectory}/staff`;
+        expect(
+          flatRoutes(
+            appDirectory,
+            [`${rootDirectory}/home.tsx`, staffFolder],
+            rootDirectory,
+          ),
+        ).toEqual({});
+      } finally {
+        rmSync(appDirectory, { recursive: true, force: true });
+      }
+    },
+  );
 
   describe("throws expected errors", () => {
     let tempDir = path.join(

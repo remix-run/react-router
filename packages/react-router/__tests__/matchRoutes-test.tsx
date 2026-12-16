@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { RouteObject } from "react-router";
-import { matchRoutes } from "react-router";
+import { createStaticHandler, matchRoutes } from "react-router";
 
 function pickPaths(
   routes: RouteObject[],
@@ -138,6 +138,48 @@ describe("matchRoutes", () => {
 
     it("does not match a pathname that does not start with basename/", () => {
       expect(pickPaths(routes, "/appextra/home", "/app")).toBeNull();
+    });
+  });
+
+  describe("route paths with many optional segments", () => {
+    function optionalSegments(count: number, prefix: string) {
+      return Array.from({ length: count }, (_, i) => `${prefix}${i}?`).join(
+        "/",
+      );
+    }
+
+    it("matches a route path at the optional segment limit", () => {
+      let routes = [{ path: `/${optionalSegments(12, ":a")}/end` }];
+      expect(pickPaths(routes, "/end")).toEqual([routes[0].path]);
+    });
+
+    it("throws when a route path has more than 12 optional segments", () => {
+      let routes = [{ path: `/${optionalSegments(13, ":a")}/end` }];
+      expect(() => matchRoutes(routes, "/end")).toThrow(
+        "exceeds the limit of 12 optional segments",
+      );
+      expect(() => createStaticHandler(routes)).toThrow(
+        "exceeds the limit of 12 optional segments",
+      );
+    });
+
+    it("counts optional segments in parent and child routes together", () => {
+      let routes = [
+        {
+          path: `/${optionalSegments(7, ":a")}`,
+          children: [{ path: `${optionalSegments(6, ":b")}/end` }],
+        },
+      ];
+      expect(() => matchRoutes(routes, "/end")).toThrow(
+        "exceeds the limit of 12 optional segments",
+      );
+    });
+
+    it("allows parent and child routes whose optional segments total 12", () => {
+      let parent = `/${optionalSegments(6, ":a")}`;
+      let child = `${optionalSegments(6, ":b")}/end`;
+      let routes = [{ path: parent, children: [{ path: child }] }];
+      expect(pickPaths(routes, "/end")).toEqual([parent, child]);
     });
   });
 });

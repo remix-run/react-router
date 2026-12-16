@@ -74,7 +74,9 @@ const enqueueUpdate = debounce(async () => {
   }
 
   if (manifest) {
-    Object.assign(window.__reactRouterManifest, manifest);
+    // Only publish the routes we updated - the rest of the snapshot may be
+    // stale by now (i.e., the `crossOrigin` recorded by `<Links>`)
+    window.__reactRouterManifest.routes = manifest.routes;
   }
   exports.performReactRefresh();
 }, 16);
@@ -155,13 +157,15 @@ function __hmr_import(module) {
 }
 
 const routeUpdates = new Map();
-window.__reactRouterRouteModuleUpdates = new Map();
+if (typeof window !== "undefined") {
+  window.__reactRouterRouteModuleUpdates = new Map();
 
-import.meta.hot.on("react-router:hmr", async ({ route }) => {
-  if (route) {
-    routeUpdates.set(route.id, route);
-  }
-});
+  import.meta.hot.on("react-router:hmr", async ({ route }) => {
+    if (route) {
+      routeUpdates.set(route.id, route);
+    }
+  });
+}
 
 exports.__hmr_import = __hmr_import;
 exports.registerExportsForReactRefresh = registerExportsForReactRefresh;

@@ -7,9 +7,6 @@ unstable: true
 
 [MODES: framework, data]
 
-<br/>
-<br/>
-
 <docs-warning>React Server Components support is experimental and subject to breaking changes in
 minor/patch releases. Please use with caution and pay **very** close attention
 to release notes for relevant changes.</docs-warning>
@@ -65,15 +62,22 @@ RSC Framework Mode uses a different Vite plugin than non-RSC Framework Mode, cur
 
 This new Vite plugin also has a peer dependency on the experimental `@vitejs/plugin-rsc` plugin. Note that the `@vitejs/plugin-rsc` plugin should be placed after the React Router RSC plugin in your Vite config.
 
+Unlike the non-RSC React Router Vite plugin, the RSC plugin doesn't include React Fast Refresh, so you also need [`@vitejs/plugin-react`][vite-plugin-react].
+
 ```tsx filename=vite.config.ts
 import { defineConfig } from "vite";
 import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+import react from "@vitejs/plugin-react";
 import rsc from "@vitejs/plugin-rsc";
 
 export default defineConfig({
-  plugins: [reactRouterRSC(), rsc()],
+  plugins: [reactRouterRSC(), react(), rsc()],
 });
 ```
+
+### HMR
+
+Editing a route component or client component updates it in place and keeps its state. Editing a route module that also exports something other than components to the client, such as `meta`, `shouldRevalidate` or `clientLoader`, reloads the page instead.
 
 ### Build Output
 
@@ -385,7 +389,6 @@ The following options from `react-router.config.ts` are not currently supported 
 - `presets`
 - `serverBundles`
 - `splitRouteModules`
-- `subResourceIntegrity`
 
 ## RSC Data Mode
 
@@ -499,16 +502,40 @@ Using Server Components in loaders can be helpful for incremental adoption of RS
 
 [Server Functions][react-server-functions-doc] are a React feature that allow you to call async functions executed on the server. They're defined with the [`"use server"`][use-server-docs] directive.
 
+<docs-warning>
+
+Treat every Server Function as a public endpoint. The client controls both the
+Server Function identifier and request URL, so do not rely on route middleware
+for authentication or authorization (see [Middleware and
+revalidation](#middleware-and-revalidation)). Server Functions must perform
+their own access control and input validation; use a route `action` when access
+control should be middleware-driven.
+
+</docs-warning>
+
 ```tsx
 "use server";
 
+import { unstable_getRequest as getRequest } from "react-router";
+import { requireUser } from "./auth.ts";
+
 export async function updateFavorite(formData: FormData) {
-  let movieId = formData.get("id");
+  let user = await requireUser(getRequest());
+  let movieId = Number(formData.get("id"));
   let intent = formData.get("intent");
+
+  if (
+    !Number.isSafeInteger(movieId) ||
+    movieId <= 0 ||
+    (intent !== "add" && intent !== "remove")
+  ) {
+    throw new Error("Invalid form submission");
+  }
+
   if (intent === "add") {
-    await addFavorite(Number(movieId));
+    await addFavorite(user.id, movieId);
   } else {
-    await removeFavorite(Number(movieId));
+    await removeFavorite(user.id, movieId);
   }
 }
 ```
@@ -536,6 +563,51 @@ export async function AddToFavoritesForm({
 ```
 
 Note that after server functions are called, React Router will automatically revalidate the route and update the UI with the new server content. You don't have to mess around with any cache invalidation.
+
+#### Middleware and revalidation
+
+Calling a Server Function sends a `POST` to the current URL. React Router matches that URL and runs the server `middleware` of the matched routes, from the root route to the leaf route, and calls the Server Function where the route handlers would run, inside the leaf route's `next()`. In the same request, it then runs the matched loaders and renders the route's Server Components, so the Server Function's result and the updated UI come back in a single response.
+
+Middleware runs so that this re-render gets the same `context`, headers and cookies as any other request for the page. Because the Server Function runs inside that middleware chain, values middleware provides through [`AsyncLocalStorage`][asynclocalstorage] before calling `next()` are available to it too. `clientMiddleware` doesn't run for Server Function calls.
+
+When middleware returns or throws before calling `next()`, or the URL matches no route, React Router responds without calling the Server Function, just as it would skip a route `action`.
+
+#### Setting Response Headers and Status
+
+Server functions don't return a `Response`, so use `unstable_responseHeaders()` to set response headers such as cookies. The headers are sent with the response that includes the revalidated UI, so no redirect is needed.
+
+```tsx
+"use server";
+
+import { unstable_responseHeaders } from "react-router";
+import { themeCookie } from "./cookies.server.ts";
+
+export async function setTheme(formData: FormData) {
+  let theme = String(formData.get("theme"));
+  unstable_responseHeaders().append(
+    "Set-Cookie",
+    await themeCookie.serialize(theme),
+  );
+}
+```
+
+`unstable_responseHeaders()` also works in loaders, actions, resource routes, and middleware (before calling `next()`). Its calls are applied to the response React Router creates for the route, so middleware sees them on the response from `next()`, and its changes stay on that response when it returns it. A fresh `Response`, `data()`, or redirect that middleware returns or throws, before or after `next()`, keeps its own headers and status and doesn't get them, unless middleware copies them from the response `next()` returns. Error responses React Router renders get them, with the error's status: for a thrown `Error`, or for a non-redirect `Response` or `data()` thrown on a UI route, which renders the route's `ErrorBoundary`. `Set-Cookie` headers are always appended, so `set` and `delete` on `Set-Cookie` only affect the cookies set through `unstable_responseHeaders()`. Headers React Router manages, such as `Content-Type` and `Location`, can't be set, and writes throw once the response has been created, including while server components render.
+
+Use `unstable_responseStatus()` the same way to set the response status, for example when a form submission fails validation. It replaces the status React Router would use for the route's response, but doesn't apply to redirects, to errors (when a loader, action, or middleware throws, the error's status is used), or to a `Response` that middleware returns or throws, which keeps its own status.
+
+```tsx
+"use server";
+
+import { unstable_responseStatus } from "react-router";
+
+export async function subscribe(formData: FormData) {
+  if (!formData.get("email")) {
+    unstable_responseStatus(400);
+    return { error: "Email is required" };
+  }
+  // ...
+}
+```
 
 ### Client Properties
 
@@ -868,15 +940,70 @@ createFromReadableStream<RSCPayload>(getRSCStream()).then(
 );
 ```
 
+## Content Security Policy nonces
+
+A [Content Security Policy][csp] can use a per-response nonce to allow the inline scripts required for RSC hydration without allowing arbitrary inline scripts. The nonce is an HTML concern, so configure it in `entry.ssr.tsx`; it does not need to be passed to `matchRSCServerRequest` or included in the RSC payload.
+
+In RSC Framework Mode, first run `react-router reveal entry.ssr` to create a custom SSR entry. In RSC Data Mode, update your existing SSR entry. Generate a fresh nonce for each document response, then pass it to `routeRSCServerRequest`, the `RSCStaticRouter`, and your CSP response header:
+
+```tsx filename=app/entry.ssr.tsx
+export async function generateHTML(
+  request: Request,
+  serverResponse: Response,
+): Promise<Response> {
+  const nonce = crypto.randomUUID();
+
+  const response = await routeRSCServerRequest({
+    request,
+    serverResponse,
+    createFromReadableStream,
+    nonce,
+    async renderHTML(getPayload, options) {
+      const payload = getPayload();
+      const bootstrapScriptContent =
+        await import.meta.viteRsc.loadBootstrapScriptContent(
+          "index",
+        );
+
+      return renderHTMLToReadableStream(
+        <RSCStaticRouter
+          getPayload={getPayload}
+          nonce={options.nonce}
+        />,
+        {
+          ...options,
+          bootstrapScriptContent,
+          formState: await payload.formState,
+          signal: request.signal,
+        },
+      );
+    },
+  });
+
+  response.headers.set(
+    "Content-Security-Policy",
+    `script-src 'self' 'nonce-${nonce}'`,
+  );
+  return response;
+}
+```
+
+The `nonce` option on `routeRSCServerRequest` applies the nonce to the inline scripts that transfer the RSC payload into the HTML document. Spreading its `renderHTML` options into `renderHTMLToReadableStream` applies the same nonce to scripts generated by React. Passing it to `RSCStaticRouter` makes it the default for nonce-aware components such as `<Links>` and `<ScrollRestoration>`.
+
+The default RSC Framework entry does not generate a nonce. Only generate one when your application also sends a matching CSP header. For statically prerendered pages, prefer CSP hashes or external scripts instead of a per-response nonce.
+
 [picking-a-mode]: ../start/modes
+[csp]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP
 [react-server-components-doc]: https://react.dev/reference/rsc/server-components
 [react-server-functions-doc]: https://react.dev/reference/rsc/server-functions
 [use-client-docs]: https://react.dev/reference/rsc/use-client
 [use-server-docs]: https://react.dev/reference/rsc/use-server
+[asynclocalstorage]: https://nodejs.org/api/async_context.html#class-asynclocalstorage
 [route-module]: ../start/framework/route-module
 [framework-mode]: ../start/modes#framework
 [custom-framework]: ../start/data/custom
 [vite-plugin-rsc]: https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc
+[vite-plugin-react]: https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react
 [match-rsc-server-request]: ../api/rsc/matchRSCServerRequest
 [route-rsc-server-request]: ../api/rsc/routeRSCServerRequest
 [rsc-static-router]: ../api/rsc/RSCStaticRouter

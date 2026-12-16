@@ -35,6 +35,7 @@ export type {
   DataRouteObject,
   DataStrategyFunction,
   DataStrategyFunctionArgs,
+  DataStrategyInitiator as unstable_DataStrategyInitiator,
   DataStrategyMatch,
   DataStrategyResult,
   DataWithResponseInit as UNSAFE_DataWithResponseInit,
@@ -317,8 +318,15 @@ export {
 export { RSCDefaultRootErrorBoundary as UNSAFE_RSCDefaultRootErrorBoundary } from "./lib/rsc/errorBoundaries";
 
 // Re-export of RSC types
-import type { getRequest, matchRSCServerRequest } from "./lib/rsc/server.rsc";
+import type {
+  getRequest,
+  matchRSCServerRequest,
+  responseHeaders,
+  responseStatus,
+} from "./lib/rsc/server.rsc";
 export declare const unstable_getRequest: typeof getRequest;
+export declare const unstable_responseHeaders: typeof responseHeaders;
+export declare const unstable_responseStatus: typeof responseStatus;
 export declare const unstable_matchRSCServerRequest: typeof matchRSCServerRequest;
 
 export type {
@@ -369,6 +377,8 @@ export {
 /** @internal */
 export {
   DataRouterContext as UNSAFE_DataRouterContext,
+  DataRouterDataContext as UNSAFE_DataRouterDataContext,
+  DataRouterNavigationContext as UNSAFE_DataRouterNavigationContext,
   DataRouterStateContext as UNSAFE_DataRouterStateContext,
   FetchersContext as UNSAFE_FetchersContext,
   LocationContext as UNSAFE_LocationContext,
@@ -380,11 +390,8 @@ export {
 /** @internal */
 export {
   hydrationRouteProperties as UNSAFE_hydrationRouteProperties,
-  WithComponentProps as UNSAFE_WithComponentProps,
   withComponentProps as UNSAFE_withComponentProps,
-  WithHydrateFallbackProps as UNSAFE_WithHydrateFallbackProps,
   withHydrateFallbackProps as UNSAFE_withHydrateFallbackProps,
-  WithErrorBoundaryProps as UNSAFE_WithErrorBoundaryProps,
   withErrorBoundaryProps as UNSAFE_withErrorBoundaryProps,
 } from "./lib/components";
 
@@ -430,3 +437,16 @@ export { ServerMode as UNSAFE_ServerMode } from "./lib/server-runtime/mode";
 
 /** @internal */
 export { useScrollRestoration as UNSAFE_useScrollRestoration } from "./lib/dom/lib";
+
+export { useRouteDiscovery as unstable_useRouteDiscovery } from "./lib/dom/ssr/route-discovery";
+export type {
+  ManifestMismatchEvent as unstable_ManifestMismatchEvent,
+  DiscoveryResult as unstable_DiscoveryResult,
+  RouteDiscoveryOptions as unstable_RouteDiscoveryOptions,
+} from "./lib/dom/ssr/route-discovery";
+/** @internal */
+export {
+  RouteDiscoveryRuntime as UNSAFE_RouteDiscoveryRuntime,
+  useCustomRouteDiscovery as UNSAFE_useCustomRouteDiscovery,
+  getCustomPatchRoutesOnNavigationFunction as UNSAFE_getCustomPatchRoutesOnNavigationFunction,
+} from "./lib/dom/ssr/route-discovery";

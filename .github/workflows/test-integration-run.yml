@@ -16,13 +16,20 @@ on:
         required: false
         type: number
         default: 30
+      react_version:
+        description: "Test against this React version instead of the catalog's"
+        required: false
+        type: string
+        default: ""
 
 env:
   CI: true
+  # Disable build caching for now: we've seen cache hits with missing build outputs.
+  WIREIT_CACHE: none
 
 jobs:
   integration:
-    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}"
+    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}${{ inputs.react_version && format(' / react@{0}', inputs.react_version) || '' }}"
 
     runs-on: ${{ inputs.os }}
     steps:
@@ -30,16 +37,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@v6.1.1
 
       - name: Setup node ${{ inputs.node_version }}
         uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node_version }}
           cache: "pnpm"
-
-      - name: Setup wireit cache
-        uses: google/wireit@setup-github-actions-caching/v2.0.4
 
       - name: Disable GitHub Actions Annotations
         run: |
@@ -48,10 +52,17 @@ jobs:
           echo "::remove-matcher owner=eslint-stylish::"
 
       - name: Install deps
+        if: inputs.react_version == ''
         run: pnpm install --frozen-lockfile
 
+      - name: Install deps with React ${{ inputs.react_version }}
+        if: inputs.react_version != ''
+        env:
+          REACT_VERSION: ${{ inputs.react_version }}
+        run: scripts/use-react-version.sh "$REACT_VERSION"
+
       - name: Install Playwright
-        run: npx playwright install --with-deps ${{ inputs.browser }}
+        run: pnpm exec playwright install --with-deps ${{ inputs.browser }}
 
       - name: Run Integration Tests ${{ inputs.browser }}
         run: "pnpm test:integration --project=${{ inputs.browser }}"

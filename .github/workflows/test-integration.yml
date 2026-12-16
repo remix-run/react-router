@@ -20,8 +20,12 @@ on:
       - "pnpm-workspace.yaml"
       - "build.utils.ts"
       - "build.utils.d.ts"
+      - "scripts/use-react-version.sh"
+      - ".github/workflows/test-integration.yml"
+      - ".github/workflows/test-integration-run.yml"
       - "!**/*.md"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/**"
       - "integration/**"
@@ -30,6 +34,9 @@ on:
       - "pnpm-workspace.yaml"
       - "build.utils.ts"
       - "build.utils.d.ts"
+      - "scripts/use-react-version.sh"
+      - ".github/workflows/test-integration.yml"
+      - ".github/workflows/test-integration-run.yml"
       - "!**/*.md"
 
 concurrency:
@@ -63,9 +70,6 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "Selected integration suite: full (push to main)"
             echo "type=full" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.pull_request.head.ref }}" = "v8" ]; then
-            echo "Selected integration suite: dev (v8 PR)"
-            echo "type=dev" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.pull_request.draft }}" = "true" ]; then
             echo "Selected integration suite: base (draft PR)"
             echo "type=base" >> "$GITHUB_OUTPUT"
@@ -97,6 +101,18 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
+
+  # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
+  integration-chromium-react-latest:
+    name: "Chromium (24, React 19.3.1)"
+    needs: changes
+    if: github.repository == 'remix-run/react-router'
+    uses: ./.github/workflows/test-integration-run.yml
+    with:
+      os: "ubuntu-latest"
+      node_version: "24"
+      browser: "chromium"
+      react_version: "19.3.1"
 
   # dev/full add Node 22/Chromium
   integration-chromium-node-22:
@@ -142,6 +158,7 @@ jobs:
       os: "macos-latest"
       node_version: "24"
       browser: "webkit"
+      timeout: 40
 
   # full adds Node 22/Firefox
   integration-firefox-node-22:
@@ -164,3 +181,4 @@ jobs:
       os: "macos-latest"
       node_version: "22.22"
       browser: "webkit"
+      timeout: 40
