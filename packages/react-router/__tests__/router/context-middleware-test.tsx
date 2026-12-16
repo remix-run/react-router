@@ -3124,6 +3124,25 @@ describe("context/middleware", () => {
         },
       );
 
+      // Same origin as the server-side request, but the browser may resolve it
+      // against a different public origin (for example behind a proxy)
+      it("rejects an implicit external location that names the request host", async () => {
+        let handler = createStaticHandler([
+          {
+            path: "/parent",
+            middleware: [async () => rawRedirect("///localhost/path")],
+            loader: () => "",
+          },
+        ]);
+        let request = new Request("http://localhost/parent");
+        await expect(
+          handler.query(request, {
+            generateMiddlewareResponse: async (q) =>
+              respondWithJson(await q(request)),
+          }),
+        ).rejects.toThrow("External navigation is not allowed");
+      });
+
       it.each(ALLOWED_REDIRECT_LOCATIONS)(
         "allows raw redirects to %j",
         async (location) => {

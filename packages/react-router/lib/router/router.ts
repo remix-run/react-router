@@ -83,7 +83,10 @@ import {
 import type { DataRouteMatcher } from "./matcher";
 import { V6RegExMatcher } from "./matcher";
 import { getRoutePatternMatcher } from "./matcher-route-pattern.preload";
-import { validateNavigationTarget } from "./navigation";
+import {
+  validateDocumentNavigationTarget,
+  validateNavigationTarget,
+} from "./navigation";
 
 ////////////////////////////////////////////////////////////////////////////////
 //#region Types and Constants
@@ -7211,6 +7214,10 @@ async function withRedirectCheck<T>(
 function validateRedirectResponse(result: unknown, request: Request) {
   if (isRedirectResponse(result)) {
     let location = result.headers.get("Location")!;
+    // The browser may resolve the location against a different origin than
+    // the request URL (for example behind a proxy), so also apply the
+    // origin-independent check that redirect() uses
+    validateDocumentNavigationTarget(location);
     validateNavigationTarget(
       location,
       location,

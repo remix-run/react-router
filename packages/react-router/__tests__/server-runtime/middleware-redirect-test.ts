@@ -6,6 +6,7 @@ function rawRedirect(location: string) {
 }
 
 function createHandler(location: string, handleError = jest.fn()) {
+  let middleware = [async () => rawRedirect(location)];
   let build = mockServerBuild(
     {
       root: { default: true },
@@ -13,7 +14,15 @@ function createHandler(location: string, handleError = jest.fn()) {
         parentId: "root",
         path: "page",
         default: true,
-        middleware: [async () => rawRedirect(location)],
+        middleware,
+        loader: () => null,
+        action: () => null,
+      },
+      // No default export, so requests are handled as a resource route
+      "routes/resource": {
+        parentId: "root",
+        path: "resource",
+        middleware,
         loader: () => null,
       },
     },
@@ -28,16 +37,24 @@ const IMPLICIT_EXTERNAL_LOCATION = "///other.example/path";
 
 describe("redirects returned from route middleware", () => {
   it.each([
-    ["document", "http://app.example/page"],
-    ["single fetch", "http://app.example/page.data"],
+    ["document", new Request("http://app.example/page")],
+    ["single fetch loader", new Request("http://app.example/page.data")],
+    [
+      "single fetch action",
+      new Request("http://app.example/page.data", {
+        method: "POST",
+        body: new URLSearchParams({ a: "1" }),
+      }),
+    ],
+    ["resource route", new Request("http://app.example/resource")],
   ])(
     "responds with a 500 for an implicit external location on a %s request",
-    async (_, url) => {
+    async (_, request) => {
       let handleError = jest.fn();
       let response = await createHandler(
         IMPLICIT_EXTERNAL_LOCATION,
         handleError,
-      )(new Request(url));
+      )(request);
 
       expect(response.status).toBe(500);
       expect(response.headers.get("Location")).toBeNull();
