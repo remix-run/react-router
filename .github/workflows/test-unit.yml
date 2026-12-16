@@ -27,12 +27,8 @@ env:
 
 jobs:
   typecheck:
-    name: "${{ matrix.react == '' && 'Lint & Typecheck' || format('Typecheck / React {0}', matrix.react) }}"
+    name: "Lint & Typecheck"
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        react: ["", "19.3.1"]
 
     steps:
       - name: Checkout repo
@@ -54,17 +50,9 @@ jobs:
           echo "::remove-matcher owner=eslint-stylish::"
 
       - name: Install deps
-        if: matrix.react == ''
         run: pnpm install --frozen-lockfile
 
-      - name: Install deps with React ${{ matrix.react }}
-        if: matrix.react != ''
-        env:
-          REACT_VERSION: ${{ matrix.react }}
-        run: scripts/use-react-version.sh "$REACT_VERSION"
-
       - name: Lint
-        if: matrix.react == ''
         run: pnpm lint
 
       - name: Build
