@@ -55,14 +55,11 @@ jobs:
     outputs:
       type: ${{ steps.suites.outputs.type }}
     steps:
-      # Need to checkout the repo so we can use the `gh` CLI
-      - name: Checkout repo
-        uses: actions/checkout@v7
-
       - name: Select integration suites
         id: suites
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         # If `gh pr diff` exits with a non-zero code, it might be because the PR
         # has >300 files, or it could be for any number of unknown reasons.  If
         # that happens take the conservative route and run the larger `dev` suite.
@@ -75,7 +72,7 @@ jobs:
             echo "type=base" >> "$GITHUB_OUTPUT"
           else
             set +e
-            OUTPUT=$(gh pr diff "${{ github.event.pull_request.number }}" --name-only)
+            OUTPUT=$(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only)
             CODE=$?
             set -e
 
@@ -94,7 +91,6 @@ jobs:
   # base only runs Node 24/Chromium
   integration-chromium:
     name: "Chromium (24)"
-    needs: changes
     if: github.repository == 'remix-run/react-router'
     uses: ./.github/workflows/test-integration-run.yml
     with:
@@ -105,7 +101,6 @@ jobs:
   # base also runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
     name: "Chromium (24, React 19.3.1)"
-    needs: changes
     if: github.repository == 'remix-run/react-router'
     uses: ./.github/workflows/test-integration-run.yml
     with:

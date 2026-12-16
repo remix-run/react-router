@@ -61,8 +61,45 @@ jobs:
           REACT_VERSION: ${{ inputs.react_version }}
         run: scripts/use-react-version.sh "$REACT_VERSION"
 
-      - name: Install Playwright
+      - name: Get Playwright version
+        id: playwright
+        shell: bash
+        run: |
+          version=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        if: inputs.browser != 'msedge'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~/AppData/Local/ms-playwright
+          key: playwright-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Playwright (Chromium headless shell)
+        if: inputs.browser == 'chromium' && steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --only-shell chromium
+
+      - name: Install Playwright (non-Chromium)
+        if: inputs.browser != 'chromium' && inputs.browser != 'msedge' && steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --with-deps ${{ inputs.browser }}
+
+      - name: Install Playwright system deps (Firefox Linux)
+        if: inputs.browser == 'firefox' && runner.os == 'Linux' && steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps firefox
+
+      - name: Ensure Microsoft Edge is installed
+        if: inputs.browser == 'msedge'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")) {
+            pnpm exec playwright install --with-deps msedge
+          } else {
+            Write-Host "Using preinstalled Microsoft Edge"
+          }
 
       - name: Run Integration Tests ${{ inputs.browser }}
         run: "pnpm test:integration --project=${{ inputs.browser }}"
