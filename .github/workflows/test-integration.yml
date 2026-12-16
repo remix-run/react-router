@@ -121,6 +121,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "22.22"
       browser: "chromium"
+      shards: 4
 
   # dev/full add Node 24/Firefox
   integration-firefox:
@@ -132,6 +133,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "firefox"
+      shards: 4
 
   # dev/full add Node 24/Edge
   integration-msedge:
@@ -143,9 +145,10 @@ jobs:
       os: "windows-latest"
       node_version: "24"
       browser: "msedge"
+      shards: 4
       timeout: 60
 
-  # dev/full add Node 24/WebKit
+  # dev/full add Node 24/WebKit (4 shards on dev PRs; 2 on full pushes so WebKit 24 + 22 stay under the 5 macOS cap)
   integration-webkit:
     name: "WebKit (24)"
     needs: changes
@@ -155,6 +158,7 @@ jobs:
       os: "macos-latest"
       node_version: "24"
       browser: "webkit"
+      shards: ${{ needs.changes.outputs.type == 'dev' && 4 || 2 }}
       timeout: 40
 
   # full adds Node 22/Firefox
@@ -167,6 +171,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "22.22"
       browser: "firefox"
+      shards: 4
 
   # full adds Node 22/WebKit
   integration-webkit-node-22:
@@ -178,4 +183,5 @@ jobs:
       os: "macos-latest"
       node_version: "22.22"
       browser: "webkit"
+      shards: 2
       timeout: 40

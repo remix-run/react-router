@@ -80,7 +80,7 @@ jobs:
       - name: Cache Playwright browsers
         id: playwright-cache
         if: inputs.browser != 'msedge'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cache/ms-playwright
@@ -88,17 +88,9 @@ jobs:
             ~/AppData/Local/ms-playwright
           key: playwright-v2-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright.outputs.version }}
 
-      - name: Install Playwright (Chromium)
-        if: inputs.browser == 'chromium' && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-
-      - name: Install Playwright (non-Chromium)
-        if: inputs.browser != 'chromium' && inputs.browser != 'msedge' && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps ${{ inputs.browser }}
-
-      - name: Install Playwright system deps (Firefox Linux)
-        if: inputs.browser == 'firefox' && runner.os == 'Linux' && steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps firefox
+      - name: Install Playwright (${{ inputs.browser }})
+        if: inputs.browser != 'msedge' && steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install ${{ inputs.browser }}
 
       - name: Ensure Microsoft Edge is installed
         if: inputs.browser == 'msedge'
