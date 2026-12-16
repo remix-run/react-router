@@ -48,16 +48,26 @@ describe("prerender redirect HTML", () => {
   // The meta refresh must resolve where a Location header would: a leading
   // quote is kept with a `./` prefix so the refresh steps don't strip it, and a
   // leading control character is dropped as the URL parser drops it
+  // The anchor is read as a URL, so it keeps the location as given
   test.each([
-    ["'//other.example/target", "./'//other.example/target"],
-    ['"//other.example/target', "./&quot;//other.example/target"],
-    ["\f/target", "/target"],
-  ])("writes %j to the meta refresh as %s", (location, expected) => {
+    [
+      "'//other.example/target",
+      "./'//other.example/target",
+      "'//other.example/target",
+    ],
+    [
+      '"//other.example/target',
+      "./&quot;//other.example/target",
+      "&quot;//other.example/target",
+    ],
+    ["\f/target", "/target", "\f/target"],
+  ])("writes %j to the meta refresh as %s", (location, meta, href) => {
     let html = getPrerenderRedirectHtml(
       new Response(null, { status: 301, headers: { Location: location } }),
       "/source",
     );
-    expect(html).toContain(`content="0;url=${expected}"`);
+    expect(html).toContain(`content="0;url=${meta}"`);
+    expect(html).toContain(`href="${href}"`);
   });
 
   test("escapes the source pathname as text", () => {

@@ -1,3 +1,4 @@
+import { SINGLE_FETCH_REDIRECT_STATUS } from "../../lib/dom/ssr/single-fetch";
 import { createRedirectErrorDigest } from "../../lib/errors";
 import { injectRSCPayload } from "../../lib/rsc/html-stream/server";
 import { routeRSCServerRequest } from "../../lib/rsc/server.ssr";
@@ -517,8 +518,10 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
     return readStream(response.body!);
   }
 
-  // The meta refresh must send the browser where a Location header would. A
-  // stripped leading quote would resolve to other.example instead.
+  // The meta refresh must resolve to the URL a Location header resolves to. A
+  // stripped leading quote would resolve to other.example instead. (An HTTP
+  // redirect can also carry the original fragment forward; a meta refresh does
+  // not, and the server never sees the fragment, so that is not modeled here.)
   it.each([
     "'//other.example/x",
     '"//other.example/x',
@@ -529,7 +532,7 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
     "https://remix.run/dest?x=1",
     "https://example.com/",
   ])(
-    "resolves the meta refresh for %j to the Location header's destination",
+    "resolves the meta refresh for %j to the URL a Location header resolves to",
     async (location) => {
       let expected = new URL(location, documentUrl).href;
       for (let retry of [false, true]) {
@@ -582,5 +585,88 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
       await tick();
       expect(onCancel).toHaveBeenCalled();
     }
+  });
+
+  function renderShell() {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("<html><body>error</body></html>"));
+        controller.close();
+      },
+    });
+  }
+
+  describe("a redirect the renderer throws", () => {
+    function throwRedirect(location: string) {
+      return routeRSCServerRequest({
+        request: new Request(documentUrl),
+        serverResponse: new Response(createRSCStream().stream),
+        createFromReadableStream: async (body) => {
+          await readStream(body);
+          return { type: "render" } as never;
+        },
+        async renderHTML() {
+          throw new Response(null, {
+            status: 302,
+            headers: { Location: location },
+          });
+        },
+      });
+    }
+
+    it("is returned with the location as given", async () => {
+      let response = await throwRedirect("'//other.example/x");
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe("'//other.example/x");
+    });
+
+    it("is rejected for an implicit external location", async () => {
+      await expect(throwRedirect("///other.example/path")).rejects.toThrow(
+        "External navigation is not allowed",
+      );
+    });
+  });
+
+  describe("a single fetch redirect payload", () => {
+    function getSingleFetchRedirect(location: string) {
+      return routeRSCServerRequest({
+        request: new Request(documentUrl),
+        serverResponse: new Response(createRSCStream().stream, {
+          status: SINGLE_FETCH_REDIRECT_STATUS,
+        }),
+        createFromReadableStream: async (body) => {
+          await readStream(body);
+          return {
+            type: "redirect",
+            location,
+            status: 302,
+            reload: false,
+            replace: false,
+          } as never;
+        },
+        // Only reached when the redirect is rejected
+        renderHTML: async () => renderShell(),
+      });
+    }
+
+    it.each(["/dest?x=1", "'//other.example/x", "https://other.example/x"])(
+      "redirects to %j with the location as given",
+      async (location) => {
+        let response = await getSingleFetchRedirect(location);
+        expect(response.status).toBe(302);
+        expect(response.headers.get("Location")).toBe(location);
+      },
+    );
+
+    // The rejection falls through to the error render, as an invalid protocol
+    // already did before this change
+    it.each(["///other.example/path", "javascript:alert(1)"])(
+      "does not redirect to the rejected location %j",
+      async (location) => {
+        let response = await getSingleFetchRedirect(location);
+        expect(response.status).toBe(500);
+        expect(response.headers.get("Location")).toBeNull();
+      },
+    );
   });
 });

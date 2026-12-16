@@ -14,6 +14,7 @@ import {
   createDataRouteMatcher,
   hasInvalidProtocol,
   isMutationMethod,
+  isRedirectResponse,
   type StaticHandlerContext,
 } from "../router/router";
 import { validateDocumentNavigationTarget } from "../router/navigation";
@@ -326,6 +327,14 @@ export async function routeRSCServerRequest({
     });
   } catch (error) {
     if (error instanceof Response) {
+      // A renderer can throw a redirect directly instead of reporting it
+      // through `onError`, so it gets the same check
+      if (isRedirectResponse(error)) {
+        validateRedirectLocation(
+          error.headers.get("Location")!,
+          new URL(request.url),
+        );
+      }
       return error;
     }
 

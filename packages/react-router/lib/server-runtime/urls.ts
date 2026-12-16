@@ -31,6 +31,9 @@ export function validateRedirectLocation(
 // quote. That would turn the relative path `'//host/path` into `//host/path`.
 // Drop the leading control characters and spaces the URL parser drops, so the
 // destination matches the Location header, then prefix `./` if a quote follows.
+// Unlike a Location header, a meta refresh resolves against the document's base
+// URL, so a `<base href>` in the rendered document still applies.
+// @react-router/dev keeps a copy in vite/prerender-redirect.ts.
 export function toMetaRefreshUrl(location: string): string {
   let start = 0;
   while (location.charCodeAt(start) <= 32) start++;
