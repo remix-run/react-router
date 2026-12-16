@@ -26,36 +26,8 @@ env:
   WIREIT_CACHE: none
 
 jobs:
-  lint:
-    name: "Lint"
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
-
-      - name: Setup node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Disable GitHub Actions Annotations
-        run: |
-          echo "::remove-matcher owner=tsc::"
-          echo "::remove-matcher owner=eslint-compact::"
-          echo "::remove-matcher owner=eslint-stylish::"
-
-      - name: Install deps
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
   typecheck:
-    name: "Typecheck${{ matrix.react && format(' / React {0}', matrix.react) || '' }}"
+    name: "${{ matrix.react == '' && 'Lint & Typecheck' || format('Typecheck / React {0}', matrix.react) }}"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -90,6 +62,10 @@ jobs:
         env:
           REACT_VERSION: ${{ matrix.react }}
         run: scripts/use-react-version.sh "$REACT_VERSION"
+
+      - name: Lint
+        if: matrix.react == ''
+        run: pnpm lint
 
       - name: Build
         run: pnpm build
@@ -145,4 +121,4 @@ jobs:
         run: pnpm build
 
       - name: Run tests
-        run: pnpm test --maxWorkers=100%
+        run: pnpm test
