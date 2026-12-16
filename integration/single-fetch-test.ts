@@ -2698,10 +2698,10 @@ test.describe("single-fetch", () => {
     expect(res.status).toEqual(203);
 
     // Errors
-    res = await fixture.requestDocument("/a?error");
+    res = await fixture.requestDocument("/t22?error");
     expect(res.status).toEqual(401);
 
-    res = await fixture.requestSingleFetchData("/a.data?error");
+    res = await fixture.requestSingleFetchData("/t22.data?error");
     expect(res.status).toEqual(401);
 
     res = await fixture.requestDocument("/t22/b?error");
