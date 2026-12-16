@@ -2,15 +2,13 @@ name: Integration Test
 
 # Incrementally comprehensive based on the type of change:
 #
-# | Type | Description                        | Test Runs                                           |
-# |------|------------------------------------|-----------------------------------------------------|
-# | base | Non-docs and draft PRs             | Chromium (Node 24).                                 |
-# | dev  | @react-router/dev or v8 branch PRs | + Firefox/Webkit/Edge (Node 24), Chromium (Node 22) |
-# | full | Commits on `main`                  | + Firefox/Webkit (Node 22)                          |
+# | Type | Description                        | Test Runs                                                         |
+# |------|------------------------------------|-------------------------------------------------------------------|
+# | base | Non-docs and draft PRs             | Chromium (Node 24).                                               |
+# | dev  | @react-router/dev or v8 branch PRs | + React latest, Firefox/Webkit/Edge (Node 24), Chromium (Node 22) |
+# | full | Commits on `main` & release PRs    | + Firefox/Webkit (Node 22)                                        |
 
 on:
-  schedule:
-    - cron: "0 7 * * *"
   push:
     branches:
       - main
@@ -62,16 +60,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         # If `gh pr diff` exits with a non-zero code, it might be because the PR
         # has >300 files, or it could be for any number of unknown reasons.  If
         # that happens take the conservative route and run the larger `dev` suite.
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "schedule" ]; then
-            echo "Selected integration suite: full (${{ github.event_name }})"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "Selected integration suite: full (push to main)"
             echo "type=full" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.pull_request.draft }}" = "true" ]; then
             echo "Selected integration suite: base (draft PR)"
             echo "type=base" >> "$GITHUB_OUTPUT"
+          elif [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] && [[ "$HEAD_REF" =~ ^(release|hotfix)-v[0-9]+-pr$ ]]; then
+            echo "Selected integration suite: full (release PR: $HEAD_REF)"
+            echo "type=full" >> "$GITHUB_OUTPUT"
           else
             set +e
             OUTPUT=$(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only)
@@ -101,7 +104,7 @@ jobs:
       browser: "chromium"
       shards: 8
 
-  # dev/full/nightly run Node 24/Chromium on the latest React; the catalog pins the oldest we support
+  # dev/full run Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
     name: "Chromium (24, React 19.3.1)"
     needs: changes
