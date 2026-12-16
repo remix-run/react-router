@@ -1,5 +1,16 @@
 # `@react-router/architect`
 
+## v8.5.5
+
+### Patch Changes
+
+- Don't return expired sessions from `createArcTableSessionStorage` when the `ttl` attribute is set ([#15886](https://github.com/remix-run/react-router/pull/15886))
+  - DynamoDB deletes expired items lazily and reads still return them until then, so `getSession` now treats an item whose TTL has passed as missing, matching the memory and file session storages
+- Improve handling of invalid sessions in Architect table session storage ([#15940](https://github.com/remix-run/react-router/pull/15940))
+- Updated dependencies:
+  - [`react-router@8.5.5`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.5)
+  - [`@react-router/node@8.5.5`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.5)
+
 ## v8.5.4
 
 ### Patch Changes
