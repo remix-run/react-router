@@ -452,6 +452,12 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
           `,
 
           // discover="none"
+          "app/routes/no-discover-start.tsx": js`
+            import { Link } from "react-router";
+            export default function NoDiscoverStart() {
+              return <Link to="/no-discover">/no-discover</Link>;
+            }
+          `,
           "app/routes/no-discover.tsx": js`
             import { Link, Outlet, useLoaderData } from "react-router";
             export function loader() {
@@ -854,7 +860,19 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
     test('does not prefetch links with discover="none"', async ({ page }) => {
       let app = new PlaywrightFixture(appFixture, page);
 
-      await app.goto("/no-discover", true);
+      await app.goto("/no-discover-start", true);
+      expect(
+        await page.evaluate(() =>
+          Object.keys((window as any).__reactRouterManifest.routes),
+        ),
+      ).toEqual([
+        "root",
+        "routes/no-discover-start",
+        "routes/_index",
+        "routes/no-discover",
+      ]);
+
+      await app.clickLink("/no-discover");
       await page.waitForSelector("#a");
       await new Promise((resolve) => setTimeout(resolve, 250));
 
@@ -863,7 +881,12 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
         await page.evaluate(() =>
           Object.keys((window as any).__reactRouterManifest.routes),
         ),
-      ).toEqual(["root", "routes/no-discover", "routes/_index"]);
+      ).toEqual([
+        "root",
+        "routes/no-discover-start",
+        "routes/_index",
+        "routes/no-discover",
+      ]);
 
       // /no-discover/b gets discovered on click
       await app.clickLink("/no-discover/b");
@@ -875,8 +898,9 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
         ),
       ).toEqual([
         "root",
-        "routes/no-discover",
+        "routes/no-discover-start",
         "routes/_index",
+        "routes/no-discover",
         "routes/no-discover.b",
       ]);
     });
