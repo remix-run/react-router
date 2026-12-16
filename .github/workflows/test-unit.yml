@@ -26,6 +26,77 @@ env:
   WIREIT_CACHE: none
 
 jobs:
+  lint:
+    name: "Lint"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Disable GitHub Actions Annotations
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-compact::"
+          echo "::remove-matcher owner=eslint-stylish::"
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+  typecheck:
+    name: "Typecheck${{ matrix.react && format(' / React {0}', matrix.react) || '' }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        react: ["", "19.3.1"]
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Disable GitHub Actions Annotations
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-compact::"
+          echo "::remove-matcher owner=eslint-stylish::"
+
+      - name: Install deps
+        if: matrix.react == ''
+        run: pnpm install --frozen-lockfile
+
+      - name: Install deps with React ${{ matrix.react }}
+        if: matrix.react != ''
+        env:
+          REACT_VERSION: ${{ matrix.react }}
+        run: scripts/use-react-version.sh "$REACT_VERSION"
+
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
   test:
     name: "Node ${{ matrix.node }}${{ matrix.react && format(' / React {0}', matrix.react) || '' }}"
     runs-on: ubuntu-latest
@@ -53,7 +124,6 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-          check-latest: true
 
       - name: Disable GitHub Actions Annotations
         run: |
@@ -74,11 +144,5 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Lint
-        run: pnpm lint
-
       - name: Run tests
-        run: pnpm test
+        run: pnpm test --maxWorkers=100%
