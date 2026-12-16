@@ -1131,21 +1131,7 @@ export class RenderErrorBoundary extends React.Component<
     // fallback branch so React unmounts the crashed subtree instead of reusing
     // potentially corrupted layout state.
     let result =
-      error === undefined ? (
-        <RouteErrorContext.Provider
-          value={error}
-          children={this.props.children}
-        />
-      ) : this.state.errorSource === "data" ? (
-        <RouteErrorContext.Provider value={error}>
-          <RenderedRoute
-            match={this.props.match}
-            hasError={true}
-            routeContext={this.props.routeContext}
-            children={this.props.component}
-          />
-        </RouteErrorContext.Provider>
-      ) : (
+      error !== undefined && this.state.errorSource !== "data" ? (
         <RouteContext.Provider value={this.props.routeContext}>
           <IsDataRouteContext.Provider
             value={this.props.routeContext.isDataRoute}
@@ -1164,6 +1150,19 @@ export class RenderErrorBoundary extends React.Component<
             </RouteIdContext.Provider>
           </IsDataRouteContext.Provider>
         </RouteContext.Provider>
+      ) : (
+        <RouteErrorContext.Provider value={error}>
+          {error !== undefined ? (
+            <RenderedRoute
+              match={this.props.match}
+              hasError={true}
+              routeContext={this.props.routeContext}
+              children={this.props.component}
+            />
+          ) : (
+            this.props.children
+          )}
+        </RouteErrorContext.Provider>
       );
 
     if (this.context) {
