@@ -182,3 +182,4 @@ jobs:
       node_version: "22.22"
       browser: "webkit"
       timeout: 40
+# baseline measurement trigger
