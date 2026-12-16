@@ -251,6 +251,10 @@ export type ReactRouterConfig = {
    * to resource routes). Supports micromatch glob patterns (`*` to match one segment,
    * `**` to match multiple).
    *
+   * React Router's `Origin` header check is best-effort hardening and should not be
+   * relied on as a standalone CSRF security boundary; continue using standard
+   * protections such as `SameSite` session cookies.
+   *
    * ```tsx
    * export default {
    *   allowedActionOrigins: [
