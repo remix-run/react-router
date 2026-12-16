@@ -5360,8 +5360,13 @@ export function createStaticHandler(
         : undefined;
     },
     match,
-    query,
-    queryRoute,
+    // Every redirect the handler returns or throws gets the same external
+    // navigation check, whichever path produced it: a loader or action,
+    // middleware, an error render, or lazily loaded route properties
+    query: (request, opts) =>
+      withRedirectCheck(request, () => query(request, opts)),
+    queryRoute: (request, opts) =>
+      withRedirectCheck(request, () => queryRoute(request, opts)),
   };
 }
 
@@ -7184,6 +7189,35 @@ async function convertDataStrategyResultToDataResult(
   }
 
   return { type: ResultType.data, data: result };
+}
+
+// Throws if a redirect Response returned or thrown by `run` leaves the origin
+// without an explicit external location. A thrown Response stays thrown.
+async function withRedirectCheck<T>(
+  request: Request,
+  run: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    validateRedirectResponse(error, request);
+    throw error;
+  }
+  validateRedirectResponse(result, request);
+  return result;
+}
+
+function validateRedirectResponse(result: unknown, request: Request) {
+  if (isRedirectResponse(result)) {
+    let location = result.headers.get("Location")!;
+    validateNavigationTarget(
+      location,
+      location,
+      new URL(request.url),
+      "allow-explicit",
+    );
+  }
 }
 
 // Support relative routing in internal redirects
