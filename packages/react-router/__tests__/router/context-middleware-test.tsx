@@ -50,6 +50,40 @@ function respondWithJson(staticContext: StaticHandlerContext | Response) {
   );
 }
 
+// Locations that only become external once the browser parses them. The
+// navigation validator tests cover every form; these tests cover each way a
+// redirect can leave the static handler.
+const IMPLICIT_EXTERNAL_LOCATIONS = ["///example.com/path", "/\\example.com/path"];
+
+const ALLOWED_REDIRECT_LOCATIONS = [
+  "/target",
+  "target",
+  "https://example.com/path",
+  "//example.com/path",
+];
+
+function rawRedirect(location: string) {
+  return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+// A middleware redirect can be thrown or returned, before or after next()
+function getRawRedirectMiddlewares(location: string): MiddlewareFunction[] {
+  return [
+    async () => {
+      throw rawRedirect(location);
+    },
+    async () => rawRedirect(location),
+    async (_, next) => {
+      await next();
+      throw rawRedirect(location);
+    },
+    async (_, next) => {
+      await next();
+      return rawRedirect(location);
+    },
+  ];
+}
+
 describe("context/middleware", () => {
   // Simple context for just asserting that middlewares execute
   let countContext = createContext(0);
@@ -3071,6 +3105,190 @@ describe("context/middleware", () => {
         expect(response.status).toBe(302);
         expect(response.headers.get("Location")).toBe("/target");
       });
+
+      it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+        "rejects raw redirects to an implicit external location: %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            await expect(
+              handler.query(request, {
+                generateMiddlewareResponse: async (q) =>
+                  respondWithJson(await q(request)),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          }
+        },
+      );
+
+      // Same origin as the server-side request, but the browser may resolve it
+      // against a different public origin (for example behind a proxy)
+      it("rejects an implicit external location that names the request host", async () => {
+        let handler = createStaticHandler([
+          {
+            path: "/parent",
+            middleware: [async () => rawRedirect("///localhost/path")],
+            loader: () => "",
+          },
+        ]);
+        let request = new Request("http://localhost/parent");
+        await expect(
+          handler.query(request, {
+            generateMiddlewareResponse: async (q) =>
+              respondWithJson(await q(request)),
+          }),
+        ).rejects.toThrow("External navigation is not allowed");
+
+        // A raw redirect from a loader gets the same check
+        let loaderHandler = createStaticHandler([
+          { path: "/parent", loader: () => rawRedirect("///localhost/path") },
+        ]);
+        await expect(
+          loaderHandler.query(new Request("http://localhost/parent")),
+        ).rejects.toThrow("External navigation is not allowed");
+      });
+
+      it.each(ALLOWED_REDIRECT_LOCATIONS)(
+        "allows raw redirects to %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            let response = (await handler.query(request, {
+              generateMiddlewareResponse: async (q) =>
+                respondWithJson(await q(request)),
+            })) as Response;
+            expect(response.headers.get("Location")).toBe(location);
+          }
+        },
+      );
+
+      it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+        "rejects an implicit external redirect %j from the error render",
+        async (location) => {
+          let handler = createStaticHandler([
+            {
+              path: "/parent",
+              middleware: [
+                async () => {
+                  throw new Error("broken");
+                },
+              ],
+              loader: () => "",
+            },
+          ]);
+          let request = new Request("http://localhost/parent");
+          await expect(
+            handler.query(request, {
+              generateMiddlewareResponse: async (q, opts) => {
+                if (opts?.isErrorRender) {
+                  throw rawRedirect(location);
+                }
+                return respondWithJson(await q(request));
+              },
+            }),
+          ).rejects.toThrow("External navigation is not allowed");
+        },
+      );
+
+      describe("when no route matches or the method is not allowed", () => {
+        function getHandler() {
+          return createStaticHandler([{ path: "/parent", loader: () => "" }]);
+        }
+
+        it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+          "rejects an implicit external redirect %j on a 404",
+          async (location) => {
+            await expect(
+              getHandler().query(new Request("http://localhost/missing"), {
+                generateMiddlewareResponse: async () => rawRedirect(location),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          },
+        );
+
+        it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+          "rejects an implicit external redirect %j on a 405",
+          async (location) => {
+            await expect(
+              getHandler().query(
+                new Request("http://localhost/parent", { method: "PROPFIND" }),
+                {
+                  generateMiddlewareResponse: async () => rawRedirect(location),
+                },
+              ),
+            ).rejects.toThrow("External navigation is not allowed");
+          },
+        );
+
+        function getUnmatchedRequests() {
+          return [
+            new Request("http://localhost/missing"),
+            new Request("http://localhost/parent", { method: "PROPFIND" }),
+          ];
+        }
+
+        it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+          "rejects an implicit external redirect %j thrown on a 404 and a 405",
+          async (location) => {
+            for (let request of getUnmatchedRequests()) {
+              await expect(
+                getHandler().query(request, {
+                  generateMiddlewareResponse: async () => {
+                    throw rawRedirect(location);
+                  },
+                }),
+              ).rejects.toThrow("External navigation is not allowed");
+            }
+          },
+        );
+
+        it.each(ALLOWED_REDIRECT_LOCATIONS)(
+          "still throws the redirect Response %j on a 404 and a 405",
+          async (location) => {
+            for (let request of getUnmatchedRequests()) {
+              let thrown: unknown;
+              let resolved = false;
+              await getHandler()
+                .query(request, {
+                  generateMiddlewareResponse: async () => {
+                    throw rawRedirect(location);
+                  },
+                })
+                .then(
+                  () => (resolved = true),
+                  (e) => (thrown = e),
+                );
+              expect(resolved).toBe(false);
+              expect(isResponse(thrown)).toBe(true);
+              expect((thrown as Response).headers.get("Location")).toBe(
+                location,
+              );
+            }
+          },
+        );
+
+        it.each(ALLOWED_REDIRECT_LOCATIONS)(
+          "allows a redirect to %j on a 404 and a 405",
+          async (location) => {
+            let requests = [
+              new Request("http://localhost/missing"),
+              new Request("http://localhost/parent", { method: "PROPFIND" }),
+            ];
+            for (let request of requests) {
+              let response = (await getHandler().query(request, {
+                generateMiddlewareResponse: async () => rawRedirect(location),
+              })) as Response;
+              expect(response.headers.get("Location")).toBe(location);
+            }
+          },
+        );
+      });
     });
   });
 
@@ -4086,6 +4304,101 @@ describe("context/middleware", () => {
 
         expect(response.status).toBe(302);
         expect(response.headers.get("Location")).toBe("/target");
+      });
+
+      it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+        "rejects raw redirects to an implicit external location: %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            await expect(
+              handler.queryRoute(request, {
+                generateMiddlewareResponse: (q) => q(request),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          }
+        },
+      );
+
+      it.each(ALLOWED_REDIRECT_LOCATIONS)(
+        "allows raw redirects to %j",
+        async (location) => {
+          for (let middleware of getRawRedirectMiddlewares(location)) {
+            let handler = createStaticHandler([
+              { path: "/parent", middleware: [middleware], loader: () => "" },
+            ]);
+            let request = new Request("http://localhost/parent");
+            let response = (await handler.queryRoute(request, {
+              generateMiddlewareResponse: (q) => q(request),
+            })) as Response;
+            expect(response.headers.get("Location")).toBe(location);
+          }
+        },
+      );
+
+      describe("when lazy middleware throws a redirect while loading", () => {
+        function getHandler(location: string) {
+          return createStaticHandler([
+            {
+              path: "/parent",
+              lazy: {
+                middleware: async () => {
+                  throw rawRedirect(location);
+                },
+              },
+              loader: () => "",
+            },
+          ]);
+        }
+
+        it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+          "rejects an implicit external redirect %j from queryRoute",
+          async (location) => {
+            let request = new Request("http://localhost/parent");
+            await expect(
+              getHandler(location).queryRoute(request, {
+                generateMiddlewareResponse: (q) => q(request),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          },
+        );
+
+        it.each(IMPLICIT_EXTERNAL_LOCATIONS)(
+          "rejects an implicit external redirect %j from query",
+          async (location) => {
+            let request = new Request("http://localhost/parent");
+            await expect(
+              getHandler(location).query(request, {
+                generateMiddlewareResponse: async (q) =>
+                  respondWithJson(await q(request)),
+              }),
+            ).rejects.toThrow("External navigation is not allowed");
+          },
+        );
+
+        it.each(ALLOWED_REDIRECT_LOCATIONS)(
+          "still throws the redirect Response for %j from queryRoute",
+          async (location) => {
+            let request = new Request("http://localhost/parent");
+            let thrown: unknown;
+            let resolved = false;
+            await getHandler(location)
+              .queryRoute(request, {
+                generateMiddlewareResponse: (q) => q(request),
+              })
+              .then(
+                () => (resolved = true),
+                (e) => (thrown = e),
+              );
+            // It must reject, not resolve with the redirect Response
+            expect(resolved).toBe(false);
+            expect(isResponse(thrown)).toBe(true);
+            expect((thrown as Response).headers.get("Location")).toBe(location);
+          },
+        );
       });
     });
   });
