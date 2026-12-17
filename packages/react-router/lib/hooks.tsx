@@ -33,6 +33,7 @@ import type {
   NavigationStates,
 } from "./router/router";
 import { hasInvalidProtocol, IDLE_BLOCKER } from "./router/router";
+import { toMetaRefreshUrl } from "./server-runtime/urls";
 import type {
   DataRouteMatch,
   ParamParseKey,
@@ -73,6 +74,7 @@ import {
 } from "./errors";
 import {
   getNavigatorCurrentUrl,
+  validateDocumentNavigationTarget,
   validateNavigationTarget,
 } from "./router/navigation";
 
@@ -1179,7 +1181,7 @@ export class RenderErrorBoundary extends React.Component<
 
 const errorRedirectHandledMap = new WeakMap<any, Promise<void>>();
 
-function RSCErrorHandler({
+export function RSCErrorHandler({
   children,
   error,
 }: {
@@ -1210,6 +1212,9 @@ function RSCErrorHandler({
       if (hasInvalidProtocol(target)) {
         throw new Error("Invalid redirect location");
       }
+      // The navigator's origin is a placeholder during SSR, so also apply the
+      // origin-independent check that redirect() uses
+      validateDocumentNavigationTarget(redirect.location);
 
       if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
@@ -1232,7 +1237,9 @@ function RSCErrorHandler({
         }
       }
 
-      return <meta httpEquiv="refresh" content={`0;url=${target}`} />;
+      return (
+        <meta httpEquiv="refresh" content={`0;url=${toMetaRefreshUrl(target)}`} />
+      );
     }
   }
   return children;
