@@ -1238,7 +1238,10 @@ export function RSCErrorHandler({
       }
 
       return (
-        <meta httpEquiv="refresh" content={`0;url=${toMetaRefreshUrl(target)}`} />
+        <meta
+          httpEquiv="refresh"
+          content={`0;url=${toMetaRefreshUrl(target)}`}
+        />
       );
     }
   }

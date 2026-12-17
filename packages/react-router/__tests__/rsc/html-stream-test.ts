@@ -495,7 +495,9 @@ describe("routeRSCServerRequest redirects that render a meta refresh", () => {
         // has streamed, so the redirect is only known once the body is read.
         return new ReadableStream<Uint8Array>({
           async start(controller) {
-            controller.enqueue(encoder.encode("<html><body>shell</body></html>"));
+            controller.enqueue(
+              encoder.encode("<html><body>shell</body></html>"),
+            );
             if (!early) {
               await new Promise((resolve) => setTimeout(resolve, 0));
               options.onError({ digest });

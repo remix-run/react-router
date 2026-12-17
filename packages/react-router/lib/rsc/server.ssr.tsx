@@ -438,7 +438,10 @@ export async function routeRSCServerRequest({
 
       if (retryRedirect) {
         try {
-          validateRedirectLocation(retryRedirect.location, new URL(request.url));
+          validateRedirectLocation(
+            retryRedirect.location,
+            new URL(request.url),
+          );
         } catch (error) {
           // Nothing reads the rendered stream once the redirect is rejected
           void html.cancel().catch(() => {});

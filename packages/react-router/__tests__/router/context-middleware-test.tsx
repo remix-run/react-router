@@ -53,7 +53,10 @@ function respondWithJson(staticContext: StaticHandlerContext | Response) {
 // Locations that only become external once the browser parses them. The
 // navigation validator tests cover every form; these tests cover each way a
 // redirect can leave the static handler.
-const IMPLICIT_EXTERNAL_LOCATIONS = ["///example.com/path", "/\\example.com/path"];
+const IMPLICIT_EXTERNAL_LOCATIONS = [
+  "///example.com/path",
+  "/\\example.com/path",
+];
 
 const ALLOWED_REDIRECT_LOCATIONS = [
   "/target",
