@@ -26,7 +26,8 @@ function stringify(p: any) {
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators.
+ * preserving `/` separators. Encoding is not a substitute for validating
+ * untrusted inputs.
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -54,7 +55,7 @@ export function href<Path extends keyof Args>(
       (_: string, param: string, questionMark: string | undefined) => {
         const isRequired = questionMark === undefined;
         const value = params?.[param];
-        if (isRequired && value === undefined) {
+        if (isRequired && value == null) {
           throw new Error(
             `Path '${path}' requires param '${param}' but it was not provided`,
           );
@@ -68,13 +69,14 @@ export function href<Path extends keyof Args>(
     // `react-router typegen` will not generate the params for a malformed splat,
     // causing a type error, but we can still do the correct thing here.
     const value = params?.["*"];
-    if (value !== undefined) {
+    if (value != null) {
       result +=
         "/" + stringify(value).split("/").map(encodePathParam).join("/");
     }
   }
 
-  return result || "/";
+  // Empty leading params and splats must not produce a protocol-relative URL.
+  return result.replace(/^\/{2,}/, "/") || "/";
 }
 
 /**

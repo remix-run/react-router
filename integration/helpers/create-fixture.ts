@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { Readable } from "node:stream";
@@ -50,6 +51,7 @@ export async function spawnTestServer({
     let started = false;
     let stdout = "";
     let rejectTimeout = setTimeout(() => {
+      serverProcess.kill();
       reject(new Error(`Timed out waiting for server to start (${timeout}ms)`));
     }, timeout);
 
@@ -80,6 +82,17 @@ export async function spawnTestServer({
     serverProcess.on("error", (error: unknown) => {
       clearTimeout(rejectTimeout);
       reject(error);
+    });
+
+    serverProcess.on("exit", (code, signal) => {
+      if (!started) {
+        clearTimeout(rejectTimeout);
+        reject(
+          new Error(
+            `Server exited before starting (code ${code}, signal ${signal})`,
+          ),
+        );
+      }
     });
   });
 }
@@ -281,13 +294,17 @@ export async function createFixture(init: FixtureInit, mode?: ServerMode) {
  * which has caused many integration tests to leak noisy logs for expected errors.
  * It also means that sometimes the CLI is skipped over in those tests, missing out on code paths that should be tested.
  */
-export async function createAppFixture(fixture: Fixture, mode?: ServerMode) {
+export async function createAppFixture(
+  fixture: Fixture,
+  mode?: ServerMode,
+  appPort?: number,
+) {
   let startAppServer = async (): Promise<{
     port: number;
     stop: VoidFunction;
   }> => {
     if (fixture.useReactRouterServe) {
-      let port = await getPort();
+      let port = appPort ?? (await getPort());
       let { stop } = await spawnTestServer({
         cwd: fixture.projectDir,
         command: [
@@ -314,7 +331,7 @@ export async function createAppFixture(fixture: Fixture, mode?: ServerMode) {
 
     if (fixture.isSpaMode) {
       return new Promise(async (accept) => {
-        let port = await getPort();
+        let port = appPort ?? (await getPort());
         let app = express();
         app.use(express.static(path.join(fixture.projectDir, "build/client")));
         app.get("*", (_, res) =>
@@ -329,7 +346,7 @@ export async function createAppFixture(fixture: Fixture, mode?: ServerMode) {
 
     if (fixture.prerender) {
       return new Promise(async (accept) => {
-        let port = await getPort();
+        let port = appPort ?? (await getPort());
         let app = express();
         app.use(
           express.static(path.join(fixture.projectDir, "build", "client")),
@@ -362,7 +379,7 @@ export async function createAppFixture(fixture: Fixture, mode?: ServerMode) {
     }
 
     if (fixture.templateName.includes("rsc")) {
-      let port = await getPort();
+      let port = appPort ?? (await getPort());
       let { stop } = await spawnTestServer({
         cwd: fixture.projectDir,
         command: [process.argv[0], "start.js"],
@@ -391,9 +408,32 @@ export async function createAppFixture(fixture: Fixture, mode?: ServerMode) {
     }
 
     return new Promise(async (accept) => {
-      let port = await getPort();
+      let port = appPort ?? (await getPort());
       let app = express();
       app.use(express.static(path.join(fixture.projectDir, "build/client")));
+
+      if (build.unstable_apiOnly) {
+        let manifestPath =
+          build.routeDiscovery.mode === "lazy"
+            ? path.posix.join(
+                build.basename ?? "/",
+                build.routeDiscovery.manifestPath,
+              )
+            : undefined;
+        app.get("*", (req, res, next) => {
+          if (req.path.endsWith(".data") || req.path === manifestPath) {
+            next();
+          } else {
+            let clientDir = path.join(fixture.projectDir, "build/client");
+            let fallback = path.join(clientDir, "__spa-fallback.html");
+            res.sendFile(
+              existsSync(fallback)
+                ? fallback
+                : path.join(clientDir, "index.html"),
+            );
+          }
+        });
+      }
 
       app.all(
         "*",
@@ -478,12 +518,56 @@ export async function createFixtureProject(
     projectDir,
   );
 
-  reactRouterBuild(
-    projectDir,
-    init.buildStdio,
-    mode,
-    templateName.includes("rsc"),
-  );
+  let canCacheBuild = !init.buildStdio && init.port === undefined;
+  let cacheDir: string | undefined;
+  if (canCacheBuild) {
+    let buildMode =
+      mode === ServerMode.Test
+        ? ServerMode.Production
+        : mode || ServerMode.Production;
+    let hash = createHash("sha256");
+    hash.update(
+      JSON.stringify({
+        templateName,
+        buildMode,
+        spaMode: Boolean(spaMode),
+        prerender: Boolean(init.prerender),
+        files: Object.entries(init.files ?? {}).sort(([a], [b]) =>
+          a.localeCompare(b),
+        ),
+      }),
+    );
+    cacheDir = path.join(TMP_DIR, "build-cache", hash.digest("hex"));
+  }
+
+  let cachedBuildDir = cacheDir ? path.join(cacheDir, "build") : undefined;
+  if (cachedBuildDir && existsSync(cachedBuildDir)) {
+    await cp(cachedBuildDir, path.join(projectDir, "build"), {
+      recursive: true,
+    });
+  } else {
+    reactRouterBuild(
+      projectDir,
+      init.buildStdio,
+      mode,
+      templateName.includes("rsc"),
+    );
+
+    if (cacheDir && existsSync(path.join(projectDir, "build"))) {
+      let stagingDir = `${cacheDir}.tmp-${Math.random().toString(32).slice(2)}`;
+      try {
+        await mkdir(path.join(TMP_DIR, "build-cache"), { recursive: true });
+        await cp(
+          path.join(projectDir, "build"),
+          path.join(stagingDir, "build"),
+          { recursive: true },
+        );
+        await rename(stagingDir, cacheDir);
+      } catch {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
 
   return projectDir;
 }

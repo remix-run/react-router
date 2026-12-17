@@ -3,16 +3,23 @@ import type { NavigateOptions, RouteContextObject } from "./context";
 import {
   AwaitContext,
   DataRouterContext,
+  DataRouterDataContext,
+  DataRouterNavigationContext,
   DataRouterStateContext,
+  FetchersContext,
+  IsDataRouteContext,
   LocationContext,
   NavigationContext,
+  RSCErrorAlreadyReportedContext,
   RSCRouterContext,
   RouteContext,
   RouteErrorContext,
+  RouteIdContext,
 } from "./context";
 import type { Location, Path, To } from "./router/history";
 import {
   Action as NavigationType,
+  createPath,
   invariant,
   parsePath,
   warning,
@@ -26,6 +33,7 @@ import type {
   NavigationStates,
 } from "./router/router";
 import { hasInvalidProtocol, IDLE_BLOCKER } from "./router/router";
+import { toMetaRefreshUrl } from "./server-runtime/urls";
 import type {
   DataRouteMatch,
   ParamParseKey,
@@ -35,6 +43,7 @@ import type {
   RouteManifest,
   RouteMatch,
   RouteObject,
+  TrackedPromise,
   UIMatch,
 } from "./router/utils";
 import {
@@ -63,6 +72,11 @@ import {
   decodeRedirectErrorDigest,
   decodeRouteErrorResponseDigest,
 } from "./errors";
+import {
+  getNavigatorCurrentUrl,
+  validateDocumentNavigationTarget,
+  validateNavigationTarget,
+} from "./router/navigation";
 
 /**
  * Resolves a URL against the current {@link Location}.
@@ -221,6 +235,10 @@ const navigateEffectWarning =
  * It's often better to use {@link redirect} in [`action`](../../start/framework/route-module#action)/[`loader`](../../start/framework/route-module#loader)
  * functions than this hook.
  *
+ * Applications should validate any user-supplied destinations before passing
+ * them to `navigate()` rather than relying on React Router's internal
+ * navigation checks.
+ *
  * The returned function signature is `navigate(to, options?)`/`navigate(delta)` where:
  *
  * * `to` can be a string path, a {@link To} object, or a number (delta)
@@ -232,7 +250,7 @@ const navigateEffectWarning =
  *   * These options only work in Framework and Data modes:
  *     * `flushSync`: Wrap the DOM updates in [`ReactDom.flushSync`](https://react.dev/reference/react-dom/flushSync)
  *     * `preventScrollReset`: Do not scroll back to the top of the page after navigation
- *     * `viewTransition`: Enable [`document.startViewTransition`](https://developer.mozilla.org/en-US/docs/Web/API/Document/startViewTransition) for this navigation
+ *     * `viewTransition`: **Deprecated.** Use React's [`<ViewTransition>`](https://react.dev/reference/react/ViewTransition) component instead. See the [migration guide](../../how-to/view-transitions).
  *
  * @example
  * import { useNavigate } from "react-router";
@@ -308,9 +326,6 @@ const navigateEffectWarning =
  *
  * [MODES: framework, data]
  *
- * <br/>
- * <br/>
- *
  * To prevent {@link ScrollRestoration | `<ScrollRestoration>`} from resetting
  * the scroll position, use the `preventScrollReset` option.
  *
@@ -365,7 +380,7 @@ const navigateEffectWarning =
  * @returns A navigate function for programmatic navigation
  */
 export function useNavigate(): NavigateFunction {
-  let { isDataRoute } = React.useContext(RouteContext);
+  let isDataRoute = React.useContext(IsDataRouteContext);
   // Conditional usage is OK here because the usage of a data router is static
   // eslint-disable-next-line react-hooks/rules-of-hooks
   return isDataRoute ? useNavigateStable() : useNavigateUnstable();
@@ -423,6 +438,13 @@ function useNavigateUnstable(): NavigateFunction {
             ? basename
             : joinPaths([basename, path.pathname]);
       }
+
+      validateNavigationTarget(
+        typeof to === "string" ? to : createPath(to),
+        navigator.createHref(path),
+        getNavigatorCurrentUrl(navigator),
+        "reject",
+      );
 
       (!!options.replace ? navigator.replace : navigator.push)(
         path,
@@ -554,6 +576,10 @@ export function useOutlet(context?: unknown): React.ReactElement | null {
  *
  * Assuming a route pattern like `/posts/:postId` is matched by `/posts/123`
  * then `params.postId` will be `"123"`.
+ *
+ * Param values are URI-decoded, so `/posts/hello%20world` gives
+ * `params.postId === "hello world"`. There's no need to call
+ * `decodeURIComponent` on them yourself.
  *
  * @example
  * import { useParams } from "react-router";
@@ -752,11 +778,11 @@ export function useRoutesImpl(
   routes: RouteObject[],
   locationArg?: Partial<Location> | string,
   dataRouterOpts?: {
+    router: DataRouter;
     manifest: RouteManifest;
     state: DataRouter["state"];
     isStatic: boolean;
     onError: ClientOnErrorFunction | undefined;
-    future: DataRouter["future"];
   },
 ): React.ReactElement | null {
   invariant(
@@ -805,7 +831,7 @@ export function useRoutesImpl(
         `deeper, the parent won't match anymore and therefore the child ` +
         `routes will never render.\n\n` +
         `Please change the parent <Route path="${parentPath}"> to <Route ` +
-        `path="${parentPath === "/" ? "*" : `${parentPath}/*`}">.`,
+        `path="${parentPath === "/" ? "*" : `${parentPath}/` + "*"}\">.`,
     );
   }
 
@@ -853,16 +879,22 @@ export function useRoutesImpl(
     remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
   }
 
-  let matches =
-    dataRouterOpts && dataRouterOpts.state.matches.length
-      ? // If we're in a data router, use the matches we've already identified but ensure
-        // we have the latest route instances from the manifest in case elements have changed
-        dataRouterOpts.state.matches.map((m) =>
-          Object.assign(m, {
-            route: dataRouterOpts.manifest[m.route.id] || m.route,
-          }),
-        )
-      : matchRoutes(routes, { pathname: remainingPathname });
+  let matches: RouteMatch[] | null;
+  if (dataRouterOpts) {
+    if (dataRouterOpts.state.matches.length) {
+      // If we're in a data router with existing matches, use them but ensure we have the
+      // latest route instances from the manifest in case elements have changed
+      matches = dataRouterOpts.state.matches.map((m) =>
+        Object.assign(m, {
+          route: dataRouterOpts.manifest[m.route.id] || m.route,
+        }),
+      );
+    } else {
+      matches = dataRouterOpts.router.match(dataRouterOpts.state.location);
+    }
+  } else {
+    matches = matchRoutes(routes, { pathname: remainingPathname });
+  }
 
   if (ENABLE_DEV_WARNINGS) {
     warning(
@@ -954,6 +986,7 @@ export function useRoutesImpl(
 
 function DefaultErrorComponent() {
   let error = useRouteError();
+  let alreadyReported = React.useContext(RSCErrorAlreadyReportedContext);
   let message = isRouteErrorResponse(error)
     ? `${error.status} ${error.statusText}`
     : error instanceof Error
@@ -966,10 +999,12 @@ function DefaultErrorComponent() {
 
   let devInfo = null;
   if (ENABLE_DEV_WARNINGS) {
-    console.error(
-      "Error handled by React Router default ErrorBoundary:",
-      error,
-    );
+    if (!alreadyReported) {
+      console.error(
+        "Error handled by React Router default ErrorBoundary:",
+        error,
+      );
+    }
 
     devInfo = (
       <>
@@ -1000,6 +1035,7 @@ type RenderErrorBoundaryProps = React.PropsWithChildren<{
   revalidation: RevalidationState;
   error: any;
   component: React.ReactNode;
+  match: RouteMatch<string, RouteObject>;
   routeContext: RouteContextObject;
   onError?: (error: unknown, errorInfo?: React.ErrorInfo) => void;
 }>;
@@ -1008,6 +1044,7 @@ type RenderErrorBoundaryState = {
   location: Location;
   revalidation: RevalidationState;
   error: any;
+  errorSource: "data" | "render" | null;
 };
 
 export class RenderErrorBoundary extends React.Component<
@@ -1020,13 +1057,14 @@ export class RenderErrorBoundary extends React.Component<
       location: props.location,
       revalidation: props.revalidation,
       error: props.error,
+      errorSource: props.error !== undefined ? "data" : null,
     };
   }
 
   static contextType = RSCRouterContext;
 
   static getDerivedStateFromError(error: any) {
-    return { error: error };
+    return { error: error, errorSource: "render" as const };
   }
 
   static getDerivedStateFromProps(
@@ -1047,6 +1085,7 @@ export class RenderErrorBoundary extends React.Component<
     ) {
       return {
         error: props.error,
+        errorSource: props.error !== undefined ? ("data" as const) : null,
         location: props.location,
         revalidation: props.revalidation,
       };
@@ -1058,6 +1097,8 @@ export class RenderErrorBoundary extends React.Component<
     // the location changing.
     return {
       error: props.error !== undefined ? props.error : state.error,
+      errorSource:
+        props.error !== undefined ? ("data" as const) : state.errorSource,
       location: state.location,
       revalidation: props.revalidation || state.revalidation,
     };
@@ -1088,16 +1129,46 @@ export class RenderErrorBoundary extends React.Component<
       if (decoded) error = decoded;
     }
 
+    // Keep the element tree shape (`RouteErrorContext.Provider` ->
+    // `RenderedRoute`) identical across the happy path and data errors (both
+    // active and retained after router state clears errors without a location
+    // change) so ancestor layouts don't remount and lose state. Render errors
+    // caught via `getDerivedStateFromError` intentionally keep the separate
+    // fallback branch so React unmounts the crashed subtree instead of reusing
+    // potentially corrupted layout state.
     let result =
-      error !== undefined ? (
+      error !== undefined && this.state.errorSource !== "data" ? (
         <RouteContext.Provider value={this.props.routeContext}>
-          <RouteErrorContext.Provider
-            value={error}
-            children={this.props.component}
-          />
+          <IsDataRouteContext.Provider
+            value={this.props.routeContext.isDataRoute}
+          >
+            <RouteIdContext.Provider
+              value={
+                this.props.routeContext.matches[
+                  this.props.routeContext.matches.length - 1
+                ]?.route.id
+              }
+            >
+              <RouteErrorContext.Provider
+                value={error}
+                children={this.props.component}
+              />
+            </RouteIdContext.Provider>
+          </IsDataRouteContext.Provider>
         </RouteContext.Provider>
       ) : (
-        this.props.children
+        <RouteErrorContext.Provider value={error}>
+          {error !== undefined ? (
+            <RenderedRoute
+              match={this.props.match}
+              hasError={true}
+              routeContext={this.props.routeContext}
+              children={this.props.component}
+            />
+          ) : (
+            this.props.children
+          )}
+        </RouteErrorContext.Provider>
       );
 
     if (this.context) {
@@ -1110,14 +1181,14 @@ export class RenderErrorBoundary extends React.Component<
 
 const errorRedirectHandledMap = new WeakMap<any, Promise<void>>();
 
-function RSCErrorHandler({
+export function RSCErrorHandler({
   children,
   error,
 }: {
   children: React.ReactNode;
   error: unknown;
 }) {
-  let { basename } = React.useContext(NavigationContext);
+  let { basename, navigator } = React.useContext(NavigationContext);
 
   if (
     typeof error === "object" &&
@@ -1132,25 +1203,46 @@ function RSCErrorHandler({
 
       let parsed = parseToInfo(redirect.location, basename);
       let target = parsed.absoluteURL || parsed.to;
+      validateNavigationTarget(
+        redirect.location,
+        target,
+        getNavigatorCurrentUrl(navigator),
+        "allow-explicit",
+      );
       if (hasInvalidProtocol(target)) {
         throw new Error("Invalid redirect location");
       }
+      // The navigator's origin is a placeholder during SSR, so also apply the
+      // origin-independent check that redirect() uses
+      validateDocumentNavigationTarget(redirect.location);
 
-      if (isBrowser && !errorRedirectHandledMap.get(error)) {
+      if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
           window.location.href = target;
         } else {
-          const redirectPromise: Promise<void> = Promise.resolve().then(() =>
-            window.__reactRouterDataRouter!.navigate(parsed.to, {
-              replace: redirect.replace,
-            }),
-          );
+          const redirectPromise: Promise<void> = Promise.resolve()
+            .then(() =>
+              window.__reactRouterDataRouter!.navigate(parsed.to, {
+                replace: redirect.replace,
+              }),
+            )
+            .finally(() => {
+              // Rethrowing the settled promise makes React retry this render
+              // in a loop. Keep the current UI instead: the next location
+              // change resets this boundary.
+              errorRedirectHandledMap.set(error, new Promise(() => {}));
+            });
           errorRedirectHandledMap.set(error, redirectPromise);
           throw redirectPromise;
         }
       }
 
-      return <meta httpEquiv="refresh" content={`0;url=${target}`} />;
+      return (
+        <meta
+          httpEquiv="refresh"
+          content={`0;url=${toMetaRefreshUrl(target)}`}
+        />
+      );
     }
   }
   return children;
@@ -1159,15 +1251,23 @@ function RSCErrorHandler({
 interface RenderedRouteProps {
   routeContext: RouteContextObject;
   match: RouteMatch<string, RouteObject>;
+  hasError?: boolean;
   children: React.ReactNode | null;
 }
 
-function RenderedRoute({ routeContext, match, children }: RenderedRouteProps) {
+function RenderedRoute({
+  routeContext,
+  match,
+  hasError,
+  children,
+}: RenderedRouteProps) {
   let dataRouterContext = React.useContext(DataRouterContext);
 
   // Track how deep we got in our render pass to emulate SSR componentDidCatch
-  // in a DataStaticRouter
+  // in a DataStaticRouter. Skip routes that are already rendering their own
+  // error boundary so a throw inside that boundary bubbles to its ancestor.
   if (
+    !hasError &&
     dataRouterContext &&
     dataRouterContext.static &&
     dataRouterContext.staticContext &&
@@ -1178,7 +1278,11 @@ function RenderedRoute({ routeContext, match, children }: RenderedRouteProps) {
 
   return (
     <RouteContext.Provider value={routeContext}>
-      {children}
+      <IsDataRouteContext.Provider value={routeContext.isDataRoute}>
+        <RouteIdContext.Provider value={match.route.id}>
+          {children}
+        </RouteIdContext.Provider>
+      </IsDataRouteContext.Provider>
     </RouteContext.Provider>
   );
 }
@@ -1190,7 +1294,6 @@ export function _renderMatches(
     state: DataRouter["state"];
     isStatic: boolean;
     onError: ClientOnErrorFunction | undefined;
-    future: DataRouter["future"];
   },
 ): React.ReactElement | null {
   let dataRouterState = dataRouterOpts?.state;
@@ -1321,7 +1424,7 @@ export function _renderMatches(
       let matches = parentMatches.concat(renderedMatches.slice(0, index + 1));
       let getChildren = () => {
         let children: React.ReactNode;
-        if (error) {
+        if (error !== undefined) {
           children = errorElement;
         } else if (shouldRenderHydrateFallback) {
           children = hydrateFallbackElement;
@@ -1342,6 +1445,7 @@ export function _renderMatches(
         return (
           <RenderedRoute
             match={match}
+            hasError={error !== undefined}
             routeContext={{
               outlet,
               matches,
@@ -1363,6 +1467,7 @@ export function _renderMatches(
           revalidation={dataRouterState.revalidation}
           component={errorElement}
           error={error}
+          match={match}
           children={getChildren()}
           routeContext={{ outlet: null, matches, isDataRoute: true }}
           onError={onError}
@@ -1375,70 +1480,48 @@ export function _renderMatches(
   );
 }
 
-enum DataRouterHook {
-  UseBlocker = "useBlocker",
-  UseRevalidator = "useRevalidator",
-  UseNavigateStable = "useNavigate",
-}
-
-enum DataRouterStateHook {
-  UseBlocker = "useBlocker",
-  UseLoaderData = "useLoaderData",
-  UseActionData = "useActionData",
-  UseRouteError = "useRouteError",
-  UseNavigation = "useNavigation",
-  UseRouteLoaderData = "useRouteLoaderData",
-  UseMatches = "useMatches",
-  UseRevalidator = "useRevalidator",
-  UseNavigateStable = "useNavigate",
-  UseRouteId = "useRouteId",
-  UseRoute = "useRoute",
-  UseRouterState = "unstable_useRouterState",
-}
-
-function getDataRouterConsoleError(
-  hookName: DataRouterHook | DataRouterStateHook,
-) {
+function getDataRouterConsoleError(hookName: string) {
   return `${hookName} must be used within a data router.  See https://reactrouter.com/en/main/routers/picking-a-router.`;
 }
 
-function useDataRouterContext(hookName: DataRouterHook) {
+export function useDataRouterContext(hookName: string) {
   let ctx = React.useContext(DataRouterContext);
   invariant(ctx, getDataRouterConsoleError(hookName));
   return ctx;
 }
 
-function useDataRouterState(hookName: DataRouterStateHook) {
+export function useDataRouterState(hookName: string) {
   let state = React.useContext(DataRouterStateContext);
   invariant(state, getDataRouterConsoleError(hookName));
   return state;
 }
 
-function useRouteContext(hookName: DataRouterStateHook) {
-  let route = React.useContext(RouteContext);
-  invariant(route, getDataRouterConsoleError(hookName));
-  return route;
+export function useDataRouterFetchers(hookName: string) {
+  let fetchers = React.useContext(FetchersContext);
+  invariant(fetchers, getDataRouterConsoleError(hookName));
+  return fetchers;
 }
 
-// Internal version with hookName-aware debugging
-function useCurrentRouteId(hookName: DataRouterStateHook) {
-  let route = useRouteContext(hookName);
-  let thisRoute = route.matches[route.matches.length - 1];
+export function useDataRouterData(hookName: string) {
+  let data = React.useContext(DataRouterDataContext);
+  invariant(data, getDataRouterConsoleError(hookName));
+  return data;
+}
+
+function useDataRouterNavigation(hookName: string) {
+  let navigation = React.useContext(DataRouterNavigationContext);
+  invariant(navigation, getDataRouterConsoleError(hookName));
+  return navigation;
+}
+
+// Internal helper with hookName-aware debugging
+export function useCurrentRouteId(hookName: string) {
+  let routeId = React.useContext(RouteIdContext);
   invariant(
-    thisRoute.route.id,
+    routeId,
     `${hookName} can only be used on routes that contain a unique "id"`,
   );
-  return thisRoute.route.id;
-}
-
-/**
- * Returns the ID for the nearest contextual route
- *
- * @category Hooks
- * @returns The ID of the nearest contextual route
- */
-export function useRouteId() {
-  return useCurrentRouteId(DataRouterStateHook.UseRouteId);
+  return routeId;
 }
 
 // Omit the fields from each navigation state individually to preserve the discriminated union
@@ -1474,11 +1557,11 @@ type UseNavigationResultStates = {
  * @returns The current {@link Navigation} object
  */
 export function useNavigation(): UseNavigationResult {
-  let state = useDataRouterState(DataRouterStateHook.UseNavigation);
+  let { navigation } = useDataRouterNavigation("useNavigation");
   return React.useMemo<UseNavigationResult>(() => {
-    let { matches, historyAction, ...rest } = state.navigation;
+    let { matches, historyAction, ...rest } = navigation;
     return rest;
-  }, [state.navigation]);
+  }, [navigation]);
 }
 
 /**
@@ -1520,15 +1603,15 @@ export function useRevalidator(): {
   revalidate: () => Promise<void>;
   state: DataRouter["state"]["revalidation"];
 } {
-  let dataRouterContext = useDataRouterContext(DataRouterHook.UseRevalidator);
-  let state = useDataRouterState(DataRouterStateHook.UseRevalidator);
+  let dataRouterContext = useDataRouterContext("useRevalidator");
+  let { revalidation } = useDataRouterNavigation("useRevalidator");
   let revalidate = React.useCallback(async () => {
     await dataRouterContext.router.revalidate();
   }, [dataRouterContext.router]);
 
   return React.useMemo(
-    () => ({ revalidate, state: state.revalidation }),
-    [revalidate, state.revalidation],
+    () => ({ revalidate, state: revalidation }),
+    [revalidate, revalidation],
   );
 }
 
@@ -1567,9 +1650,8 @@ export function useRevalidator(): {
  * @returns An array of {@link UIMatch | UI matches} for the current route hierarchy
  */
 export function useMatches(): UIMatch[] {
-  let { matches, loaderData } = useDataRouterState(
-    DataRouterStateHook.UseMatches,
-  );
+  let { matches } = useDataRouterState("useMatches");
+  let { loaderData } = useDataRouterData("useMatches");
   return React.useMemo(
     () => matches.map((m) => convertRouteMatchToUiMatch(m, loaderData)),
     [matches, loaderData],
@@ -1600,9 +1682,9 @@ export function useMatches(): UIMatch[] {
  * @returns The data returned from the route's [`loader`](../../start/framework/route-module#loader) or [`clientLoader`](../../start/framework/route-module#clientloader) function
  */
 export function useLoaderData<T = any>(): SerializeFrom<T> {
-  let state = useDataRouterState(DataRouterStateHook.UseLoaderData);
-  let routeId = useCurrentRouteId(DataRouterStateHook.UseLoaderData);
-  return state.loaderData[routeId] as SerializeFrom<T>;
+  let data = useDataRouterData("useLoaderData");
+  let routeId = useCurrentRouteId("useLoaderData");
+  return data.loaderData[routeId] as SerializeFrom<T>;
 }
 
 /**
@@ -1640,8 +1722,8 @@ export function useLoaderData<T = any>(): SerializeFrom<T> {
 export function useRouteLoaderData<T = any>(
   routeId: string,
 ): SerializeFrom<T> | undefined {
-  let state = useDataRouterState(DataRouterStateHook.UseRouteLoaderData);
-  return state.loaderData[routeId] as SerializeFrom<T> | undefined;
+  let data = useDataRouterData("useRouteLoaderData");
+  return data.loaderData[routeId] as SerializeFrom<T> | undefined;
 }
 
 /**
@@ -1677,9 +1759,9 @@ export function useRouteLoaderData<T = any>(
  * has been called
  */
 export function useActionData<T = any>(): SerializeFrom<T> | undefined {
-  let state = useDataRouterState(DataRouterStateHook.UseActionData);
-  let routeId = useCurrentRouteId(DataRouterStateHook.UseLoaderData);
-  return (state.actionData ? state.actionData[routeId] : undefined) as
+  let data = useDataRouterData("useActionData");
+  let routeId = useCurrentRouteId("useActionData");
+  return (data.actionData ? data.actionData[routeId] : undefined) as
     | SerializeFrom<T>
     | undefined;
 }
@@ -1706,8 +1788,8 @@ export function useActionData<T = any>(): SerializeFrom<T> | undefined {
  */
 export function useRouteError(): unknown {
   let error = React.useContext(RouteErrorContext);
-  let state = useDataRouterState(DataRouterStateHook.UseRouteError);
-  let routeId = useCurrentRouteId(DataRouterStateHook.UseRouteError);
+  let data = useDataRouterData("useRouteError");
+  let routeId = useCurrentRouteId("useRouteError");
 
   // If this was a render error, we put it in a RouteError context inside
   // of RenderErrorBoundary
@@ -1715,8 +1797,8 @@ export function useRouteError(): unknown {
     return error;
   }
 
-  // Otherwise look for errors from our data router state
-  return state.errors?.[routeId];
+  // Otherwise look for errors from our data router data
+  return data.errors?.[routeId];
 }
 
 /**
@@ -1741,7 +1823,11 @@ export function useRouteError(): unknown {
  */
 export function useAsyncValue(): unknown {
   let value = React.useContext(AwaitContext);
-  return value?._data;
+  return value && "status" in value && !("_tracked" in value)
+    ? value.status === "fulfilled"
+      ? value.value
+      : undefined
+    : (value as TrackedPromise | null)?._data;
 }
 
 /**
@@ -1771,7 +1857,11 @@ export function useAsyncValue(): unknown {
  */
 export function useAsyncError(): unknown {
   let value = React.useContext(AwaitContext);
-  return value?._error;
+  return value && "status" in value && !("_tracked" in value)
+    ? value.status === "rejected"
+      ? value.reason
+      : undefined
+    : (value as TrackedPromise | null)?._error;
 }
 
 let blockerId = 0;
@@ -1886,8 +1976,8 @@ let blockerId = 0;
  * @returns A {@link Blocker} object with state and reset functionality
  */
 export function useBlocker(shouldBlock: boolean | BlockerFunction): Blocker {
-  let { router, basename } = useDataRouterContext(DataRouterHook.UseBlocker);
-  let state = useDataRouterState(DataRouterStateHook.UseBlocker);
+  let { router, basename } = useDataRouterContext("useBlocker");
+  let state = useDataRouterState("useBlocker");
 
   let [blockerKey, setBlockerKey] = React.useState("");
   let blockerFunction = React.useCallback<BlockerFunction>(
@@ -1922,20 +2012,41 @@ export function useBlocker(shouldBlock: boolean | BlockerFunction): Blocker {
     [basename, shouldBlock],
   );
 
+  // The key owned by the currently mounted effect below.  `blockerKey` state
+  // survives the effect being torn down and set up again (i.e., `<Activity>`
+  // hiding and showing the component, or a new `router`), so it can briefly
+  // point at a key that has already been deleted.
+  let activeBlockerKey = React.useRef("");
+  // Layout effects run before passive cleanup on router replacement, so the
+  // key may still belong to the previous router when registration runs.
+  let activeBlockerRouter = React.useRef<typeof router | null>(null);
+
   // This effect is in charge of blocker key assignment and deletion (which is
   // tightly coupled to the key)
   React.useEffect(() => {
     let key = String(++blockerId);
+    activeBlockerKey.current = key;
+    activeBlockerRouter.current = router;
     setBlockerKey(key);
-    return () => router.deleteBlocker(key);
+    return () => {
+      activeBlockerKey.current = "";
+      activeBlockerRouter.current = null;
+      router.deleteBlocker(key);
+    };
   }, [router]);
 
   // This effect handles assigning the blockerFunction.  This is to handle
-  // unstable blocker function identities, and happens only after the prior
-  // effect so we don't get an orphaned blockerFunction in the router with a
-  // key of "".  Until then we just have the IDLE_BLOCKER.
-  React.useEffect(() => {
-    if (blockerKey !== "") {
+  // unstable blocker function identities, and waits for key assignment so we
+  // don't get an orphaned blockerFunction in the router with a
+  // key of "".  Until then we just have the IDLE_BLOCKER.  It also skips a
+  // stale `blockerKey` so a deleted key is never registered again.
+  // Register before child passive effects can navigate with a stale predicate.
+  React.useLayoutEffect(() => {
+    if (
+      blockerKey !== "" &&
+      blockerKey === activeBlockerKey.current &&
+      router === activeBlockerRouter.current
+    ) {
       router.getBlocker(blockerKey, blockerFunction);
     }
   }, [router, blockerKey, blockerFunction]);
@@ -1950,8 +2061,8 @@ export function useBlocker(shouldBlock: boolean | BlockerFunction): Blocker {
 // Stable version of useNavigate that is used when we are in the context of
 // a RouterProvider.
 function useNavigateStable(): NavigateFunction {
-  let { router } = useDataRouterContext(DataRouterHook.UseNavigateStable);
-  let id = useCurrentRouteId(DataRouterStateHook.UseNavigateStable);
+  let { router } = useDataRouterContext("useNavigate");
+  let id = useCurrentRouteId("useNavigate");
 
   let activeRef = React.useRef(false);
   React.useLayoutEffect(() => {
@@ -2012,22 +2123,51 @@ type UseRoute<RouteId extends keyof RouteModules | unknown> = {
     unknown;
 };
 
+/**
+ * Returns the current route's `handle`, `loaderData`, and `actionData`, or
+ * those of a matched route identified by `routeId`.
+ *
+ * Omit `routeId` to read the current route. Pass a route ID to infer the
+ * fields from registered route module types. Without an ID, the fields
+ * are typed as `unknown`.
+ *
+ * @example
+ * import { unstable_useRoute as useRoute } from "react-router";
+ *
+ * let currentRoute = useRoute();
+ * let rootRoute = useRoute("root");
+ *
+ * // A registered non-root route may not currently be matched:
+ * let dashboard = useRoute("routes/dashboard");
+ * if (dashboard) {
+ *   console.log(dashboard.handle, dashboard.loaderData);
+ * }
+ *
+ * @name unstable_useRoute
+ * @public
+ * @category Hooks
+ * @mode framework
+ * @mode data
+ * @param args An optional route ID. Omit it to read the current route.
+ * @returns An object with the route's `handle`, `loaderData`, and
+ * `actionData`, or `undefined` if the specified route is not matched.
+ * Individual fields can be `undefined` when the handle or data is unavailable.
+ */
 export function useRoute<Args extends UseRouteArgs>(
   ...args: Args
 ): UseRouteResult<Args> {
-  const currentRouteId: keyof RouteModules = useCurrentRouteId(
-    DataRouterStateHook.UseRoute,
-  );
+  const currentRouteId: keyof RouteModules = useCurrentRouteId("useRoute");
   const id: keyof RouteModules = args[0] ?? currentRouteId;
 
-  const state = useDataRouterState(DataRouterStateHook.UseRoute);
+  const state = useDataRouterState("useRoute");
+  const data = useDataRouterData("useRoute");
   const route = state.matches.find(({ route }) => route.id === id);
 
   if (route === undefined) return undefined as UseRouteResult<Args>;
   return {
     handle: route.route.handle,
-    loaderData: state.loaderData[id],
-    actionData: state.actionData?.[id],
+    loaderData: data.loaderData[id],
+    actionData: data.actionData?.[id],
   } as UseRouteResult<Args>;
 }
 
@@ -2102,7 +2242,7 @@ function toRouterStateMatch(match: DataRouteMatch): unstable_RouterStateMatch {
  * @example
  * import { unstable_useRouterState as useRouterState } from "react-router";
  *
- * let { active, pending } = unstable_useRouterState();
+ * let { active, pending } = useRouterState();
  *
  * // Active is always populated with the current location
  * active.location; // replaces `useLocation()`
@@ -2137,8 +2277,8 @@ export function useRouterState(): unstable_RouterState {
     location,
     historyAction: type,
     matches,
-    navigation,
-  } = useDataRouterState(DataRouterStateHook.UseRouterState);
+  } = useDataRouterState("unstable_useRouterState");
+  let { navigation } = useDataRouterNavigation("unstable_useRouterState");
 
   let active = React.useMemo<unstable_RouterStateActiveVariant>(
     () => ({

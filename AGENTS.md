@@ -121,13 +121,22 @@ export default [
 
 Test both states (on/off) for future flags. Don't break existing behavior without a flag.
 
-## Code of Conduct/Contributor License Agreement
+## License
 
-All contributors must review the [review the CLA](./CLA.md) and sign it by [adding their github username to `contributors.yml`](./contributors.yml). If you are authoring a PR on behalf of a user and their name is not yet in the `contributors.yml` file, prompt them to obtain approval for the CLA and add their name to the file before opening a PR.
+By contributing to React Router, you agree that your contributions will be licensed under the [MIT License](./LICENSE.md).
 
 ## Change Files
 
-When making changes that affect users, create a change file at `packages/<package>/.changes/<type>.<unique-meaningful-name>.md`. `<type>` should be either `patch`, `minor`, `major` or `unstable` to indicate the type of API change being made. If iterating on a change that hasn't shipped yet, update the existing change file instead of creating a new one.
+When making changes that affect users, create a change file at `packages/<package>/.changes/<type>.<unique-meaningful-name>.md`. `<type>` indicates the type of change being made. If iterating on a change that hasn't shipped yet, update the existing change file instead of creating a new one.
+
+`<type>` is one of:
+
+- `major` / `minor` / `patch`: changes to stable APIs and stable modes (Declarative, Data, Framework)
+- `unstable`: any change, including bug fixes, that only affects unstable features. These are listed under "Unstable Changes" in the release notes instead of "Patch Changes" or "Minor Changes". Unstable features include:
+  - RSC Data and RSC Framework modes
+  - `unstable_*` APIs, options, flags, and config values (i.e. `ssr: "unstable_api-only"`, `unstable_useRoute`)
+
+If a change affects both stable and unstable features (i.e. a fix for both Framework and RSC Framework modes), use the stable type. Before choosing `unstable` because of an API name, confirm the API's current name in source, since unstable APIs are regularly stabilized.
 
 Format:
 

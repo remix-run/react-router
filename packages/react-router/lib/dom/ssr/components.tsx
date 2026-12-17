@@ -7,7 +7,6 @@ import * as React from "react";
 
 import type { RouterState } from "../../router/router";
 import type { DataRouteMatch } from "../../router/utils";
-import { matchRoutes } from "../../router/utils";
 
 import type { FrameworkContextObject } from "./entry";
 import invariant from "./invariant";
@@ -27,33 +26,16 @@ import type {
   MetaMatches,
 } from "./routeModules";
 import { singleFetchUrl } from "./single-fetch";
-import {
-  DataRouterContext,
-  DataRouterStateContext,
-  useIsRSCRouterContext,
-} from "../../context";
+import { useIsRSCRouterContext } from "../../context";
 import { warnOnce } from "../../server-runtime/warnings";
-import { useLocation } from "../../hooks";
+import {
+  useDataRouterContext,
+  useDataRouterData,
+  useDataRouterState,
+  useLocation,
+} from "../../hooks";
 import { getPartialManifest, isFogOfWarEnabled } from "./fog-of-war";
 import type { PageLinkDescriptor } from "../../router/links";
-
-function useDataRouterContext() {
-  let context = React.useContext(DataRouterContext);
-  invariant(
-    context,
-    "You must render this element inside a <DataRouterContext.Provider> element",
-  );
-  return context;
-}
-
-function useDataRouterStateContext() {
-  let context = React.useContext(DataRouterStateContext);
-  invariant(
-    context,
-    "You must render this element inside a <DataRouterStateContext.Provider> element",
-  );
-  return context;
-}
 
 ////////////////////////////////////////////////////////////////////////////////
 // FrameworkContext
@@ -231,7 +213,12 @@ export interface LinksProps {
   /**
    * A [`crossOrigin`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin)
    * attribute to render on the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
-   * element
+   * element. This is also applied to the stylesheet preload links React
+   * Router adds during client-side navigations, and to the prefetch links
+   * that [`<Link prefetch>`](./Link#prefetch) and
+   * [`<PrefetchPageLinks>`](./PrefetchPageLinks) render for a route's
+   * [`links`](../../start/framework/route-module#links), unless a link
+   * descriptor or `<PrefetchPageLinks crossOrigin>` specifies its own.
    */
   crossOrigin?: "anonymous" | "use-credentials";
 }
@@ -273,7 +260,8 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
     criticalCss,
     nonce: contextNonce,
   } = useFrameworkContext();
-  let { errors, matches: routerMatches } = useDataRouterStateContext();
+  let { matches: routerMatches } = useDataRouterState("Links");
+  let { errors } = useDataRouterData("Links");
 
   let matches = getActiveMatches(routerMatches, errors, isSpaMode);
 
@@ -285,6 +273,14 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
   if (nonce == null && contextNonce) {
     nonce = contextNonce;
   }
+  // Record the CORS mode on the client manifest so stylesheet preloads and
+  // prefetches created outside of this component use the same mode as the
+  // stylesheets rendered here - otherwise the browser can't reuse them. This
+  // is a layout effect so it only reflects committed renders, and so it runs
+  // before `<HydratedRouter>` initializes the router in its own layout effect.
+  React.useLayoutEffect(() => {
+    manifest.crossOrigin = crossOrigin;
+  }, [manifest, crossOrigin]);
 
   return (
     <>
@@ -292,6 +288,7 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
         <style
           {...{ [CRITICAL_CSS_DATA_ATTRIBUTE]: "" }}
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: criticalCss }}
         />
       ) : null}
@@ -301,6 +298,7 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
           rel="stylesheet"
           href={criticalCss.href}
           nonce={nonce}
+          suppressHydrationWarning
           crossOrigin={crossOrigin}
         />
       ) : null}
@@ -316,6 +314,7 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
           <link
             key={key}
             nonce={nonce}
+            suppressHydrationWarning
             {...link}
             crossOrigin={link.crossOrigin ?? crossOrigin}
           />
@@ -355,10 +354,12 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
 export function PrefetchPageLinks({ page, ...linkProps }: PageLinkDescriptor) {
   let rsc = useIsRSCRouterContext();
   let { nonce: contextNonce } = useFrameworkContext();
-  let { router } = useDataRouterContext();
+  let { router } = useDataRouterContext("PrefetchPageLinks");
   let matches = React.useMemo(
-    () => matchRoutes(router.routes, page, router.basename),
-    [router.routes, page, router.basename],
+    () => router.match(page),
+    // Include router.routes to re-match if new routes arrive
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [router, router.routes, page],
   );
 
   if (!matches) {
@@ -412,6 +413,7 @@ function RSCPrefetchPageLinksImpl({
   matches: DataRouteMatch[];
 }) {
   let location = useLocation();
+  let { unstable_apiServerOrigin } = useFrameworkContext();
 
   let dataHrefs = React.useMemo(() => {
     if (page === location.pathname + location.search + location.hash) {
@@ -419,7 +421,7 @@ function RSCPrefetchPageLinksImpl({
       // since it would always trigger a prefetch of the existing loaders
       return [];
     }
-    let url = singleFetchUrl(page, "rsc");
+    let url = singleFetchUrl(page, "rsc", unstable_apiServerOrigin);
 
     let hasSomeRoutesWithShouldRevalidate = false;
     let targetRoutes: string[] = [];
@@ -435,8 +437,10 @@ function RSCPrefetchPageLinksImpl({
       url.searchParams.set("_routes", targetRoutes.join(","));
     }
 
-    return [url.pathname + url.search];
-  }, [page, location, nextMatches]);
+    return [
+      unstable_apiServerOrigin ? url.toString() : url.pathname + url.search,
+    ];
+  }, [page, location, nextMatches, unstable_apiServerOrigin]);
 
   return (
     <>
@@ -455,8 +459,10 @@ function PrefetchPageLinksImpl({
   matches: DataRouteMatch[];
 }) {
   let location = useLocation();
-  let { manifest, routeModules } = useFrameworkContext();
-  let { loaderData, matches } = useDataRouterStateContext();
+  let { manifest, routeModules, unstable_apiServerOrigin } =
+    useFrameworkContext();
+  let { matches } = useDataRouterState("PrefetchPageLinks");
+  let { loaderData } = useDataRouterData("PrefetchPageLinks");
 
   let newMatchesForData = React.useMemo(
     () =>
@@ -518,7 +524,7 @@ function PrefetchPageLinksImpl({
       return [];
     }
 
-    let url = singleFetchUrl(page, "data");
+    let url = singleFetchUrl(page, "data", unstable_apiServerOrigin);
     // When one or more routes have opted out, we add a _routes param to
     // limit the loaders to those that have a server loader and did not
     // opt out
@@ -532,7 +538,9 @@ function PrefetchPageLinksImpl({
       );
     }
 
-    return [url.pathname + url.search];
+    return [
+      unstable_apiServerOrigin ? url.toString() : url.pathname + url.search,
+    ];
   }, [
     loaderData,
     location,
@@ -541,6 +549,7 @@ function PrefetchPageLinksImpl({
     nextMatches,
     page,
     routeModules,
+    unstable_apiServerOrigin,
   ]);
 
   let moduleHrefs = React.useMemo(
@@ -567,7 +576,9 @@ function PrefetchPageLinksImpl({
           key={key}
           nonce={linkProps.nonce}
           {...link}
-          crossOrigin={link.crossOrigin ?? linkProps.crossOrigin}
+          crossOrigin={
+            link.crossOrigin ?? linkProps.crossOrigin ?? manifest.crossOrigin
+          }
         />
       ))}
     </>
@@ -601,11 +612,8 @@ function PrefetchPageLinksImpl({
  */
 export function Meta(): React.JSX.Element {
   let { isSpaMode, routeModules } = useFrameworkContext();
-  let {
-    errors,
-    matches: routerMatches,
-    loaderData,
-  } = useDataRouterStateContext();
+  let { matches: routerMatches } = useDataRouterState("Meta");
+  let { errors, loaderData } = useDataRouterData("Meta");
   let location = useLocation();
 
   let _matches = getActiveMatches(routerMatches, errors, isSpaMode);
@@ -823,8 +831,12 @@ export function Scripts(scriptProps: ScriptsProps): React.JSX.Element | null {
     ssr,
     nonce: contextNonce,
   } = useFrameworkContext();
-  let { router, static: isStatic, staticContext } = useDataRouterContext();
-  let { matches: routerMatches } = useDataRouterStateContext();
+  let {
+    router,
+    static: isStatic,
+    staticContext,
+  } = useDataRouterContext("Scripts");
+  let { matches: routerMatches } = useDataRouterState("Scripts");
   let isRSCRouterContext = useIsRSCRouterContext();
   let enableFogOfWar = isFogOfWarEnabled(routeDiscovery, ssr);
 

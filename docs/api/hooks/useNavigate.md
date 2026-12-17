@@ -28,6 +28,10 @@ response to user interactions or effects.
 It's often better to use [`redirect`](../utils/redirect) in [`action`](../../start/framework/route-module#action)/[`loader`](../../start/framework/route-module#loader)
 functions than this hook.
 
+Applications should validate any user-supplied destinations before passing
+them to `navigate()` rather than relying on React Router's internal
+navigation checks.
+
 The returned function signature is `navigate(to, options?)`/`navigate(delta)` where:
 
 * `to` can be a string path, a [`To`](https://api.reactrouter.com/v8/types/react-router.To.html) object, or a number (delta)
@@ -39,7 +43,7 @@ The returned function signature is `navigate(to, options?)`/`navigate(delta)` wh
   * These options only work in Framework and Data modes:
     * `flushSync`: Wrap the DOM updates in [`ReactDom.flushSync`](https://react.dev/reference/react-dom/flushSync)
     * `preventScrollReset`: Do not scroll back to the top of the page after navigation
-    * `viewTransition`: Enable [`document.startViewTransition`](https://developer.mozilla.org/en-US/docs/Web/API/Document/startViewTransition) for this navigation
+    * `viewTransition`: **Deprecated.** Use React's [`<ViewTransition>`](https://react.dev/reference/react/ViewTransition) component instead. See the [migration guide](../../how-to/view-transitions).
 
 ```tsx
 import { useNavigate } from "react-router";
@@ -126,9 +130,6 @@ navigate("/some/route", { replace: true });
 ### Prevent Scroll Reset
 
 [MODES: framework, data]
-
-<br/>
-<br/>
 
 To prevent [`<ScrollRestoration>`](../components/ScrollRestoration) from resetting
 the scroll position, use the `preventScrollReset` option.
