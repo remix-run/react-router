@@ -3,6 +3,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { Page } from "@playwright/test";
 import { test, expect } from "@playwright/test";
+import express from "express";
 
 import {
   createAppFixture,
@@ -833,6 +834,77 @@ test.describe(`Prerendering`, () => {
       expect(html).toMatch("<h1>Root</h1>");
       expect(html).toMatch('<h2 data-route="true">About</h2>');
       expect(html).toMatch('<p data-loader-data="true">About Loader Data</p>');
+    });
+
+    test("Strips Vite base from prerendered file paths", async () => {
+      let cwd = await createProject({
+        ...files,
+        "react-router.config.ts": reactRouterConfig({
+          basename: "/test/",
+          prerender: true,
+        }),
+        "vite.config.ts": js`
+          import { defineConfig } from "vite";
+          import { reactRouter } from "@react-router/dev/vite";
+
+          export default defineConfig({
+            base: "/test/",
+            build: { manifest: true },
+            plugins: [reactRouter()],
+          });
+        `,
+        "app/routes/json[.json].tsx": js`
+          export function loader() {
+            return Response.json({ hello: "world" });
+          }
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      let clientDir = path.join(cwd, "build", "client");
+      expect(listAllFiles(clientDir).sort()).toEqual([
+        "_.data",
+        "about.data",
+        "about/index.html",
+        "favicon.ico",
+        "index.html",
+        "json.json",
+        "json.json.data",
+      ]);
+    });
+
+    test("Strips only Vite base when basename is nested inside base", async () => {
+      let cwd = await createProject({
+        ...files,
+        "react-router.config.ts": reactRouterConfig({
+          basename: "/mybase/dashboard/",
+          prerender: ["/", "/about"],
+        }),
+        "vite.config.ts": js`
+          import { defineConfig } from "vite";
+          import { reactRouter } from "@react-router/dev/vite";
+
+          export default defineConfig({
+            base: "/mybase/",
+            build: { manifest: true },
+            plugins: [reactRouter()],
+          });
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      let clientDir = path.join(cwd, "build", "client");
+      expect(listAllFiles(clientDir).sort()).toEqual([
+        "dashboard/_.data",
+        "dashboard/about.data",
+        "dashboard/about/index.html",
+        "dashboard/index.html",
+        "favicon.ico",
+      ]);
     });
   });
 
@@ -3364,6 +3436,165 @@ test.describe(`Prerendering`, () => {
         "PAGE2 ACTION 2",
       );
       expect(requests).toEqual([]);
+    });
+
+    test("Prerenders into build/client root and serves at subpath when Vite base matches basename", async ({
+      page,
+    }) => {
+      let cwd = await createProject({
+        ...files,
+        "react-router.config.ts": reactRouterConfig({
+          ssr: false,
+          prerender: true,
+          basename: "/test/",
+        }),
+        "vite.config.ts": js`
+          import { defineConfig } from "vite";
+          import { reactRouter } from "@react-router/dev/vite";
+
+          export default defineConfig({
+            base: "/test/",
+            build: { manifest: true },
+            plugins: [reactRouter()],
+          });
+        `,
+        "app/routes/spa.$slug.tsx": js`
+          import { useLoaderData } from "react-router";
+
+          export function clientLoader({ params }) {
+            return "SPA: " + params.slug;
+          }
+
+          export default function Component() {
+            let data = useLoaderData();
+            return <p data-spa>{data}</p>;
+          }
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      let clientDir = path.join(cwd, "build", "client");
+      expect(listAllFiles(clientDir).sort()).toEqual([
+        "_.data",
+        "__spa-fallback.html",
+        "about.data",
+        "about/index.html",
+        "favicon.ico",
+        "index.html",
+      ]);
+
+      let indexHtml = fs.readFileSync(
+        path.join(clientDir, "index.html"),
+        "utf8",
+      );
+      expect(indexHtml).toContain("Index Loader Data");
+      expect(indexHtml).not.toContain("<p>Loading...</p>");
+
+      let fallbackHtml = fs.readFileSync(
+        path.join(clientDir, "__spa-fallback.html"),
+        "utf8",
+      );
+      expect(fallbackHtml).toContain("<p>Loading...</p>");
+      expect(fallbackHtml).not.toContain("Index Loader Data");
+
+      // Serve build/client mounted at /test/ just like a static file server
+      let port = await getPort();
+      let expressApp = express();
+      expressApp.use("/test", express.static(clientDir));
+      expressApp.get("/test/*", (req, res) => {
+        if (req.path.endsWith(".data")) {
+          res.status(404).send("Not found");
+          return;
+        }
+        res.sendFile(path.join(clientDir, "__spa-fallback.html"));
+      });
+      let server = await new Promise<ReturnType<typeof expressApp.listen>>(
+        (resolve) => {
+          let s = expressApp.listen(port, () => resolve(s));
+        },
+      );
+
+      try {
+        let pageErrors: Error[] = [];
+        page.on("pageerror", (error) => pageErrors.push(error));
+        let requests = captureRequests(page);
+
+        await page.goto(`http://localhost:${port}/test/`, {
+          waitUntil: "networkidle",
+        });
+        await page.waitForSelector("[data-mounted]");
+        expect(await page.locator("[data-route]").textContent()).toBe("Index");
+        expect(await page.locator("[data-loader-data]").textContent()).toBe(
+          "Index Loader Data",
+        );
+
+        await page.locator('a[href="/test/about"]').click();
+        await page.waitForSelector("[data-route]:has-text('About')");
+        expect(await page.locator("[data-loader-data]").textContent()).toBe(
+          "About Loader Data",
+        );
+        expect(requests).toEqual(["/test/about.data"]);
+
+        // Hard-load a non-prerendered route under /test/ served by __spa-fallback.html
+        await page.goto(`http://localhost:${port}/test/spa/hello`, {
+          waitUntil: "networkidle",
+        });
+        await page.waitForSelector("[data-spa]");
+        expect(await page.locator("[data-spa]").textContent()).toBe(
+          "SPA: hello",
+        );
+        expect(pageErrors).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
+    });
+
+    test("Uses index.html for SPA fallback when '/' is not prerendered and basename omits trailing slash", async () => {
+      let cwd = await createProject({
+        ...files,
+        "react-router.config.ts": reactRouterConfig({
+          ssr: false,
+          prerender: ["/about"],
+          basename: "/test",
+        }),
+        "vite.config.ts": js`
+          import { defineConfig } from "vite";
+          import { reactRouter } from "@react-router/dev/vite";
+
+          export default defineConfig({
+            base: "/test/",
+            build: { manifest: true },
+            plugins: [reactRouter()],
+          });
+        `,
+        "app/routes/_index.tsx": js`
+          export default function Component() {
+            return <h2 data-route>Index</h2>;
+          }
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      let clientDir = path.join(cwd, "build", "client");
+      expect(listAllFiles(clientDir).sort()).toEqual([
+        "about.data",
+        "about/index.html",
+        "favicon.ico",
+        "index.html",
+      ]);
+
+      expect(
+        fs.readFileSync(path.join(clientDir, "index.html"), "utf8"),
+      ).toContain("<p>Loading...</p>");
+      expect(
+        fs.readFileSync(path.join(clientDir, "about/index.html"), "utf8"),
+      ).toContain("About Loader Data");
     });
   });
 });
