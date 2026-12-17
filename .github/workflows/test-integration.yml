@@ -92,16 +92,17 @@ jobs:
             fi
           fi
 
-  # base only runs Node 24/Chromium (8 shards on PRs; 4 on main pushes to match the rest of the full matrix)
+  # base runs 8 shards for fast PR turnaround; full runs 4 to match the rest of the matrix
   integration-chromium:
     name: "Chromium (24)"
-    if: github.repository == 'remix-run/react-router'
+    needs: changes
+    if: ${{ !cancelled() && github.repository == 'remix-run/react-router' }}
     uses: ./.github/workflows/test-integration-run.yml
     with:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
-      shards: ${{ github.event_name == 'push' && 4 || 8 }}
+      shards: ${{ needs.changes.outputs.type == 'full' && 4 || 8 }}
 
   # full runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
