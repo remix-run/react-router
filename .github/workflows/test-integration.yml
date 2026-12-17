@@ -92,7 +92,7 @@ jobs:
             fi
           fi
 
-  # base only runs Node 24/Chromium (8 shards = 8 jobs, avoiding org concurrency queueing)
+  # base only runs Node 24/Chromium (8 shards on PRs; 4 on main pushes to match the rest of the full matrix)
   integration-chromium:
     name: "Chromium (24)"
     if: github.repository == 'remix-run/react-router'
@@ -101,7 +101,7 @@ jobs:
       os: "ubuntu-latest"
       node_version: "24"
       browser: "chromium"
-      shards: 8
+      shards: ${{ github.event_name == 'push' && 4 || 8 }}
 
   # full runs Node 24/Chromium on the latest React; the catalog pins the oldest we support
   integration-chromium-react-latest:
