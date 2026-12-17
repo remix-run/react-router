@@ -1,11 +1,9 @@
-import { generatePath } from "react-router";
+import { generatePath, matchRoutes } from "react-router";
 
 describe("generatePath", () => {
   it.each([
     ["/*", "/example.com/a//b", "/example.com/a//b"],
     ["/:lang?/*", "//example.com/path", "/example.com/path"],
-    ["/*", "\\example.com/path", "/example.com/path"],
-    ["*", "\\/example.com/path", "/example.com/path"],
   ])("normalizes leading separators for %s", (pattern, splat, expected) => {
     let result = generatePath(pattern, { "*": splat });
     expect(result).toBe(expected);
@@ -15,32 +13,52 @@ describe("generatePath", () => {
   });
 
   it.each([
-    ["/files/*", "a%20b/%2F", "/files/a%20b/%2F"],
-    ["/files/*", "a?download=1#top", "/files/a?download=1#top"],
-    ["/files/*", "a b/café\\file", "/files/a b/café\\file"],
-    ["/files/*", "a\tb", "/files/a\tb"],
-    ["*", "a?next=https://example.com/#top", "a?next=https://example.com/#top"],
+    ["/*", "\\example.com/path", "/%5Cexample.com/path"],
+    ["*", "\\/example.com/path", "%5C/example.com/path"],
+  ])("encodes leading backslashes for %s", (pattern, splat, expected) => {
+    let result = generatePath(pattern, { "*": splat });
+    expect(result).toBe(expected);
+    expect(new URL(result, "https://app.example/").origin).toBe(
+      "https://app.example",
+    );
+  });
+
+  it.each([
+    ["/files/*", "a%20b/%2F", "/files/a%2520b/%252F"],
+    ["/files/*", "a?download=1#top", "/files/a%3Fdownload=1%23top"],
+    ["/files/*", "a b/café\\file", "/files/a%20b/caf%C3%A9%5Cfile"],
+    ["/files/*", "a\tb", "/files/a%09b"],
+    [
+      "*",
+      "a?next=https://example.com/#top",
+      "a%3Fnext=https://example.com/%23top",
+    ],
     ["*", "1:a", "1:a"],
-    ["*", " example/path", " example/path"],
+    ["*", " example/path", "%20example/path"],
   ])(
-    "preserves splat interpolation for %s with %j",
+    "encodes splat values as pathname segments for %s with %j",
     (pattern, splat, expected) => {
       expect(generatePath(pattern, { "*": splat })).toBe(expected);
     },
   );
 
   it.each([
-    ["/*", "/\t/example.com/path"],
-    ["/*", "/\n/example.com/path"],
-    ["/*", "/\r/example.com/path"],
-    ["*", "\u0000//example.com/path"],
-    ["*", " //example.com/path"],
-    ["*", "ht\ttps://example.com/path"],
-  ])("validates generated URL prefixes for %s with %j", (pattern, splat) => {
-    expect(() => generatePath(pattern, { "*": splat })).toThrow(
-      "External navigation is not allowed",
-    );
-  });
+    ["/*", "/\t/example.com/path", "/%09/example.com/path"],
+    ["/*", "/\n/example.com/path", "/%0A/example.com/path"],
+    ["/*", "/\r/example.com/path", "/%0D/example.com/path"],
+    ["*", "\u0000//example.com/path", "%00//example.com/path"],
+    ["*", " //example.com/path", "%20//example.com/path"],
+    ["*", "ht\ttps://example.com/path", "ht%09tps://example.com/path"],
+  ])(
+    "encodes control characters in splat values for %s with %j",
+    (pattern, splat, expected) => {
+      let result = generatePath(pattern, { "*": splat });
+      expect(result).toBe(expected);
+      expect(new URL(result, "https://app.example/").origin).toBe(
+        "https://app.example",
+      );
+    },
+  );
 
   it("encodes colons in the first segment of relative patterns", () => {
     for (let result of [
@@ -205,18 +223,11 @@ describe("generatePath", () => {
       expect(generatePath("/courses/:id", { id: "café…" })).toBe(
         "/courses/caf%C3%A9%E2%80%A6",
       );
-    });
-
-    it("encodes splat (*) values per segment, preserving `/` separators", () => {
-      expect(
-        generatePath("/files/*", { "*": "my report/final draft.pdf" }),
-      ).toBe("/files/my%20report/final%20draft.pdf");
-      expect(generatePath("/files/*", { "*": "café/menu" })).toBe(
-        "/files/caf%C3%A9/menu",
+      expect(generatePath("/courses/*", { "*": "a b?c#/d%e" })).toBe(
+        "/courses/a%20b%3Fc%23/d%25e",
       );
-      // already-safe splat values are unchanged
-      expect(generatePath("/courses/*", { "*": "routing/grades" })).toBe(
-        "/courses/routing/grades",
+      expect(generatePath("/courses/*", { "*": "café/…" })).toBe(
+        "/courses/caf%C3%A9/%E2%80%A6",
       );
     });
 
@@ -225,9 +236,26 @@ describe("generatePath", () => {
       expect(generatePath("/courses/:id", { id: "$&+,;=:@" })).toBe(
         "/courses/$&+,;=:@",
       );
+      expect(generatePath("/courses/*", { "*": "$&+,/;=:@" })).toBe(
+        "/courses/$&+,/;=:@",
+      );
       // e.g. a semver build suffix survives untouched
       expect(generatePath("/releases/:version", { version: "1.0.0+1" })).toBe(
         "/releases/1.0.0+1",
+      );
+      expect(generatePath("/releases/*", { "*": "react/1.0.0+1" })).toBe(
+        "/releases/react/1.0.0+1",
+      );
+    });
+
+    it.each([
+      "/files/a%3Fb%23c",
+      "/files/100%25",
+      "/files/my%20report/caf%C3%A9",
+    ])("round-trips splat values matched from %s", (pathname) => {
+      let match = matchRoutes([{ path: "/files/*" }], pathname)![0];
+      expect(generatePath("/files/*", { "*": match.params["*"]! })).toBe(
+        pathname,
       );
     });
   });
