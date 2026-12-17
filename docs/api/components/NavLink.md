@@ -299,6 +299,10 @@ Can be a string or a partial [`Path`](https://api.reactrouter.com/v8/interfaces/
 />
 ```
 
+`to` can be a relative path, an absolute path, or an explicit external URL.
+Applications should validate any user-supplied values before passing them
+to `to` rather than relying on React Router's internal navigation checks.
+
 ### viewTransition
 
 [modes: framework, data]

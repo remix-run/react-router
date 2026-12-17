@@ -155,7 +155,7 @@ Date: 2026-12-16
 
 ### Unstable Changes
 
-⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
 
 - `react-router` - Align RSC manifest responses with document route discovery behavior ([#15937](https://github.com/remix-run/react-router/pull/15937))
   - Include top-level routes when sending all route patches, so RSC Data Mode apps with multiple top-level routes receive every route

@@ -34,6 +34,8 @@ export default {
 
 An array of allowed origin hosts for action submissions to UI routes (does not apply to resource routes). Supports micromatch glob patterns (`*` to match one segment, `**` to match multiple).
 
+React Router's `Origin` header check is best-effort hardening and should not be relied on as a standalone CSRF security boundary; continue using standard protections such as `SameSite` session cookies.
+
 ```tsx filename=react-router.config.ts
 export default {
   allowedActionOrigins: [
