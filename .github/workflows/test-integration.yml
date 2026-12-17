@@ -2,11 +2,11 @@ name: Integration Test
 
 # Incrementally comprehensive based on the type of change:
 #
-# | Type | Description                        | Test Runs                                                         |
-# |------|------------------------------------|-------------------------------------------------------------------|
-# | base | Non-docs and draft PRs             | Chromium (Node 24).                                               |
-# | dev  | @react-router/dev or v8 branch PRs | + React latest, Firefox/Webkit/Edge (Node 24), Chromium (Node 22) |
-# | full | Commits on `main` & release PRs    | + Firefox/Webkit (Node 22)                                        |
+# | Type | Description                     | Test Runs                                                         |
+# |------|---------------------------------|-------------------------------------------------------------------|
+# | base | Non-docs and draft PRs          | Chromium (Node 24).                                               |
+# | dev  | `@react-router/dev` PRs         | + React latest, Firefox/Webkit/Edge (Node 24), Chromium (Node 22) |
+# | full | Commits on `main` & release PRs | + Firefox/Webkit (Node 22)                                        |
 
 on:
   push:
