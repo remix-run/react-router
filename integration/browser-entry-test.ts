@@ -8,6 +8,8 @@ import {
 } from "./helpers/create-fixture.js";
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
 
+test.describe.configure({ mode: "parallel" });
+
 test(
   "expect to be able to browse backward out of a remix app, then forward " +
     "twice in history and have pages render correctly",
