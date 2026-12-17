@@ -2734,7 +2734,8 @@ test.describe("single-fetch", () => {
     expect(res.headers.get("Location")).toBe("/target");
     expect(await res.text()).toBe("");
 
-    let { status, data } = await fixture.requestSingleFetchData("/t23-data.data");
+    let { status, data } =
+      await fixture.requestSingleFetchData("/t23-data.data");
     expect(data).toEqual({
       [SingleFetchRedirectSymbol]: {
         status: 302,
@@ -2761,7 +2762,8 @@ test.describe("single-fetch", () => {
     expect(res.headers.get("Location")).toBe("/target");
     expect(await res.text()).toBe("");
 
-    let { status, data } = await fixture.requestSingleFetchData("/t24-data.data");
+    let { status, data } =
+      await fixture.requestSingleFetchData("/t24-data.data");
     expect(data).toEqual({
       [SingleFetchRedirectSymbol]: {
         status: 302,
@@ -2793,7 +2795,8 @@ test.describe("single-fetch", () => {
     expect(res.headers.get("Location")).toBe("/target");
     expect(await res.text()).toBe("");
 
-    let { status, data } = await fixture.requestSingleFetchData("/t25-data.data");
+    let { status, data } =
+      await fixture.requestSingleFetchData("/t25-data.data");
     expect(data).toEqual({
       [SingleFetchRedirectSymbol]: {
         status: 302,
@@ -2826,10 +2829,13 @@ test.describe("single-fetch", () => {
     expect(res.headers.get("Location")).toBe("/target");
     expect(await res.text()).toBe("");
 
-    let { status, data } = await fixture.requestSingleFetchData("/t26-data.data", {
-      method: "post",
-      body: null,
-    });
+    let { status, data } = await fixture.requestSingleFetchData(
+      "/t26-data.data",
+      {
+        method: "post",
+        body: null,
+      },
+    );
     expect(data).toEqual({
       status: 302,
       redirect: "/target",
@@ -2858,10 +2864,13 @@ test.describe("single-fetch", () => {
     expect(res.headers.get("Location")).toBe("/target");
     expect(await res.text()).toBe("");
 
-    let { status, data } = await fixture.requestSingleFetchData("/t27-data.data", {
-      method: "post",
-      body: null,
-    });
+    let { status, data } = await fixture.requestSingleFetchData(
+      "/t27-data.data",
+      {
+        method: "post",
+        body: null,
+      },
+    );
     expect(data).toEqual({
       status: 302,
       redirect: "/target",
@@ -3354,12 +3363,10 @@ test.describe("single-fetch", () => {
 
     // HTTP Requests contained routes params
     expect(urls.length).toBe(2);
-    expect(urls[0].endsWith("/t38/a.data?_routes=routes%2Ft38.a")).toBe(
+    expect(urls[0].endsWith("/t38/a.data?_routes=routes%2Ft38.a")).toBe(true);
+    expect(urls[1].endsWith("/t38/a.data?_routes=root%2Croutes%2Ft38")).toBe(
       true,
     );
-    expect(
-      urls[1].endsWith("/t38/a.data?_routes=root%2Croutes%2Ft38"),
-    ).toBe(true);
 
     // But loaders don't receive any routes params
     expect(await app.getHtml("#parent")).toMatch(
@@ -3376,7 +3383,9 @@ test.describe("single-fetch", () => {
   test("Strips Content-Length header from loader/action responses", async () => {
     let fixture = prodFixture;
 
-    let res = await fixture.requestSingleFetchData("/t39-data-with-response.data");
+    let res = await fixture.requestSingleFetchData(
+      "/t39-data-with-response.data",
+    );
     expect(res.headers.get("Content-Length")).toEqual(null);
     expect(res.data).toStrictEqual({
       root: {
@@ -3717,9 +3726,7 @@ test.describe("single-fetch", () => {
       expect(await app.getHtml("#a")).toContain("A Count: 1");
       expect(urls.length).toBe(2);
       // Client loader triggers 2 requests on the first navigation
-      expect(urls[0].endsWith("/t46/a.data?_routes=routes%2Ft46")).toBe(
-        true,
-      );
+      expect(urls[0].endsWith("/t46/a.data?_routes=routes%2Ft46")).toBe(true);
       expect(
         urls[1].endsWith("/t46/a.data?_routes=root%2Croutes%2Ft46.a"),
       ).toBe(true);
@@ -3945,7 +3952,9 @@ test.describe("single-fetch", () => {
 
       // B/C have client loaders so they get individual calls, root/A go together
       expect(urls.sort()).toEqual([
-        expect.stringMatching(/\/t52\/b\/c\.data\?_routes=root%2Croutes%2Ft52$/),
+        expect.stringMatching(
+          /\/t52\/b\/c\.data\?_routes=root%2Croutes%2Ft52$/,
+        ),
         expect.stringMatching(/\/t52\/b\/c\.data\?_routes=routes%2Ft52\.b$/),
         expect.stringMatching(/\/t52\/b\/c\.data\?_routes=routes%2Ft52\.b\.c$/),
       ]);
@@ -4050,7 +4059,9 @@ test.describe("single-fetch", () => {
       await page.waitForSelector("#fetch");
       expect(await app.getHtml("#fetch")).toContain("Fetch Count: 1");
       expect(urls.length).toBe(1);
-      expect(urls[0].endsWith("/t56-fetch.data?_routes=routes%2Ft56-fetch")).toBe(true);
+      expect(
+        urls[0].endsWith("/t56-fetch.data?_routes=routes%2Ft56-fetch"),
+      ).toBe(true);
       urls = [];
 
       await app.clickLink("/t56/b");
@@ -4079,14 +4090,18 @@ test.describe("single-fetch", () => {
       await page.waitForSelector("#fetch");
       expect(await app.getHtml("#fetch")).toContain("Fetch Count: 1");
       expect(urls.length).toBe(1);
-      expect(urls[0].endsWith("/t57-fetch.data?_routes=routes%2Ft57-fetch")).toBe(true);
+      expect(
+        urls[0].endsWith("/t57-fetch.data?_routes=routes%2Ft57-fetch"),
+      ).toBe(true);
       urls = [];
 
       await app.clickLink("/t57/b");
       await page.waitForSelector("#b");
       expect(await app.getHtml("#fetch")).toContain("Fetch Count: 2");
       expect(urls.length).toBe(2);
-      expect(urls[0].endsWith("/t57-fetch.data?_routes=routes%2Ft57-fetch")).toBe(true);
+      expect(
+        urls[0].endsWith("/t57-fetch.data?_routes=routes%2Ft57-fetch"),
+      ).toBe(true);
       expect(urls[1].endsWith("/t57/b.data")).toBe(true);
     });
 

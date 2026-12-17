@@ -49,7 +49,11 @@ function parseArgs(argv) {
 
 function usesBrowser(file) {
   let src = readFileSync(path.join(integrationDir, file), "utf8");
-  return /\bpage\b/.test(src) || /PlaywrightFixture/.test(src) || /\bbrowser\b/.test(src);
+  return (
+    /\bpage\b/.test(src) ||
+    /PlaywrightFixture/.test(src) ||
+    /\bbrowser\b/.test(src)
+  );
 }
 
 function discoverTestFiles(browserOnly) {

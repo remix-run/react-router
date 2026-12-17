@@ -939,13 +939,19 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
         await page.evaluate(() =>
           Object.keys((window as any).__reactRouterManifest.routes),
         ),
-      ).toEqual(["root", "routes/form-nav", "routes/_index", "routes/form-nav.a"]);
+      ).toEqual([
+        "root",
+        "routes/form-nav",
+        "routes/_index",
+        "routes/form-nav.a",
+      ]);
 
       await app.clickLink("/form-nav/a");
       await page.waitForSelector("form");
 
       await page.waitForFunction(
-        () => (window as any).__reactRouterManifest.routes["routes/form-nav.a.b"],
+        () =>
+          (window as any).__reactRouterManifest.routes["routes/form-nav.a.b"],
       );
 
       expect(
@@ -1231,10 +1237,7 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
       // Trigger mismatch + hard reload when trying to patch the /mismatch-other route
       await page.route(/\/__manifest/, async (route) => {
         if (
-          route
-            .request()
-            .url()
-            .includes(encodeURIComponent("/mismatch-other"))
+          route.request().url().includes(encodeURIComponent("/mismatch-other"))
         ) {
           await route.fulfill({
             status: 204,
@@ -1257,9 +1260,7 @@ function testFogOfWar(unstable_customRouteDiscovery: boolean) {
 
       // Click link to /mismatch-other with query params and hash
       // This should trigger manifest fetch -> version mismatch -> hard reload
-      await app.clickLink(
-        "/mismatch-other?token=abc123&ref=campaign#section1",
-      );
+      await app.clickLink("/mismatch-other?token=abc123&ref=campaign#section1");
 
       // Wait for the page to reload and render
       await page.waitForSelector("[data-location2]", { timeout: 5000 });
