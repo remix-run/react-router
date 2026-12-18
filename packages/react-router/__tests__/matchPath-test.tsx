@@ -392,3 +392,37 @@ describe("matchPath warnings", () => {
     });
   });
 });
+
+describe("matchPath trailing slash handling", () => {
+  it("strips trailing slashes from pathnameBase", () => {
+    expect(matchPath("/users", "/users///")).toMatchObject({
+      pathname: "/users///",
+      pathnameBase: "/users",
+    });
+  });
+
+  it("strips trailing slashes from pathnameBase for splat routes", () => {
+    expect(matchPath("/users/*", "/users///mj")).toMatchObject({
+      pathname: "/users///mj",
+      pathnameBase: "/users",
+      params: { "*": "//mj" },
+    });
+  });
+
+  it("preserves the root pathnameBase", () => {
+    expect(matchPath("/*", "/")).toMatchObject({
+      pathname: "/",
+      pathnameBase: "/",
+    });
+  });
+
+  it("matches long paths with many consecutive slashes in linear time", () => {
+    let pathname = "/users" + "/".repeat(50000) + "mj";
+    let start = Date.now();
+    expect(matchPath("/users/*", pathname)).toMatchObject({
+      pathnameBase: "/users",
+    });
+    expect(matchPath("/users", pathname)).toBeNull();
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+});
