@@ -293,6 +293,8 @@ function prefix(
   prefixPath: string,
   routes: RouteConfigEntry[],
 ): RouteConfigEntry[] {
+  if (prefixPath === "") return routes;
+
   return routes.map((route) => {
     if (route.index || typeof route.path === "string") {
       return {
