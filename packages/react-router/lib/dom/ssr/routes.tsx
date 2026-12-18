@@ -1,6 +1,6 @@
 import * as React from "react";
 
-import type { HydrationState } from "../../router/router";
+import { hydrationRequests, type HydrationState } from "../../router/router";
 import type {
   ActionFunctionArgs,
   DataRouteObject,
@@ -344,10 +344,14 @@ export function createClientRoutes(
         { request, params, context, pattern, url }: LoaderFunctionArgs,
         singleFetch?: unknown,
       ) => {
-        // Capture and clear immediately so that if this call is aborted
-        // mid-flight, subsequent calls won't see a stale `true` value
-        let _isHydrationRequest = isHydrationRequest;
-        isHydrationRequest = false;
+        // A fetcher or an early navigation can reach the same route first.
+        // Only consume the document data for the initialization request,
+        // before awaiting anything in case that request is interrupted.
+        let _isHydrationRequest =
+          isHydrationRequest && (!ssr || hydrationRequests.has(request));
+        if (_isHydrationRequest) {
+          isHydrationRequest = false;
+        }
 
         let result = await prefetchStylesAndCallHandler(async () => {
           invariant(
@@ -368,9 +372,8 @@ export function createClientRoutes(
             async serverLoader() {
               preventInvalidServerHandlerCall("loader", route);
 
-              // On the first call, resolve with the server data.  A route that
-              // errored on the server doesn't load on hydration, so it calls the
-              // server instead of replaying the initial error on a later load
+              // A route that errored on the server has no initial data
+              // and should call the server on a later load.
               if (_isHydrationRequest && hasInitialData) {
                 return initialData;
               }

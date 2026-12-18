@@ -3,7 +3,12 @@ import type { HydrationState } from "../../lib/router/router";
 import { createMemoryHistory } from "../../lib/router/history";
 import { createRouter, IDLE_NAVIGATION } from "../../lib/router/router";
 import type { DataRouteObject, RouteObject } from "../../lib/router/utils";
-import { data, ErrorResponseImpl, redirect } from "../../lib/router/utils";
+import {
+  data,
+  ErrorResponseImpl,
+  redirect,
+  RouterContextProvider,
+} from "../../lib/router/utils";
 
 import { urlMatch } from "./utils/custom-matchers";
 import {
@@ -100,6 +105,164 @@ describe("a router", () => {
       ).toThrowErrorMatchingInlineSnapshot(
         `"You must provide a non-empty routes array to createRouter"`,
       );
+    });
+
+    it("keeps the Back destination when revalidating during getContext", async () => {
+      let history = createMemoryHistory({ initialEntries: ["/one", "/two"] });
+      let context = createDeferred<RouterContextProvider>();
+      let getContext = jest.fn(() => context.promise);
+      let router = createRouter({
+        history,
+        routes: [
+          { id: "book", path: "/:id", loader: ({ params }) => params.id },
+        ],
+        hydrationData: { loaderData: { book: "two" } },
+        getContext,
+      }).initialize();
+      try {
+        let back = router.navigate(-1);
+        expect(history.location.pathname).toBe("/one");
+        expect(router.state.navigation.state).toBe("idle");
+
+        let revalidation = router.revalidate();
+        await context.resolve(new RouterContextProvider());
+        await Promise.all([back, revalidation]);
+
+        expect(getContext).toHaveBeenCalledTimes(1);
+        expect(router.state.location).toEqual(history.location);
+        expect(router.state.loaderData.book).toBe("one");
+        expect(router.state.revalidation).toBe("idle");
+      } finally {
+        router.dispose();
+      }
+    });
+
+    it.each(["success", "reject before", "reject during", "reject twice"])(
+      "revalidates when a POST interrupts Back (%s)",
+      async (scenario) => {
+        let history = createMemoryHistory({ initialEntries: ["/one", "/two"] });
+        let backContext = createDeferred<RouterContextProvider>();
+        let postContext = createDeferred<RouterContextProvider>();
+        let action = jest.fn(() => null);
+        let getContext = jest
+          .fn(async () => new RouterContextProvider())
+          .mockReturnValueOnce(backContext.promise)
+          .mockReturnValueOnce(postContext.promise);
+        if (scenario === "reject twice") {
+          getContext.mockRejectedValueOnce(new Error("Retry failed"));
+        }
+        let router = createRouter({
+          history,
+          routes: [
+            {
+              id: "book",
+              path: "/:id",
+              loader: ({ params }) => params.id,
+              action,
+            },
+          ],
+          hydrationData: { loaderData: { book: "two" } },
+          getContext,
+        }).initialize();
+
+        try {
+          let back = router.navigate(-1);
+          let post = router
+            .navigate("/three", {
+              formMethod: "post",
+              formData: createFormData({ draft: "save" }),
+            })
+            .catch((error) => error);
+          let waiting = scenario !== "reject before" && router.revalidate();
+          await backContext.resolve(new RouterContextProvider());
+          let saved = scenario === "success";
+          let failure = new Error("POST failed");
+          if (saved) {
+            await postContext.resolve(new RouterContextProvider());
+          } else {
+            await postContext.reject(failure);
+          }
+          expect(await post).toBe(saved ? undefined : failure);
+          expect(getContext).toHaveBeenCalledTimes(2);
+          expect(router.state.revalidation).toBe("idle");
+          await Promise.all([back, waiting]);
+
+          if (scenario === "reject twice") await router.revalidate();
+          expect(getContext).toHaveBeenCalledTimes(
+            scenario === "reject twice" ? 3 : 2,
+          );
+          expect(router.state.revalidation).toBe("idle");
+          if (!saved) await router.revalidate();
+          expect(action).toHaveBeenCalledTimes(saved ? 1 : 0);
+          expect(history.location.pathname).toBe(saved ? "/three" : "/one");
+          expect(router.state.location).toEqual(history.location);
+          expect(router.state.loaderData.book).toBe(saved ? "three" : "one");
+          expect(router.state.revalidation).toBe("idle");
+        } finally {
+          router.dispose();
+        }
+      },
+    );
+
+    it.each([true, false])(
+      "hydrates after Back and Forward before initialize (loader.hydrate=%s)",
+      async (hydrate) => {
+        let history = createMemoryHistory({ initialEntries: ["/one", "/two"] });
+        let location = { ...history.location, key: "activation" };
+        let loader = Object.assign(() => "client", { hydrate });
+        let getContext = jest.fn(() => new RouterContextProvider());
+        let init = {
+          history,
+          routes: [
+            { id: "book", path: "/:id", loader, shouldRevalidate: () => false },
+          ],
+          hydrationData: { loaderData: { book: "server" } },
+          getContext,
+          getHydrationTraversal: () =>
+            history.index === 0 ? { location, delta: -1 } : undefined,
+        };
+        history.go(-1);
+        let router = createRouter(init);
+        try {
+          history.go(1);
+          router.initialize();
+          await tick();
+          expect(router.state.location).toEqual(history.location);
+          expect(router.state.loaderData.book).toBe(
+            hydrate ? "client" : "server",
+          );
+          expect(getContext).toHaveBeenCalledTimes(hydrate ? 1 : 0);
+        } finally {
+          router.dispose();
+        }
+      },
+    );
+
+    it("hydrates the active entry when only history state changed before initialize", async () => {
+      let history = createMemoryHistory({
+        initialEntries: [
+          { pathname: "/book", state: { tab: "notes" } },
+          { pathname: "/book", state: { tab: "text" } },
+        ],
+      });
+      let init = {
+        history,
+        routes: [{ id: "book", path: "/book", loader: () => "chapter" }],
+        hydrationData: { loaderData: {} },
+        getHydrationTraversal: () => undefined,
+      };
+      let router = createRouter(init);
+      try {
+        expect(router.state.location.state).toEqual({ tab: "text" });
+        history.go(-1);
+        router.initialize();
+        await tick();
+        expect(router.state.location).toEqual(history.location);
+        expect(router.state.location.state).toEqual({ tab: "notes" });
+        expect(router.state.loaderData.book).toBe("chapter");
+      } finally {
+        router.dispose();
+      }
     });
 
     it("converts routes to data routes", async () => {

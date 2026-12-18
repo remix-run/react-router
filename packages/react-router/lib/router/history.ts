@@ -751,6 +751,9 @@ function getUrlBasedHistory(
       if (listener) {
         throw new Error("A history only accepts one active listener");
       }
+      // A traversal before the listener was installed may have changed
+      // the active index. The next POP must be relative to that entry.
+      index = getIndex() ?? index;
       window.addEventListener(PopStateEventType, handlePop);
       listener = fn;
 
