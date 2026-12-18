@@ -55,7 +55,7 @@ import {
   isBrowser,
   isRouteErrorResponse,
   joinPaths,
-  matchPath,
+  matchDecodedPath,
   matchRoutes,
   parseToInfo,
   resolveTo,
@@ -211,7 +211,7 @@ export function useMatch<Path extends string>(
 
   let { pathname } = useLocation();
   return React.useMemo(
-    () => matchPath<Path>(pattern, decodePath(pathname)),
+    () => matchDecodedPath(pattern, decodePath(pathname)),
     [pathname, pattern],
   );
 }
