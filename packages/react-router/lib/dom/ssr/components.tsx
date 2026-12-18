@@ -786,6 +786,14 @@ export type ScriptsProps = Omit<
    * {@link ServerRouter | `<ServerRouter nonce>`} prop.
    */
   nonce?: string | undefined;
+  /**
+   * A [`fetchPriority`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/fetchpriority)
+   * attribute to render on entry-import and route-module
+   * [`<link rel="modulepreload">`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/rel/modulepreload)
+   * elements. Not applied to the manifest or entry module links so hydration
+   * startup priority is preserved.
+   */
+  modulePreloadFetchPriority?: React.LinkHTMLAttributes<HTMLLinkElement>["fetchPriority"];
 };
 
 /**
@@ -822,6 +830,8 @@ export type ScriptsProps = Omit<
  * tags
  */
 export function Scripts(scriptProps: ScriptsProps): React.JSX.Element | null {
+  let { modulePreloadFetchPriority, ...restScriptProps } = scriptProps;
+  scriptProps = restScriptProps;
   let {
     manifest,
     serverHandoffString,
@@ -1048,6 +1058,7 @@ import(${JSON.stringify(manifest.entry.module)});`;
           crossOrigin={scriptProps.crossOrigin}
           integrity={sri[path]}
           nonce={scriptProps.nonce}
+          fetchPriority={modulePreloadFetchPriority}
           suppressHydrationWarning
         />
       ))}
