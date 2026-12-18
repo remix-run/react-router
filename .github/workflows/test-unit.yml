@@ -97,7 +97,17 @@ jobs:
         run: pnpm build
 
       - name: Run tests
-        run: pnpm test
+        id: unit
+        run: pnpm test --json --outputFile=unit-results.json
+
+      - name: Summarize failing cases on Node ${{ matrix.node }}
+        if: ${{ !cancelled() && steps.unit.outcome == 'failure' && hashFiles('unit-results.json') != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: unit-results.json
+          comment: "false"
+          token: ""
 
   # The catalog pins the oldest React we support; also test the latest on main and release PRs
   test-react-latest:
