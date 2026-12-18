@@ -16,6 +16,7 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   <summary>Table of Contents</summary>
 
 - [React Router Releases](#react-router-releases)
+  - [v8.5.6](#v856)
   - [v8.5.5](#v855)
   - [v8.5.4](#v854)
     - [Setting Response Headers and Status in RSC (unstable)](#setting-response-headers-and-status-in-rsc-unstable)
@@ -126,6 +127,33 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   - [v7.0.0](#v700)
 
 </details>
+
+## v8.5.6
+
+Date: 2026-12-18
+
+### Patch Changes
+
+- `react-router` - Keep ancestor layouts (including the Framework Mode root `Layout`) mounted when a data error surfaces to or clears from an error boundary ([#15309](https://github.com/remix-run/react-router/pull/15309))
+  - `useRouteError()` now returns `undefined` instead of `null` when called outside of an error state (e.g. inside a root `Layout` on the happy path)
+- `react-router` - Check every redirect the static handler returns or throws for external navigation ([#15969](https://github.com/remix-run/react-router/pull/15969))
+  - A redirect `Response` that middleware builds without `redirect()` is now checked, as is one from an error render or from lazily loaded middleware. Raw redirect `Response`s from loaders and actions get the same stricter check, so an implicit external location that names the request's own host is now rejected there too.
+  - Explicit external locations such as `https://example.com/path` or `//example.com/path` still redirect.
+  - Locations that only become external once the browser parses them, such as `///example.com/path` or `/\example.com/path`, are rejected with `External navigation is not allowed`, even when they name the request's own host. A `Location` that cannot be parsed as a URL is rejected with the URL parse error.
+  - In Framework mode the request responds with a 500 and the error is reported to `handleError`. When calling `staticHandler.query()` or `queryRoute()` directly, they reject with the error. In RSC modes, a rejected redirect on a render request makes `matchRSCServerRequest` reject.
+- `@react-router/dev` - Keep a leading quote from being stripped in prerendered redirect pages ([#15968](https://github.com/remix-run/react-router/pull/15968))
+  - A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
+  - Prerendering a redirect to a location that only becomes external once the browser parses it, such as `///example.com/path`, now throws `external navigation is not allowed`. Explicit external locations are unchanged.
+
+### Unstable Changes
+
+⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- `react-router` - Keep a leading quote from being stripped in the RSC redirect meta refresh fallback, and check redirect locations the same way everywhere ([#15968](https://github.com/remix-run/react-router/pull/15968))
+  - A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of stripping the quote and following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
+  - Locations that only become external once the browser parses them, such as `///example.com/path` or `/\example.com/path`, are rejected with `External navigation is not allowed`. This applies to RSC `Location` headers, to redirects thrown by the HTML renderer, to `RSCStaticRouter`, and to redirects caught by route error boundaries, both on the server and in the browser. The meta refresh fallback leaves its tag out for them. Explicit external locations such as `https://example.com/path` or `//example.com/path` are unchanged.
+
+**Full Changelog**: [`v8.5.5...v8.5.6`](https://github.com/remix-run/react-router/compare/react-router@8.5.5...react-router@8.5.6)
 
 ## v8.5.5
 

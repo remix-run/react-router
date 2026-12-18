@@ -1,5 +1,17 @@
 # `@react-router/dev`
 
+## v8.5.6
+
+### Patch Changes
+
+- Keep a leading quote from being stripped in prerendered redirect pages ([#15968](https://github.com/remix-run/react-router/pull/15968))
+  - A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
+  - Prerendering a redirect to a location that only becomes external once the browser parses it, such as `///example.com/path`, now throws `external navigation is not allowed`. Explicit external locations are unchanged.
+- Updated dependencies:
+  - [`react-router@8.5.6`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.6)
+  - [`@react-router/node@8.5.6`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.6)
+  - [`@react-router/serve@8.5.6`](https://github.com/remix-run/react-router/releases/tag/@react-router/serve@8.5.6)
+
 ## v8.5.5
 
 ### Patch Changes
