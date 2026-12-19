@@ -1,7 +1,7 @@
 import * as React from "react";
 import * as ReactDOM from "react-dom/client";
 import { act } from "@testing-library/react";
-import { MemoryRouter, Routes, Route, Link } from "../../index";
+import { MemoryRouter, Routes, Route, Link, NavLink } from "../../index";
 
 function click(anchor: HTMLAnchorElement, eventInit?: MouseEventInit) {
   let event = new MouseEvent("click", {
@@ -396,6 +396,47 @@ describe("A <Link> click", () => {
       expect(h1?.textContent).toEqual("Home");
     });
   });
+
+  it.each(["_self", "_SELF", "_SeLf"])(
+    "navigates in the current router when target is %s",
+    (target) => {
+      act(() => {
+        ReactDOM.createRoot(node).render(
+          <MemoryRouter>
+            <NavLink to="/about" target={target}>
+              About
+            </NavLink>
+            <Routes>
+              <Route path="/" element={<h1>Home</h1>} />
+              <Route path="/about" element={<h1>About</h1>} />
+            </Routes>
+          </MemoryRouter>,
+        );
+      });
+
+      let anchor = node.querySelector("a")!;
+      expect(anchor.hasAttribute("aria-current")).toBe(false);
+
+      let navigatesThroughRouter = false;
+      function checkClick(event: MouseEvent) {
+        navigatesThroughRouter = event.defaultPrevented;
+        // This test only asserts client navigation, not browser document navigation.
+        event.preventDefault();
+      }
+      document.addEventListener("click", checkClick, { once: true });
+      try {
+        act(() => {
+          click(anchor);
+        });
+      } finally {
+        document.removeEventListener("click", checkClick);
+      }
+
+      expect(navigatesThroughRouter).toBe(true);
+      expect(node.querySelector("h1")?.textContent).toBe("About");
+      expect(anchor.getAttribute("aria-current")).toBe("page");
+    },
+  );
 
   describe("when the link is supposed to open in a new window", () => {
     it("stays on the same page", () => {

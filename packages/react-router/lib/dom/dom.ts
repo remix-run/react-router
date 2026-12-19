@@ -38,7 +38,8 @@ export function shouldProcessLinkClick(
   let element = event.currentTarget;
   return (
     event.button === 0 && // Ignore everything but left clicks
-    (!target || target === "_self") && // Let browser handle "target=_blank" etc.
+    (!target || // Let the browser handle targets other than the "_self" keyword.
+      (typeof target === "string" && target.toLowerCase() === "_self")) &&
     !isModifiedEvent(event) && // Ignore clicks with modifier keys
     !(
       (element?.localName === "a" || element?.localName === "area") &&
