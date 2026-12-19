@@ -12,6 +12,13 @@ describe("getDirectoryFilesRecursive", () => {
       await writeFile(path.join(dir, ".git", "config"), "");
       await mkdir(path.join(dir, "node_modules", "pkg"), { recursive: true });
       await writeFile(path.join(dir, "node_modules", "pkg", "index.js"), "");
+      await mkdir(path.join(dir, "packages", "foo", "node_modules", "pkg"), {
+        recursive: true,
+      });
+      await writeFile(
+        path.join(dir, "packages", "foo", "node_modules", "pkg", "index.js"),
+        "",
+      );
       await mkdir(path.join(dir, "src"), { recursive: true });
       await writeFile(path.join(dir, "src", "app.ts"), "");
       await writeFile(path.join(dir, "package.json"), "{}");
@@ -22,6 +29,11 @@ describe("getDirectoryFilesRecursive", () => {
       expect(files).not.toContain("node_modules");
       expect(files).toContain("package.json");
       expect(files).toContain(path.join("src", "app.ts"));
+      // Only the top-level directories are skipped when copying a template,
+      // so a nested node_modules can still collide and stays listed.
+      expect(files).toContain(
+        path.join("packages", "foo", "node_modules", "pkg", "index.js"),
+      );
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
