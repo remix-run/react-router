@@ -22,8 +22,9 @@ import { sanitizeErrors, serializeError } from "./errors";
 import { ServerMode, isServerMode } from "./mode";
 import type { RouteMatch } from "./routeMatching";
 import { matchServerRoutes } from "./routeMatching";
-import type { ServerRoute } from "./routes";
+import type { ServerRoute, ServerRouteManifest } from "./routes";
 import { createStaticHandlerDataRoutes } from "./routes";
+import type { ServerRouteModule } from "../dom/ssr/routeModules";
 import type { ServerHandoff } from "./serverHandoff";
 import { createServerHandoffString } from "./serverHandoff";
 import { getBuildTimeHeader, getDevServerHooks } from "./dev";
@@ -63,15 +64,52 @@ export type CreateRequestHandlerFunction = (
   mode?: string,
 ) => RequestHandler;
 
+function hasLazyServerRoutes(routes: ServerRouteManifest): boolean {
+  return Object.values(routes).some((route) => route?.load != null);
+}
+
+async function loadLazyServerRoutes(
+  routes: ServerRouteManifest,
+  routeIds: Iterable<string>,
+): Promise<void> {
+  let loads: Promise<void>[] = [];
+  for (let id of routeIds) {
+    let route = routes[id];
+    if (route?.load) {
+      let load = route.load;
+      loads.push(
+        load().then((mod) => {
+          route.module = mod;
+        }),
+      );
+    }
+  }
+  if (loads.length > 0) {
+    await Promise.all(loads);
+  }
+}
+
 function derive(build: ServerBuild, mode?: string) {
-  let dataRoutes = createStaticHandlerDataRoutes(build.routes);
   let serverMode = isServerMode(mode) ? mode : ServerMode.Production;
-  let staticHandler = createStaticHandler(dataRoutes, {
-    basename: build.basename,
-    mapRouteProperties: defaultMapRouteProperties,
-    instrumentations: build.entry.module.instrumentations,
-    future: build.future,
-  });
+  let hasLazyRoutes = hasLazyServerRoutes(build.routes);
+  let handlerRouteModules = new Map<string, ServerRouteModule>();
+  let createHandler = () => {
+    if (hasLazyRoutes) {
+      handlerRouteModules = new Map();
+      for (let [id, route] of Object.entries(build.routes)) {
+        if (route) {
+          handlerRouteModules.set(id, route.module);
+        }
+      }
+    }
+    return createStaticHandler(createStaticHandlerDataRoutes(build.routes), {
+      basename: build.basename,
+      mapRouteProperties: defaultMapRouteProperties,
+      instrumentations: build.entry.module.instrumentations,
+      future: build.future,
+    });
+  };
+  let staticHandler = createHandler();
 
   let errorHandler =
     build.entry.module.handleError ||
@@ -227,6 +265,31 @@ function derive(build: ServerBuild, mode?: string) {
       staticHandler,
       normalizedPathname,
     );
+    let requestStaticHandler = staticHandler;
+    if (hasLazyRoutes) {
+      let routeIds = new Set<string>();
+      if (build.routes["root"]) {
+        routeIds.add("root");
+      }
+      if (matches) {
+        for (let match of matches) {
+          routeIds.add(match.route.id);
+        }
+      }
+      await loadLazyServerRoutes(build.routes, routeIds);
+      let needsRebuild = false;
+      for (let id of routeIds) {
+        let route = build.routes[id];
+        if (route && handlerRouteModules.get(id) !== route.module) {
+          needsRebuild = true;
+          break;
+        }
+      }
+      if (needsRebuild) {
+        staticHandler = createHandler();
+      }
+      requestStaticHandler = staticHandler;
+    }
     if (matches && matches.length > 0) {
       Object.assign(params, matches[0].params);
     }
@@ -243,7 +306,7 @@ function derive(build: ServerBuild, mode?: string) {
       response = await handleSingleFetchRequest(
         serverMode,
         build,
-        staticHandler,
+        requestStaticHandler,
         request,
         loadContext,
         handleError,
@@ -283,7 +346,7 @@ function derive(build: ServerBuild, mode?: string) {
       response = await handleResourceRequest(
         serverMode,
         build,
-        staticHandler,
+        requestStaticHandler,
         matches.slice(-1)[0].route.id,
         request,
         loadContext,
@@ -305,7 +368,7 @@ function derive(build: ServerBuild, mode?: string) {
       response = await handleDocumentRequest(
         serverMode,
         build,
-        staticHandler,
+        requestStaticHandler,
         request,
         loadContext,
         handleError,

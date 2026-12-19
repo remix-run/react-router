@@ -30,6 +30,7 @@ export function mockServerBuild(
       headers?: HeadersFunction;
       loader?: LoaderFunction;
       middleware?: MiddlewareFunction<Response>[];
+      load?: ServerRoute["load"];
     }
   >,
   opts: {
@@ -107,13 +108,16 @@ export function mockServerBuild(
           index: config.index,
           path: config.path,
           parentId: config.parentId,
-          module: {
-            default: config.default,
-            ErrorBoundary: config.ErrorBoundary,
-            action: config.action,
-            loader: config.loader,
-            middleware: config.middleware,
-          },
+          module: config.load
+            ? ({} as ServerRoute["module"])
+            : {
+                default: config.default,
+                ErrorBoundary: config.ErrorBoundary,
+                action: config.action,
+                loader: config.loader,
+                middleware: config.middleware,
+              },
+          ...(config.load ? { load: config.load } : {}),
         };
         return {
           ...p,
