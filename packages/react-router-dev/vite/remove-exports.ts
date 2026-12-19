@@ -236,3 +236,53 @@ function validateDestructuredExports(
 function invalidDestructureError(name: string) {
   return new Error(`Cannot remove destructured export "${name}"`);
 }
+
+// Point re-exports that can carry server code at a pruned client copy.
+// Must run before removeExports, which deletes the specifiers this checks.
+export const rewriteServerReExportSources = (
+  ast: ParseResult<Babel.File>,
+  serverExports: readonly string[],
+  rewrite: (source: string) => string,
+) => {
+  // Collect by source so `export { default } from "./a"` is still rewritten
+  // when `export { loader } from "./a"` sits next to it
+  let serverSources = new Set<string>();
+  traverse(ast, {
+    ExportNamedDeclaration(path) {
+      let node = path.node;
+      if (!node.source) return;
+      if (
+        node.specifiers.some(
+          (s) =>
+            s.type === "ExportSpecifier" &&
+            s.exported.type === "Identifier" &&
+            serverExports.includes(s.exported.name),
+        )
+      ) {
+        serverSources.add(node.source.value);
+      }
+    },
+    // A star re-export can carry server exports too
+    ExportAllDeclaration(path) {
+      serverSources.add(path.node.source.value);
+    },
+  });
+
+  traverse(ast, {
+    ExportNamedDeclaration(path) {
+      let node = path.node;
+      if (!node.source) return;
+      // Leave `export * as ns from "..."` alone since members of the
+      // namespace object are not route exports
+      if (node.specifiers.some((s) => s.type === "ExportNamespaceSpecifier")) {
+        return;
+      }
+      if (serverSources.has(node.source.value)) {
+        node.source.value = rewrite(node.source.value);
+      }
+    },
+    ExportAllDeclaration(path) {
+      path.node.source.value = rewrite(path.node.source.value);
+    },
+  });
+};
