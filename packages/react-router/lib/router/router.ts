@@ -3823,6 +3823,7 @@ export function createRouter(init: RouterInit): Router {
     isRevalidationRequired = true;
 
     // Abort in-flight fetcher loads
+    let abandonedFetchers: string[] = [];
     fetchLoadMatches.forEach((loadMatch, key) => {
       // Revalidation cannot restart discovery against the partial route tree.
       // Leave it running; explicit reuse/deletion of the fetcher still aborts it.
@@ -3830,9 +3831,23 @@ export function createRouter(init: RouterInit): Router {
         return;
       if (fetchControllers.has(key)) {
         cancelledFetcherLoads.add(key);
+        // Unmounted fetchers aren't revalidated, so nothing will settle this one
+        if (fetchersQueuedForDeletion.has(key)) {
+          abandonedFetchers.push(key);
+        }
       }
       abortFetcher(key);
     });
+
+    // Return abandoned fetchers to idle so they can be cleaned up
+    let abandonedLoading = abandonedFetchers.filter(
+      (key) => state.fetchers.get(key)?.state === "loading",
+    );
+    if (abandonedLoading.length > 0) {
+      let workingFetchers = new Map(state.fetchers);
+      markFetchersDone(abandonedLoading, workingFetchers);
+      updateState({ fetchers: workingFetchers });
+    }
   }
 
   function updateFetcherState(
@@ -3915,7 +3930,20 @@ export function createRouter(init: RouterInit): Router {
     } else {
       activeFetchers.set(key, count);
     }
-    updateState({ fetchers: new Map(state.fetchers) });
+    let fetchers = new Map(state.fetchers);
+    // A load interrupted while mounted that wasn't reloaded (its route left the
+    // page) has nothing left to settle it once the fetcher unmounts
+    let fetcher = fetchers.get(key);
+    if (
+      fetchersQueuedForDeletion.has(key) &&
+      fetcher?.state === "loading" &&
+      cancelledFetcherLoads.has(key) &&
+      !fetchControllers.has(key) &&
+      !fetchLoadMatches.get(key)?.isDiscovering
+    ) {
+      fetchers.set(key, getDoneFetcher(fetcher.data));
+    }
+    updateState({ fetchers });
   }
 
   function abortFetcher(key: string, reason?: unknown) {

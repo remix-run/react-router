@@ -18,7 +18,7 @@ import {
   createRouter,
   createStaticHandler,
 } from "../../lib/router/router";
-import { type DataRouteObject } from "../../lib/router/utils";
+import { type DataRouteObject, redirect } from "../../lib/router/utils";
 import { getFetcherData } from "./utils/data-router-setup";
 import { createDeferred, createFormData, tick } from "./utils/utils";
 
@@ -115,6 +115,54 @@ function testDiscoveryRace(unstable_customRouteDiscovery: boolean) {
     expect(apiLoaderCalls.length).toBe(1);
     expect(apiLoaderCalls[0]).toContain("/api/foo");
     expect(fetcherData.get(key)).toBe("API");
+  });
+
+  it("does not follow a redirect for an unmounted fetcher still discovering when a revalidation starts", async () => {
+    const manifestDfd = createDeferred<DataRouteObject[]>();
+
+    router = createRouter({
+      future: { unstable_customRouteDiscovery },
+      history: createMemoryHistory(),
+      routes: [
+        { id: "root", path: "/" },
+        { id: "other", path: "/other" },
+        { id: "splat", path: "*", loader: () => "SPLAT" },
+      ],
+      async patchRoutesOnNavigation({ path, patch }) {
+        if (path === "/api/foo") {
+          const children = await manifestDfd.promise;
+          patch(null, children);
+        }
+      },
+    });
+    router.initialize();
+    await tick();
+
+    const key = "my-fetcher";
+    router.getFetcher(key); // mount
+    router.fetch(key, "root", "/api/foo");
+    await tick();
+    expect(router.state.fetchers.get(key)?.state).toBe("loading");
+
+    // The fetcher unmounts while discovering, then a revalidation starts
+    router.deleteFetcher(key);
+    router.revalidate();
+    await tick();
+
+    manifestDfd.resolve([
+      {
+        id: "api",
+        path: "/api/foo",
+        loader: () => redirect("/other"),
+      },
+    ] satisfies DataRouteObject[]);
+    await tick();
+    await tick();
+
+    // Redirects from unmounted fetchers are not followed
+    expect(router.state.location.pathname).toBe("/");
+    expect(router.state.navigation.state).toBe("idle");
+    expect(router.state.fetchers.has(key)).toBe(false);
   });
 
   it.each([false, true])(
