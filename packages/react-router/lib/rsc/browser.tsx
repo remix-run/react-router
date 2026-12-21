@@ -430,9 +430,13 @@ function createRouterFromPayload({
     globalVar.__routerInitialized = false;
   }
 
-  let lastLoaderData: unknown = undefined;
-  globalVar.__reactRouterDataRouter.subscribe(({ loaderData, actionData }) => {
+  // New loader data supersedes the rerender of a pending Server Function call.
+  // Other state updates, such as fetcher or navigation state, don't.
+  let lastLoaderData: unknown =
+    globalVar.__reactRouterDataRouter.state.loaderData;
+  globalVar.__reactRouterDataRouter.subscribe(({ loaderData }) => {
     if (lastLoaderData !== loaderData) {
+      lastLoaderData = loaderData;
       globalVar.__routerActionID = (globalVar.__routerActionID ??= 0) + 1;
     }
   });
