@@ -1049,7 +1049,7 @@ function createRouteFromServerManifest(
               preventInvalidServerHandlerCall(
                 "action",
                 match.id,
-                match.hasLoader,
+                match.hasAction,
               );
               return await callSingleFetch(singleFetch);
             },
