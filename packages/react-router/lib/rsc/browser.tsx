@@ -100,7 +100,7 @@ type WindowWithRouterGlobals = Window &
  * @name unstable_createCallServer
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param opts Options
  * @param opts.createFromReadableStream Your `react-server-dom-xyz/client`'s
  * `createFromReadableStream`. Used to decode payloads from the server.
@@ -791,7 +791,7 @@ export interface RSCHydratedRouterProps {
  * @name unstable_RSCHydratedRouter
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param props Props
  * @param {unstable_RSCHydratedRouterProps.createFromReadableStream} props.createFromReadableStream n/a
  * @param {unstable_RSCHydratedRouterProps.fetch} props.fetch n/a

@@ -207,8 +207,7 @@ const ServerStorage = (globalVar.___reactRouterServerStorage___ ??=
  * @name unstable_getRequest
  * @public
  * @category RSC
- * @mode data
- * @mode framework
+ * @mode rsc
  * @returns The [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
  * for the current request.
  */
@@ -261,8 +260,7 @@ export function getRequest() {
  * @name unstable_responseHeaders
  * @public
  * @category RSC
- * @mode data
- * @mode framework
+ * @mode rsc
  * @returns The outgoing response {@link Headers} for the current request.
  */
 export function responseHeaders(): Headers {
@@ -299,8 +297,7 @@ export function responseHeaders(): Headers {
  * @name unstable_responseStatus
  * @public
  * @category RSC
- * @mode data
- * @mode framework
+ * @mode rsc
  * @param status The HTTP status code, from 200 to 599 excluding redirects and
  * statuses without a body (204, 205).
  * @returns {void}
@@ -663,7 +660,7 @@ export type RouteDiscovery =
  * @name unstable_matchRSCServerRequest
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param opts Options
  * @param opts.allowedActionOrigins Hosts, other than the request's own origin,
  * that may submit actions and Server Functions, such as `"example.com"`. Use

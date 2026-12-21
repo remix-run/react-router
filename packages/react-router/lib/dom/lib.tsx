@@ -1316,17 +1316,17 @@ export interface LinkProps extends Omit<
  *
  * @public
  * @category Components
- * @param {LinkProps.discover} props.discover [modes: framework] n/a
- * @param {LinkProps.prefetch} props.prefetch [modes: framework] n/a
- * @param {LinkProps.preventScrollReset} props.preventScrollReset [modes: framework, data] n/a
+ * @param {LinkProps.discover} props.discover [modes: framework, rsc] n/a
+ * @param {LinkProps.prefetch} props.prefetch [modes: framework, rsc] n/a
+ * @param {LinkProps.preventScrollReset} props.preventScrollReset [modes: framework, data, rsc] n/a
  * @param {LinkProps.relative} props.relative n/a
  * @param {LinkProps.reloadDocument} props.reloadDocument n/a
  * @param {LinkProps.replace} props.replace n/a
  * @param {LinkProps.state} props.state n/a
  * @param {LinkProps.to} props.to n/a
- * @param {LinkProps.viewTransition} props.viewTransition [modes: framework, data] n/a
+ * @param {LinkProps.viewTransition} props.viewTransition [modes: framework, data, rsc] n/a
  * @param {LinkProps.defaultShouldRevalidate} props.defaultShouldRevalidate n/a
- * @param {LinkProps.mask} props.mask [modes: framework, data] n/a
+ * @param {LinkProps.mask} props.mask [modes: framework, data, rsc] n/a
  */
 export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
   function LinkWithRef(
@@ -1611,17 +1611,17 @@ const getClientSpaFallback = () => false;
  * @param {NavLinkProps.caseSensitive} props.caseSensitive n/a
  * @param {NavLinkProps.children} props.children n/a
  * @param {NavLinkProps.className} props.className n/a
- * @param {NavLinkProps.discover} props.discover [modes: framework] n/a
+ * @param {NavLinkProps.discover} props.discover [modes: framework, rsc] n/a
  * @param {NavLinkProps.end} props.end n/a
- * @param {NavLinkProps.prefetch} props.prefetch [modes: framework] n/a
- * @param {NavLinkProps.preventScrollReset} props.preventScrollReset [modes: framework, data] n/a
+ * @param {NavLinkProps.prefetch} props.prefetch [modes: framework, rsc] n/a
+ * @param {NavLinkProps.preventScrollReset} props.preventScrollReset [modes: framework, data, rsc] n/a
  * @param {NavLinkProps.relative} props.relative n/a
  * @param {NavLinkProps.reloadDocument} props.reloadDocument n/a
  * @param {NavLinkProps.replace} props.replace n/a
  * @param {NavLinkProps.state} props.state n/a
  * @param {NavLinkProps.style} props.style n/a
  * @param {NavLinkProps.to} props.to n/a
- * @param {NavLinkProps.viewTransition} props.viewTransition [modes: framework, data] n/a
+ * @param {NavLinkProps.viewTransition} props.viewTransition [modes: framework, data, rsc] n/a
  */
 export const NavLink = React.forwardRef<HTMLAnchorElement, NavLinkProps>(
   function NavLinkWithRef(
@@ -1928,6 +1928,7 @@ type HTMLFormSubmitter = HTMLButtonElement | HTMLInputElement;
  * @category Components
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param {FormProps.action} action n/a
  * @param {FormProps.discover} discover n/a
  * @param {FormProps.encType} encType n/a
@@ -2081,6 +2082,7 @@ export type ScrollRestorationProps = ScriptsProps & {
  * @category Components
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param props Props
  * @param {ScrollRestorationProps.getKey} props.getKey n/a
  * @param {ScriptsProps.nonce} props.nonce n/a
@@ -2580,6 +2582,7 @@ let getUniqueFetcherId = () => `__${String(++fetcherId)}__`;
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns A function that can be called to submit a {@link Form} imperatively.
  */
 export function useSubmit(): SubmitFunction {
@@ -2662,6 +2665,7 @@ export function useSubmit(): SubmitFunction {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param action The action to append to the closest route URL. Defaults to the
  * closest route URL.
  * @param options Options
@@ -2885,6 +2889,7 @@ export type FetcherWithComponents<TData> = Fetcher<TData> & {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param options Options
  * @param options.key A unique key to identify the fetcher.
  *
@@ -3007,6 +3012,7 @@ export function useFetcher<T = any>({
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns An array of all in-flight {@link Fetcher}s, each with a unique `key`
  * property.
  */
@@ -3065,6 +3071,7 @@ function getScrollRestorationKey(
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param options Options
  * @param options.getKey A function that returns a key to use for scroll restoration.
  * This is useful for custom scroll restoration logic, such as using only the pathname
@@ -3317,6 +3324,7 @@ function usePageShow(
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param options Options
  * @param options.message The message to show in the confirmation dialog.
  * @param options.when A boolean or a function that returns a boolean indicating
@@ -3371,6 +3379,7 @@ export function usePrompt({
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param to The {@link To} location to compare against the active transition's current
  * and next URLs.
  * @param options Options

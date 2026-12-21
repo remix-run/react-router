@@ -27,6 +27,7 @@ interface CookieSessionStorageOptions {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param options Options for creating the cookie-backed session storage.
  * @returns A {@link SessionStorage} object that stores all session data in its
  * cookie.

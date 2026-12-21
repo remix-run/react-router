@@ -86,7 +86,7 @@ export type SSRCreateFromReadableStreamFunction = (
  * @name unstable_routeRSCServerRequest
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param opts Options
  * @param opts.createFromReadableStream Your `react-server-dom-xyz/client`'s
  * `createFromReadableStream` function, used to decode payloads from the server.
@@ -577,7 +577,7 @@ export interface RSCStaticRouterProps {
  * @name unstable_RSCStaticRouter
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param props Props
  * @param {unstable_RSCStaticRouterProps.getPayload} props.getPayload n/a
  * @param {unstable_RSCStaticRouterProps.nonce} props.nonce n/a

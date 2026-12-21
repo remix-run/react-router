@@ -25,7 +25,7 @@ declare global {
  * @name unstable_getRSCStream
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @returns A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.
