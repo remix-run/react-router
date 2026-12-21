@@ -1595,6 +1595,49 @@ export function encodePathParam(value: string): string {
 }
 
 /**
+ * Throws if a named param produces a `.` or `..` path segment. URL parsers
+ * resolve those as relative segments (as well as their percent-encoded `%2E`
+ * forms), so no encoding can preserve them as a literal param value.
+ *
+ * @param key The param name.
+ * @param segment The encoded param value plus any static suffix from the pattern.
+ */
+export function validateParamSegment(key: string, segment: string): void {
+  invariant(
+    segment !== "." && segment !== "..",
+    `Param ":${key}" cannot produce a "${segment}" path segment`,
+  );
+}
+
+/**
+ * Encodes a splat value one segment at a time, preserving `/` separators.
+ * `.` and `..` segments are left for the URL to resolve like any pathname, but
+ * throws if a `..` would climb above the splat itself.
+ *
+ * @param value The splat value to encode.
+ * @returns The encoded splat value.
+ */
+export function encodeSplatParam(value: string): string {
+  let depth = 0;
+  return value
+    .split("/")
+    .map((segment) => {
+      if (segment === "..") {
+        invariant(
+          depth > 0,
+          `Splat param "${value}" cannot navigate above the splat with ".." segments`,
+        );
+        depth--;
+      } else if (segment !== ".") {
+        // Empty segments count too, matching how URL parsers resolve `..`
+        depth++;
+      }
+      return encodePathParam(segment);
+    })
+    .join("/");
+}
+
+/**
  * Returns a path with params interpolated.
  *
  * Named param values are percent-encoded for use in a path segment: characters
@@ -1604,9 +1647,12 @@ export function encodePathParam(value: string): string {
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are pathnames and are
  * encoded per segment the same way, preserving `/` separators, so pass decoded
- * values (such as those from `useParams()`). Leading URL separators and schemes
- * are handled as best-effort hardening, so applications should still validate
- * any user-supplied inputs (especially splat values).
+ * values (such as those from `useParams()`). URLs resolve `.` and `..` segments
+ * (even when percent-encoded), so this throws if a named param value would
+ * produce one, or if `..` segments in a splat value would climb above the
+ * splat. Leading URL separators and schemes are handled as best-effort
+ * hardening, so applications should still validate any user-supplied inputs
+ * (especially splat values).
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -1654,10 +1700,7 @@ export function generatePath<Path extends string>(
       // only apply the splat if it's the last segment
       if (isLastSegment && segment === "*") {
         // Apply the splat, encoding each segment while preserving separators
-        return stringify(params["*" as keyof typeof params])
-          .split("/")
-          .map(encodePathParam)
-          .join("/");
+        return encodeSplatParam(stringify(params["*" as keyof typeof params]));
       }
 
       const keyMatch = segment.match(/^:([\w-]+)(\??)(.*)/);
@@ -1665,7 +1708,9 @@ export function generatePath<Path extends string>(
         const [, key, optional, suffix] = keyMatch;
         let param = params[key as keyof typeof params];
         invariant(optional === "?" || param != null, `Missing ":${key}" param`);
-        return encodePathParam(stringify(param)) + suffix;
+        let result = encodePathParam(stringify(param)) + suffix;
+        validateParamSegment(key, result);
+        return result;
       }
 
       // Remove any optional markers from optional static segments

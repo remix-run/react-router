@@ -125,6 +125,43 @@ describe("href", () => {
     }
   });
 
+  it.each([
+    ["/users/:id/edit", { id: "." }],
+    ["/users/:id/edit", { id: ".." }],
+    ["/files/:name.", { name: "." }],
+  ])("throws when a param in %s produces a dot segment", (path, params) => {
+    // URLs resolve these (and their %2E forms) as relative segments
+    expect(() => href(path, params)).toThrow(
+      /cannot produce a "\.\.?" path segment/,
+    );
+  });
+
+  it("allows dots that don't form a dot segment", () => {
+    expect(href("/users/:id", { id: "..." })).toBe("/users/...");
+    expect(href("/files/:name.txt", { name: "." })).toBe("/files/..txt");
+    expect(href("/files/:name", { name: "%2E%2E" })).toBe("/files/%252E%252E");
+  });
+
+  it.each(["a/../b", "a/..", "a//../..", "./a"])(
+    "allows splat dot segments that stay within the splat: %s",
+    (splat) => {
+      let result = href("/files/*", { "*": splat });
+      expect(result).toBe(`/files/${splat}`);
+      expect(
+        new URL(result, "https://app.example/").pathname.startsWith("/files/"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["..", "../admin", "a/../../admin", "./.."])(
+    "throws when a splat climbs above the splat: %s",
+    (splat) => {
+      expect(() => href("/files/*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+    },
+  );
+
   it("coerces values to strings", () => {
     expect(href("/:a/:b", { a: 1, b: true })).toBe("/1/true");
   });

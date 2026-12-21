@@ -1,4 +1,8 @@
-import { encodePathParam } from "./router/utils";
+import {
+  encodePathParam,
+  encodeSplatParam,
+  validateParamSegment,
+} from "./router/utils";
 import type { Pages } from "./types/register";
 import type { Equal } from "./types/utils";
 
@@ -26,8 +30,10 @@ function stringify(p: any) {
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators. Encoding is not a substitute for validating
- * untrusted inputs.
+ * preserving `/` separators. URLs resolve `.` and `..` segments (even when
+ * percent-encoded), so this throws if a param value would produce one, or if
+ * `..` segments in a splat value would climb above the splat. Encoding is not a
+ * substitute for validating untrusted inputs.
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -52,7 +58,13 @@ export function href<Path extends keyof Args>(
   let result = trimTrailingSplat(path) // Ignore trailing / and /*, we'll handle it below
     .replace(
       /\/:([\w-]+)(\?)?/g, // same regex as in .\router\utils.ts: compilePath().
-      (_: string, param: string, questionMark: string | undefined) => {
+      (
+        match: string,
+        param: string,
+        questionMark: string | undefined,
+        offset: number,
+        pattern: string,
+      ) => {
         const isRequired = questionMark === undefined;
         const value = params?.[param];
         if (isRequired && value == null) {
@@ -60,7 +72,12 @@ export function href<Path extends keyof Args>(
             `Path '${path}' requires param '${param}' but it was not provided`,
           );
         }
-        return value == null ? "" : "/" + encodePathParam(stringify(value));
+        if (value == null) return "";
+        const encoded = encodePathParam(stringify(value));
+        // A static suffix (e.g. `.zip` in `/:name.zip`) is part of the segment
+        const suffix = pattern.slice(offset + match.length).split("/")[0];
+        validateParamSegment(param, encoded + suffix);
+        return "/" + encoded;
       },
     );
 
@@ -70,8 +87,7 @@ export function href<Path extends keyof Args>(
     // causing a type error, but we can still do the correct thing here.
     const value = params?.["*"];
     if (value != null) {
-      result +=
-        "/" + stringify(value).split("/").map(encodePathParam).join("/");
+      result += "/" + encodeSplatParam(stringify(value));
     }
   }
 

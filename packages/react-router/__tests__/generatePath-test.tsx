@@ -260,6 +260,54 @@ describe("generatePath", () => {
     });
   });
 
+  describe("dot segments", () => {
+    it.each([
+      ["/users/:id/edit", { id: "." }],
+      ["/users/:id/edit", { id: ".." }],
+      ["/files/:name.", { name: "." }],
+    ])("throws when a param in %s produces a dot segment", (path, params) => {
+      // URLs resolve these (and their %2E forms) as relative segments
+      expect(() => generatePath(path, params)).toThrow(
+        /cannot produce a "\.\.?" path segment/,
+      );
+    });
+
+    it("allows dots that don't form a dot segment", () => {
+      expect(generatePath("/users/:id", { id: "..." })).toBe("/users/...");
+      expect(generatePath("/files/:name.txt", { name: "." })).toBe(
+        "/files/..txt",
+      );
+      expect(generatePath("/files/:name", { name: "%2E%2E" })).toBe(
+        "/files/%252E%252E",
+      );
+    });
+
+    it.each(["a/../b", "a/..", "a//../..", "./a"])(
+      "allows splat dot segments that stay within the splat: %s",
+      (splat) => {
+        let result = generatePath("/files/*", { "*": splat });
+        expect(result).toBe(`/files/${splat}`);
+        expect(
+          new URL(result, "https://app.example/").pathname.startsWith(
+            "/files/",
+          ),
+        ).toBe(true);
+      },
+    );
+
+    it.each(["..", "../admin", "a/../../admin", "./.."])(
+      "throws when a splat climbs above the splat: %s",
+      (splat) => {
+        expect(() => generatePath("/files/*", { "*": splat })).toThrow(
+          /cannot navigate above the splat/,
+        );
+        expect(() => generatePath("*", { "*": splat })).toThrow(
+          /cannot navigate above the splat/,
+        );
+      },
+    );
+  });
+
   it("throws only on missing named parameters, but not missing splat params", () => {
     expect(() => generatePath(":foo")).toThrow();
     expect(() => generatePath("/:foo")).toThrow();
