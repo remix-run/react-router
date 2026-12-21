@@ -174,6 +174,18 @@ describe("href", () => {
     },
   );
 
+  it("checks named params before a splat and starts splat depth at the splat", () => {
+    expect(() => href("/files/:name/*", { name: "..", "*": "a" })).toThrow(
+      /cannot produce a "\.\." path segment/,
+    );
+    expect(href("/files/:name/*", { name: "x", "*": "a/.." })).toBe(
+      "/files/x/a/..",
+    );
+    expect(() => href("/files/:name/*", { name: "x", "*": "../y" })).toThrow(
+      /cannot navigate above the splat/,
+    );
+  });
+
   it("coerces values to strings", () => {
     expect(href("/:a/:b", { a: 1, b: true })).toBe("/1/true");
   });

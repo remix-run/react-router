@@ -311,6 +311,18 @@ describe("generatePath", () => {
         );
       },
     );
+
+    it("checks named params before a splat and starts splat depth at the splat", () => {
+      expect(() =>
+        generatePath("/files/:name/*", { name: "..", "*": "a" }),
+      ).toThrow(/cannot produce a "\.\." path segment/);
+      expect(generatePath("/files/:name/*", { name: "x", "*": "a/.." })).toBe(
+        "/files/x/a/..",
+      );
+      expect(() =>
+        generatePath("/files/:name/*", { name: "x", "*": "../y" }),
+      ).toThrow(/cannot navigate above the splat/);
+    });
   });
 
   it("throws only on missing named parameters, but not missing splat params", () => {

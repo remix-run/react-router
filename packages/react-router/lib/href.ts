@@ -70,7 +70,7 @@ export function href<Path extends keyof Args>(
   // (`/:name.`) and omitted optional params (`/:ext?.`) change where a param's
   // segment ends
   if (result.split("/").includes("..")) {
-    throw new Error(`Path '${path}' params cannot produce a ".." path segment`);
+    throw new Error(`Path '${path}' cannot produce a ".." path segment`);
   }
 
   if (path.endsWith("*")) {
