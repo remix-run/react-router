@@ -128,6 +128,10 @@ describe("href", () => {
   it.each([
     ["/users/:id/edit", { id: ".." }],
     ["/files/:name.", { name: "." }],
+    ["/files/:name./download", { name: "." }],
+    ["/:lang?/about", { lang: ".." }],
+    // the omitted optional param leaves its "." suffix on the previous segment
+    ["/users/:id/:ext?./edit", { id: "." }],
   ])("throws when a param in %s produces a .. segment", (path, params) => {
     // URLs resolve these (and their %2E forms) by removing the preceding segment
     expect(() => href(path, params)).toThrow(
@@ -141,6 +145,10 @@ describe("href", () => {
     expect(href("/users/:id/edit", { id: "." })).toBe("/users/./edit");
     expect(href("/files/:name.txt", { name: "." })).toBe("/files/..txt");
     expect(href("/files/:name", { name: "%2E%2E" })).toBe("/files/%252E%252E");
+    // the omitted optional param leaves its ".txt" suffix on the ".." segment
+    expect(href("/files/:name/:ext?.txt", { name: ".." })).toBe(
+      "/files/...txt",
+    );
   });
 
   it.each(["a/../b", "a/..", "a//../..", "./a"])(
@@ -158,6 +166,9 @@ describe("href", () => {
     "throws when a splat climbs above the splat: %s",
     (splat) => {
       expect(() => href("/files/*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+      expect(() => href("*", { "*": splat })).toThrow(
         /cannot navigate above the splat/,
       );
     },

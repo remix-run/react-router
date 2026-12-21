@@ -1,8 +1,4 @@
-import {
-  encodePathParam,
-  encodeSplatParam,
-  validateParamSegment,
-} from "./router/utils";
+import { encodePathParam, encodeSplatParam } from "./router/utils";
 import type { Pages } from "./types/register";
 import type { Equal } from "./types/utils";
 
@@ -58,13 +54,7 @@ export function href<Path extends keyof Args>(
   let result = trimTrailingSplat(path) // Ignore trailing / and /*, we'll handle it below
     .replace(
       /\/:([\w-]+)(\?)?/g, // same regex as in .\router\utils.ts: compilePath().
-      (
-        match: string,
-        param: string,
-        questionMark: string | undefined,
-        offset: number,
-        pattern: string,
-      ) => {
+      (_: string, param: string, questionMark: string | undefined) => {
         const isRequired = questionMark === undefined;
         const value = params?.[param];
         if (isRequired && value == null) {
@@ -72,14 +62,16 @@ export function href<Path extends keyof Args>(
             `Path '${path}' requires param '${param}' but it was not provided`,
           );
         }
-        if (value == null) return "";
-        const encoded = encodePathParam(stringify(value));
-        // A static suffix (e.g. `.zip` in `/:name.zip`) is part of the segment
-        const suffix = pattern.slice(offset + match.length).split("/")[0];
-        validateParamSegment(param, encoded + suffix);
-        return "/" + encoded;
+        return value == null ? "" : "/" + encodePathParam(stringify(value));
       },
     );
+
+  // Check the assembled segments rather than each param, since static suffixes
+  // (`/:name.`) and omitted optional params (`/:ext?.`) change where a param's
+  // segment ends
+  if (result.split("/").includes("..")) {
+    throw new Error(`Path '${path}' params cannot produce a ".." path segment`);
+  }
 
   if (path.endsWith("*")) {
     // treat trailing splat the same way as compilePath, and force it to be as if it were `/*`.

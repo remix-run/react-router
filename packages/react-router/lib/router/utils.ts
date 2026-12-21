@@ -1595,21 +1595,6 @@ export function encodePathParam(value: string): string {
 }
 
 /**
- * Throws if a named param produces a `..` path segment. URL parsers resolve it
- * (and its percent-encoded `%2E` forms) by removing the preceding segment, so no
- * encoding can preserve it as a literal param value.
- *
- * @param key The param name.
- * @param segment The encoded param value plus any static suffix from the pattern.
- */
-export function validateParamSegment(key: string, segment: string): void {
-  invariant(
-    segment !== "..",
-    `Param ":${key}" cannot produce a ".." path segment`,
-  );
-}
-
-/**
  * Encodes a splat value one segment at a time, preserving `/` separators.
  * `.` and `..` segments are left for the URL to resolve like any pathname, but
  * throws if a `..` would climb above the splat itself.
@@ -1709,7 +1694,12 @@ export function generatePath<Path extends string>(
         let param = params[key as keyof typeof params];
         invariant(optional === "?" || param != null, `Missing ":${key}" param`);
         let result = encodePathParam(stringify(param)) + suffix;
-        validateParamSegment(key, result);
+        // URLs resolve `..` (even as `%2E%2E`) by removing the preceding
+        // segment, so no encoding can preserve it as a literal param value
+        invariant(
+          result !== "..",
+          `Param ":${key}" cannot produce a ".." path segment`,
+        );
         return result;
       }
 

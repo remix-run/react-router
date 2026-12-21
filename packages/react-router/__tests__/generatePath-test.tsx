@@ -264,6 +264,8 @@ describe("generatePath", () => {
     it.each([
       ["/users/:id/edit", { id: ".." }],
       ["/files/:name.", { name: "." }],
+      ["/files/:name./download", { name: "." }],
+      ["/:lang?/about", { lang: ".." }],
     ])("throws when a param in %s produces a .. segment", (path, params) => {
       // URLs resolve these (and their %2E forms) by removing the preceding segment
       expect(() => generatePath(path, params)).toThrow(
