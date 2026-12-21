@@ -48,33 +48,40 @@ export type SSRCreateFromReadableStreamFunction = (
  *
  * @example
  * import { createFromReadableStream } from "@vitejs/plugin-rsc/ssr";
- * import * as ReactDomServer from "react-dom/server.edge";
+ * import { renderToReadableStream as renderHTMLToReadableStream } from "react-dom/server.edge";
  * import {
  *   unstable_RSCStaticRouter as RSCStaticRouter,
  *   unstable_routeRSCServerRequest as routeRSCServerRequest,
  * } from "react-router";
  *
- * routeRSCServerRequest({
- *   request,
- *   serverResponse,
- *   createFromReadableStream,
- *   nonce,
- *   async renderHTML(getPayload, options) {
- *     const payload = getPayload();
+ * export async function generateHTML(
+ *   request: Request,
+ *   serverResponse: Response,
+ * ): Promise<Response> {
+ *   return await routeRSCServerRequest({
+ *     request,
+ *     serverResponse,
+ *     createFromReadableStream,
+ *     async renderHTML(getPayload, options) {
+ *       const payload = getPayload();
+ *       // The inline script that loads your client entry, provided by your
+ *       // bundler's RSC integration
+ *       const bootstrapScriptContent = await loadBootstrapScriptContent();
  *
- *     return await renderHTMLToReadableStream(
- *       <RSCStaticRouter
- *         getPayload={getPayload}
- *         nonce={options.nonce}
- *       />,
- *       {
- *         ...options,
- *         bootstrapScriptContent,
- *         formState: await payload.formState,
- *       }
- *     );
- *   },
- * });
+ *       return await renderHTMLToReadableStream(
+ *         <RSCStaticRouter getPayload={getPayload} nonce={options.nonce} />,
+ *         {
+ *           // Pass `options` through so React reports redirects and
+ *           // status codes thrown while rendering
+ *           ...options,
+ *           bootstrapScriptContent,
+ *           formState: await payload.formState,
+ *           signal: request.signal,
+ *         },
+ *       );
+ *     },
+ *   });
+ * }
  *
  * @name unstable_routeRSCServerRequest
  * @public
@@ -90,6 +97,10 @@ export type SSRCreateFromReadableStreamFunction = (
  * for inline scripts generated while rendering the HTML document.
  * @param opts.renderHTML A function that renders the {@link unstable_RSCPayload} to
  * HTML, usually using a {@link unstable_RSCStaticRouter | `<RSCStaticRouter>`}.
+ * Spread its `options` argument (`nonce`, `onError`, `onHeaders`) into your
+ * `renderToReadableStream` options. React Router uses `onError` to turn
+ * redirects and `Response`s thrown while rendering into the document's status
+ * and headers.
  * @param opts.request The request to route.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that either contains the [RSC](https://react.dev/reference/rsc/server-components)
@@ -528,33 +539,40 @@ export interface RSCStaticRouterProps {
  *
  * @example
  * import { createFromReadableStream } from "@vitejs/plugin-rsc/ssr";
- * import * as ReactDomServer from "react-dom/server.edge";
+ * import { renderToReadableStream as renderHTMLToReadableStream } from "react-dom/server.edge";
  * import {
  *   unstable_RSCStaticRouter as RSCStaticRouter,
  *   unstable_routeRSCServerRequest as routeRSCServerRequest,
  * } from "react-router";
  *
- * routeRSCServerRequest({
- *   request,
- *   serverResponse,
- *   createFromReadableStream,
- *   nonce,
- *   async renderHTML(getPayload, options) {
- *     const payload = getPayload();
+ * export async function generateHTML(
+ *   request: Request,
+ *   serverResponse: Response,
+ * ): Promise<Response> {
+ *   return await routeRSCServerRequest({
+ *     request,
+ *     serverResponse,
+ *     createFromReadableStream,
+ *     async renderHTML(getPayload, options) {
+ *       const payload = getPayload();
+ *       // The inline script that loads your client entry, provided by your
+ *       // bundler's RSC integration
+ *       const bootstrapScriptContent = await loadBootstrapScriptContent();
  *
- *     return await renderHTMLToReadableStream(
- *       <RSCStaticRouter
- *         getPayload={getPayload}
- *         nonce={options.nonce}
- *       />,
- *       {
- *         ...options,
- *         bootstrapScriptContent,
- *         formState: await payload.formState,
- *       }
- *     );
- *   },
- * });
+ *       return await renderHTMLToReadableStream(
+ *         <RSCStaticRouter getPayload={getPayload} nonce={options.nonce} />,
+ *         {
+ *           // Pass `options` through so React reports redirects and
+ *           // status codes thrown while rendering
+ *           ...options,
+ *           bootstrapScriptContent,
+ *           formState: await payload.formState,
+ *           signal: request.signal,
+ *         },
+ *       );
+ *     },
+ *   });
+ * }
  *
  * @name unstable_RSCStaticRouter
  * @public

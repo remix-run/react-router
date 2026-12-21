@@ -12,28 +12,14 @@ declare global {
  * `react-server-dom-xyz/client`'s `createFromReadableStream`.
  *
  * @example
- * import { startTransition, StrictMode } from "react";
- * import { hydrateRoot } from "react-dom/client";
+ * import { createFromReadableStream } from "@vitejs/plugin-rsc/browser";
  * import {
  *   unstable_getRSCStream as getRSCStream,
- *   unstable_RSCHydratedRouter as RSCHydratedRouter,
- * } from "react-router";
- * import type { unstable_RSCPayload as RSCPayload } from "react-router";
+ *   type unstable_RSCPayload as RSCPayload,
+ * } from "react-router/dom";
  *
- * createFromReadableStream(getRSCStream()).then(
- *   (payload: RSCServerPayload) => {
- *     startTransition(async () => {
- *       hydrateRoot(
- *         document,
- *         <StrictMode>
- *           <RSCHydratedRouter {...props} />
- *         </StrictMode>,
- *         {
- *           // Options
- *         }
- *       );
- *     });
- *   }
+ * const payload = await createFromReadableStream<RSCPayload>(
+ *   getRSCStream(),
  * );
  *
  * @name unstable_getRSCStream
