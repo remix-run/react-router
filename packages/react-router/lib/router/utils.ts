@@ -1817,7 +1817,7 @@ function matchPathImpl<Path extends string>(
       if (isOptional && !value) {
         memo[paramName] = undefined;
       } else {
-        memo[paramName] = (value || "").replace(/%2F/g, "/");
+        memo[paramName] = (value || "").replace(/%2F/gi, "/");
       }
       return memo;
     },

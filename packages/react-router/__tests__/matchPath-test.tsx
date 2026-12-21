@@ -595,4 +595,9 @@ describe("matchPath warnings", () => {
       expect(consoleWarn).toHaveBeenCalledTimes(3);
     });
   });
+
+  it("decodes lowercase percent-encoded slashes in params", () => {
+    expect(matchPath("/files/:name", "/files/a%2fb")?.params.name).toBe("a/b");
+    expect(matchPath("/files/*", "/files/a%2fb")?.params["*"]).toBe("a/b");
+  });
 });
