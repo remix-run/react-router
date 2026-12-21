@@ -4,7 +4,7 @@ title: Index Query Param
 
 # Index Query Param
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 ## Overview
 

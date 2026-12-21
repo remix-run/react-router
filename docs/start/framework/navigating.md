@@ -5,7 +5,7 @@ order: 6
 
 # Navigating
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Introduction
 

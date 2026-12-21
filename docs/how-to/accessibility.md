@@ -10,7 +10,7 @@ React Router makes certain accessibility practices the default where possible an
 
 ## Links
 
-[MODES: framework, data, declarative]
+[MODES: framework, data, declarative, rsc]
 
 The [`<Link>` component][link] renders a standard anchor tag, meaning that you get its accessibility behaviors from the browser for free!
 

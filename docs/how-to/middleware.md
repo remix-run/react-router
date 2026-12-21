@@ -4,7 +4,7 @@ title: Middleware
 
 # Middleware
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 Middleware allows you to run code before and after the [`Response`][Response] generation for the matched path. This enables [common patterns][common-patterns] like authentication, logging, error handling, and data preprocessing in a reusable way.
 

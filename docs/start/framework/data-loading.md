@@ -5,7 +5,7 @@ order: 5
 
 # Data Loading
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Introduction
 

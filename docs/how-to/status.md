@@ -4,7 +4,7 @@ title: Status Codes
 
 # Status Codes
 
-[MODES: framework ,data]
+[MODES: framework, data, rsc]
 
 Set status codes from loaders and actions with `data`.
 

@@ -7,9 +7,11 @@ order: 1
 
 React Router is a multi-strategy router for React. There are three primary ways, or "modes", to use it in your app. Across the docs you'll see these icons indicating which mode the content is relevant to:
 
-[MODES: framework, data, declarative]
+[MODES: framework, data, declarative, rsc]
 
 <p></p>
+
+The RSC icon marks content that also applies to apps using [React Server Components](#rsc-framework-unstable).
 
 The features available in each mode are additive, so moving from Declarative to Data to Framework simply adds more features at the cost of architectural control. So pick your mode based on how much control or how much help you want from React Router.
 
@@ -88,6 +90,27 @@ export default function Product({
 }
 ```
 
+## RSC Framework (unstable)
+
+RSC Framework Mode adds [React Server Components][react-server-components] and [Server Functions][react-server-functions] to Framework Mode. Routes can render on the server with a `ServerComponent` export, so their code isn't sent to the browser:
+
+```tsx filename=product.tsx
+import { Route } from "./+types/product.tsx";
+
+export async function loader({ params }: Route.LoaderArgs) {
+  let product = await getProduct(params.pid);
+  return { product };
+}
+
+export function ServerComponent({
+  loaderData,
+}: Route.ServerComponentProps) {
+  return <div>{loaderData.product.name}</div>;
+}
+```
+
+Its APIs are unstable and may change in minor releases. The lower-level RSC Data Mode APIs it's built on are also available for [custom frameworks][rsc-data-mode].
+
 ## Decision Advice
 
 Every mode supports any architecture and deployment target, so the question isn't really about if you want SSR, SPA, etc. It's about how much you want to do yourself.
@@ -101,6 +124,14 @@ Every mode supports any architecture and deployment target, so the question isn'
 - are migrating from Next.js
 
 [→ Get Started with Framework Mode](./framework/installation).
+
+**Use RSC Framework Mode if you:**
+
+- want to use React Server Components and Server Functions
+- are comfortable with unstable APIs that may change in minor releases
+- don't depend on a [feature it doesn't support yet][rsc-limitations]
+
+[→ Get Started with RSC Framework Mode](./rsc/installation).
 
 **Use Data Mode if you:**
 
@@ -122,79 +153,84 @@ Every mode supports any architecture and deployment target, so the question isn'
 
 This is mostly for the LLMs, but knock yourself out:
 
-| API                            | Framework | Data | Declarative |
-| ------------------------------ | --------- | ---- | ----------- |
-| Await                          | ✅        | ✅   |             |
-| Form                           | ✅        | ✅   |
-| Link                           | ✅        | ✅   | ✅          |
-| `<Link discover>`              | ✅        |      |             |
-| `<Link prefetch>`              | ✅        |      |             |
-| `<Link preventScrollReset>`    | ✅        | ✅   |             |
-| Links                          | ✅        |      |             |
-| Meta                           | ✅        |      |             |
-| NavLink                        | ✅        | ✅   | ✅          |
-| `<NavLink discover>`           | ✅        |      |             |
-| `<NavLink prefetch>`           | ✅        |      |             |
-| `<NavLink preventScrollReset>` | ✅        | ✅   |             |
-| NavLink `isPending`            | ✅        | ✅   |             |
-| Navigate                       | ✅        | ✅   | ✅          |
-| Outlet                         | ✅        | ✅   | ✅          |
-| PrefetchPageLinks              | ✅        |      |             |
-| Route                          | ✅        | ✅   | ✅          |
-| Routes                         | ✅        | ✅   | ✅          |
-| Scripts                        | ✅        |      |             |
-| ScrollRestoration              | ✅        | ✅   |             |
-| ServerRouter                   | ✅        |      |             |
-| usePrompt                      | ✅        | ✅   |             |
-| useActionData                  | ✅        | ✅   |             |
-| useAsyncError                  | ✅        | ✅   |             |
-| useAsyncValue                  | ✅        | ✅   |             |
-| useBeforeUnload                | ✅        | ✅   | ✅          |
-| useBlocker                     | ✅        | ✅   |             |
-| useFetcher                     | ✅        | ✅   |             |
-| useFetchers                    | ✅        | ✅   |             |
-| useFormAction                  | ✅        | ✅   |             |
-| useHref                        | ✅        | ✅   | ✅          |
-| useInRouterContext             | ✅        | ✅   | ✅          |
-| useLinkClickHandler            | ✅        | ✅   | ✅          |
-| useLoaderData                  | ✅        | ✅   |             |
-| useLocation                    | ✅        | ✅   | ✅          |
-| useMatch                       | ✅        | ✅   | ✅          |
-| useMatches                     | ✅        | ✅   |             |
-| useNavigate                    | ✅        | ✅   | ✅          |
-| useNavigation                  | ✅        | ✅   |             |
-| useNavigationType              | ✅        | ✅   | ✅          |
-| useOutlet                      | ✅        | ✅   | ✅          |
-| useOutletContext               | ✅        | ✅   | ✅          |
-| useParams                      | ✅        | ✅   | ✅          |
-| useResolvedPath                | ✅        | ✅   | ✅          |
-| useRevalidator                 | ✅        | ✅   |             |
-| useRouteError                  | ✅        | ✅   |             |
-| useRouteLoaderData             | ✅        | ✅   |             |
-| useRoutes                      | ✅        | ✅   | ✅          |
-| useSearchParams                | ✅        | ✅   | ✅          |
-| useSubmit                      | ✅        | ✅   |             |
-| useViewTransitionState         | ✅        | ✅   |             |
-| isCookieFunction               | ✅        | ✅   |             |
-| isSessionFunction              | ✅        | ✅   |             |
-| createCookie                   | ✅        | ✅   |             |
-| createCookieSessionStorage     | ✅        | ✅   |             |
-| createMemorySessionStorage     | ✅        | ✅   |             |
-| createPath                     | ✅        | ✅   | ✅          |
-| createRoutesFromElements       |           | ✅   |             |
-| createRoutesStub               | ✅        | ✅   |             |
-| createSearchParams             | ✅        | ✅   | ✅          |
-| data                           | ✅        | ✅   |             |
-| generatePath                   | ✅        | ✅   | ✅          |
-| href                           | ✅        |      |             |
-| isCookie                       | ✅        | ✅   |             |
-| isRouteErrorResponse           | ✅        | ✅   |             |
-| isSession                      | ✅        | ✅   |             |
-| matchPath                      | ✅        | ✅   | ✅          |
-| matchRoutes                    | ✅        | ✅   | ✅          |
-| parsePath                      | ✅        | ✅   | ✅          |
-| redirect                       | ✅        | ✅   |             |
-| redirectDocument               | ✅        | ✅   |             |
-| renderMatches                  | ✅        | ✅   | ✅          |
-| replace                        | ✅        | ✅   |             |
-| resolvePath                    | ✅        | ✅   | ✅          |
+| API                            | Framework | Data | Declarative | RSC |
+| ------------------------------ | --------- | ---- | ----------- | --- |
+| Await                          | ✅        | ✅   |             | ✅  |
+| Form                           | ✅        | ✅   |             | ✅  |
+| Link                           | ✅        | ✅   | ✅          | ✅  |
+| `<Link discover>`              | ✅        |      |             | ✅  |
+| `<Link prefetch>`              | ✅        |      |             | ✅  |
+| `<Link preventScrollReset>`    | ✅        | ✅   |             | ✅  |
+| Links                          | ✅        |      |             | ✅  |
+| Meta                           | ✅        |      |             | ✅  |
+| NavLink                        | ✅        | ✅   | ✅          | ✅  |
+| `<NavLink discover>`           | ✅        |      |             | ✅  |
+| `<NavLink prefetch>`           | ✅        |      |             | ✅  |
+| `<NavLink preventScrollReset>` | ✅        | ✅   |             | ✅  |
+| NavLink `isPending`            | ✅        | ✅   |             | ✅  |
+| Navigate                       | ✅        | ✅   | ✅          | ✅  |
+| Outlet                         | ✅        | ✅   | ✅          | ✅  |
+| PrefetchPageLinks              | ✅        |      |             | ✅  |
+| Route                          | ✅        | ✅   | ✅          |     |
+| Routes                         | ✅        | ✅   | ✅          |     |
+| Scripts                        | ✅        |      |             |     |
+| ScrollRestoration              | ✅        | ✅   |             | ✅  |
+| ServerRouter                   | ✅        |      |             |     |
+| usePrompt                      | ✅        | ✅   |             | ✅  |
+| useActionData                  | ✅        | ✅   |             | ✅  |
+| useAsyncError                  | ✅        | ✅   |             | ✅  |
+| useAsyncValue                  | ✅        | ✅   |             | ✅  |
+| useBeforeUnload                | ✅        | ✅   | ✅          | ✅  |
+| useBlocker                     | ✅        | ✅   |             | ✅  |
+| useFetcher                     | ✅        | ✅   |             | ✅  |
+| useFetchers                    | ✅        | ✅   |             | ✅  |
+| useFormAction                  | ✅        | ✅   |             | ✅  |
+| useHref                        | ✅        | ✅   | ✅          | ✅  |
+| useInRouterContext             | ✅        | ✅   | ✅          | ✅  |
+| useLinkClickHandler            | ✅        | ✅   | ✅          | ✅  |
+| useLoaderData                  | ✅        | ✅   |             | ✅  |
+| useLocation                    | ✅        | ✅   | ✅          | ✅  |
+| useMatch                       | ✅        | ✅   | ✅          | ✅  |
+| useMatches                     | ✅        | ✅   |             | ✅  |
+| useNavigate                    | ✅        | ✅   | ✅          | ✅  |
+| useNavigation                  | ✅        | ✅   |             | ✅  |
+| useNavigationType              | ✅        | ✅   | ✅          | ✅  |
+| useOutlet                      | ✅        | ✅   | ✅          | ✅  |
+| useOutletContext               | ✅        | ✅   | ✅          | ✅  |
+| useParams                      | ✅        | ✅   | ✅          | ✅  |
+| useResolvedPath                | ✅        | ✅   | ✅          | ✅  |
+| useRevalidator                 | ✅        | ✅   |             | ✅  |
+| useRouteError                  | ✅        | ✅   |             | ✅  |
+| useRouteLoaderData             | ✅        | ✅   |             | ✅  |
+| useRoutes                      | ✅        | ✅   | ✅          |     |
+| useSearchParams                | ✅        | ✅   | ✅          | ✅  |
+| useSubmit                      | ✅        | ✅   |             | ✅  |
+| useViewTransitionState         | ✅        | ✅   |             | ✅  |
+| isCookieFunction               | ✅        | ✅   |             | ✅  |
+| isSessionFunction              | ✅        | ✅   |             | ✅  |
+| createCookie                   | ✅        | ✅   |             | ✅  |
+| createCookieSessionStorage     | ✅        | ✅   |             | ✅  |
+| createMemorySessionStorage     | ✅        | ✅   |             | ✅  |
+| createPath                     | ✅        | ✅   | ✅          | ✅  |
+| createRoutesFromElements       |           | ✅   |             |     |
+| createRoutesStub               | ✅        | ✅   |             |     |
+| createSearchParams             | ✅        | ✅   | ✅          | ✅  |
+| data                           | ✅        | ✅   |             | ✅  |
+| generatePath                   | ✅        | ✅   | ✅          | ✅  |
+| href                           | ✅        |      |             | ✅  |
+| isCookie                       | ✅        | ✅   |             | ✅  |
+| isRouteErrorResponse           | ✅        | ✅   |             | ✅  |
+| isSession                      | ✅        | ✅   |             | ✅  |
+| matchPath                      | ✅        | ✅   | ✅          | ✅  |
+| matchRoutes                    | ✅        | ✅   | ✅          | ✅  |
+| parsePath                      | ✅        | ✅   | ✅          | ✅  |
+| redirect                       | ✅        | ✅   |             | ✅  |
+| redirectDocument               | ✅        | ✅   |             | ✅  |
+| renderMatches                  | ✅        | ✅   | ✅          |     |
+| replace                        | ✅        | ✅   |             | ✅  |
+| resolvePath                    | ✅        | ✅   | ✅          | ✅  |
+
+[react-server-components]: https://react.dev/reference/rsc/server-components
+[react-server-functions]: https://react.dev/reference/rsc/server-functions
+[rsc-data-mode]: ../how-to/react-server-components
+[rsc-limitations]: ./rsc/limitations

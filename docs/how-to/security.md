@@ -4,7 +4,7 @@ title: Security
 
 # Security
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 This is by no means a comprehensive guide, but React Router provides features to help address a few aspects under the _very large_ umbrella that is _Security_.
 
