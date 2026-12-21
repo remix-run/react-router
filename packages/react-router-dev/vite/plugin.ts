@@ -68,6 +68,7 @@ import {
   type RouteChunkExportName,
   routeChunkNames,
   routeChunkExportNames,
+  routeChunkModuleIdRegExp,
   detectRouteChunks,
   getRouteChunkCode,
   isRouteChunkModuleId,
@@ -163,6 +164,25 @@ exports are only ever used on the server. Without this optimization, we can't
 tree-shake any unused custom exports because routes are entry points. */
 const BUILD_CLIENT_ROUTE_QUERY_STRING = "?__react-router-build-client-route";
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Only narrows down the modules that reach `getRoute()`, which still compares
+// the full path, so matching on the file name is enough.
+function routeFileNameRegExp(reactRouterConfig: ResolvedReactRouterConfig) {
+  let fileNames = new Set(
+    Object.values(reactRouterConfig.routes).map((route) =>
+      escapeRegExp(path.basename(route.file)),
+    ),
+  );
+  return new RegExp(`(?:^|/)(?:${[...fileNames].join("|")})(?:\\?.*)?$`);
+}
+
+const buildClientRouteIdRegExp = new RegExp(
+  `${escapeRegExp(BUILD_CLIENT_ROUTE_QUERY_STRING)}$`,
+);
+
 export type EnvironmentName = "client" | SsrEnvironmentName;
 
 const SSR_BUNDLE_PREFIX = "ssrBundle_";
@@ -240,6 +260,7 @@ type ReactRouterPluginContext = {
   viteManifestEnabled: boolean;
   reactRouterManifest: ReactRouterManifest | null;
   prerenderPaths: Set<string> | null;
+  compiledRouteFiles?: Map<string, Promise<string>>;
 };
 
 let virtualHmrRuntime = VirtualModule.create("hmr-runtime");
@@ -496,6 +517,9 @@ const writeFileSafe = async (file: string, contents: string): Promise<void> => {
   await writeFile(file, contents);
 };
 
+const isDotServerModuleId = (id: string) =>
+  /\.server(\.[cm]?[jt]sx?)?$/.test(id) || /\/\.server\//.test(id);
+
 const getExportNames = (code: string): string[] => {
   let [, exportSpecifiers] = esModuleLexer(code);
   return exportSpecifiers.map(({ n: name }) => name);
@@ -537,23 +561,36 @@ const compileRouteFile = async (
   let { pluginContainer, moduleGraph } = viteChildCompiler;
 
   let routePath = path.resolve(ctx.reactRouterConfig.appDirectory, routeFile);
-  let url = resolveFileUrl(ctx, routePath);
+  let compiledRouteFiles = readRouteFile ? undefined : ctx.compiledRouteFiles;
+  let cached = compiledRouteFiles?.get(routePath);
+  if (cached) return cached;
 
-  let resolveId = async () => {
-    let result = await pluginContainer.resolveId(url, undefined, { ssr });
-    if (!result) throw new Error(`Could not resolve module ID for ${url}`);
-    return result.id;
+  let compile = async () => {
+    let url = resolveFileUrl(ctx, routePath);
+
+    let resolveId = async () => {
+      let result = await pluginContainer.resolveId(url, undefined, { ssr });
+      if (!result) throw new Error(`Could not resolve module ID for ${url}`);
+      return result.id;
+    };
+
+    let [id, code] = await Promise.all([
+      resolveId(),
+      readRouteFile?.() ?? readFile(routePath, "utf-8"),
+      // pluginContainer.transform(...) fails if we don't do this first:
+      moduleGraph.ensureEntryFromUrl(url, ssr),
+    ]);
+
+    let transformed = await pluginContainer.transform(code, id, { ssr });
+    return transformed.code;
   };
 
-  let [id, code] = await Promise.all([
-    resolveId(),
-    readRouteFile?.() ?? readFile(routePath, "utf-8"),
-    // pluginContainer.transform(...) fails if we don't do this first:
-    moduleGraph.ensureEntryFromUrl(url, ssr),
-  ]);
-
-  let transformed = await pluginContainer.transform(code, id, { ssr });
-  return transformed.code;
+  let promise = compile().catch((error) => {
+    compiledRouteFiles?.delete(routePath);
+    throw error;
+  });
+  compiledRouteFiles?.set(routePath, promise);
+  return promise;
 };
 
 const getRouteModuleExports = async (
@@ -775,6 +812,44 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
         ),
       );
     }
+  };
+
+  let getDotServerError = (id: string, importer: string) => {
+    let vite = getVite();
+    let importerShort = vite.normalizePath(
+      path.relative(ctx.rootDirectory, importer),
+    );
+    if (isRoute(ctx.reactRouterConfig, importer)) {
+      let serverOnlyExports = SERVER_ONLY_ROUTE_EXPORTS.map(
+        (xport) => `\`${xport}\``,
+      ).join(", ");
+      return Error(
+        [
+          colors.red(`Server-only module referenced by client`),
+          "",
+          `    '${id}' imported by route '${importerShort}'`,
+          "",
+          `  React Router automatically removes server-code from these exports:`,
+          `    ${serverOnlyExports}`,
+          "",
+          `  But other route exports in '${importerShort}' depend on '${id}'.`,
+          "",
+          "  See https://reactrouter.com/explanation/code-splitting#removal-of-server-code",
+          "",
+        ].join("\n"),
+      );
+    }
+
+    return Error(
+      [
+        colors.red(`Server-only module referenced by client`),
+        "",
+        `    '${id}' imported by '${importerShort}'`,
+        "",
+        "  See https://reactrouter.com/explanation/code-splitting#removal-of-server-code",
+        "",
+      ].join("\n"),
+    );
   };
 
   let getServerEntry = async ({ routeIds }: { routeIds?: Array<string> }) => {
@@ -1008,6 +1083,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           await detectRouteChunksIfEnabled(cache, ctx, routeFile, {
             routeFile,
             viteChildCompiler,
+            sourceExports,
           })
         ).hasRouteChunkByExportName;
 
@@ -1163,7 +1239,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           cache,
           ctx,
           routeFile,
-          { routeFile, viteChildCompiler },
+          { routeFile, viteChildCompiler, sourceExports },
         );
 
         validateRouteChunks({
@@ -1496,6 +1572,16 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
 
         viteConfig = resolvedViteConfig;
         invariant(viteConfig);
+
+        if (
+          viteConfig.command === "build" &&
+          !viteConfig.build.watch &&
+          Object.values(viteConfig.environments).every(
+            (environment) => !environment.build.watch,
+          )
+        ) {
+          ctx.compiledRouteFiles = new Map();
+        }
 
         // We load the same Vite config file again for the child compiler so
         // that both parent and child compiler's plugins have independent state.
@@ -2046,6 +2132,10 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     },
     {
       name: "react-router:route-chunks-index",
+      apply: "build",
+      applyToEnvironment(environment) {
+        return environment.config.consumer === "client";
+      },
       // This plugin provides the route module "index" since route modules can
       // be chunked and may be made up of multiple smaller modules. This plugin
       // primarily ensures code is never duplicated across a route module and
@@ -2057,183 +2147,187 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
       // all reference the same underlying file. This plugin addresses this by
       // ensuring that any explicit imports of a route module resolve to a
       // module that simply re-exports from its underlying chunks, if present.
-      async transform(code, id, options) {
-        // Routes are only chunked in build mode
-        if (viteCommand !== "build") return;
+      transform: {
+        get filter() {
+          return { id: routeFileNameRegExp(ctx.reactRouterConfig) };
+        },
+        async handler(code, id) {
+          // Ensure we're only operating on routes
+          if (!isRoute(ctx.reactRouterConfig, id)) {
+            return;
+          }
 
-        // Routes aren't chunked on the server
-        if (options?.ssr) {
-          return;
-        }
+          // Ensure we're only operating on raw route module imports
+          if (isRouteVirtualModule(id)) {
+            return;
+          }
 
-        // Ensure we're only operating on routes
-        if (!isRoute(ctx.reactRouterConfig, id)) {
-          return;
-        }
+          let { hasRouteChunks, chunkedExports } =
+            await detectRouteChunksIfEnabled(cache, ctx, id, code);
 
-        // Ensure we're only operating on raw route module imports
-        if (isRouteVirtualModule(id)) {
-          return;
-        }
+          // If there are no chunks, we can let this resolve to the raw route
+          // module since there's no risk of duplication
+          if (!hasRouteChunks) {
+            return;
+          }
 
-        let { hasRouteChunks, chunkedExports } =
-          await detectRouteChunksIfEnabled(cache, ctx, id, code);
+          let sourceExports = await getRouteModuleExports(
+            viteChildCompiler,
+            ctx,
+            id,
+          );
 
-        // If there are no chunks, we can let this resolve to the raw route
-        // module since there's no risk of duplication
-        if (!hasRouteChunks) {
-          return;
-        }
+          let isMainChunkExport = (name: string) =>
+            !chunkedExports.includes(name as string & RouteChunkExportName);
 
-        let sourceExports = await getRouteModuleExports(
-          viteChildCompiler,
-          ctx,
-          id,
-        );
+          let mainChunkReexports = sourceExports
+            .filter(isMainChunkExport)
+            .join(", ");
 
-        let isMainChunkExport = (name: string) =>
-          !chunkedExports.includes(name as string & RouteChunkExportName);
+          let chunkBasePath = `./${path.basename(id)}`;
 
-        let mainChunkReexports = sourceExports
-          .filter(isMainChunkExport)
-          .join(", ");
-
-        let chunkBasePath = `./${path.basename(id)}`;
-
-        return [
-          `export { ${mainChunkReexports} } from "${getRouteChunkModuleId(
-            chunkBasePath,
-            "main",
-          )}";`,
-          ...chunkedExports.map(
-            (exportName) =>
-              `export { ${exportName} } from "${getRouteChunkModuleId(
-                chunkBasePath,
-                exportName,
-              )}";`,
-          ),
-        ]
-          .filter(Boolean)
-          .join("\n");
+          return [
+            `export { ${mainChunkReexports} } from "${getRouteChunkModuleId(
+              chunkBasePath,
+              "main",
+            )}";`,
+            ...chunkedExports.map(
+              (exportName) =>
+                `export { ${exportName} } from "${getRouteChunkModuleId(
+                  chunkBasePath,
+                  exportName,
+                )}";`,
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n");
+        },
       },
     },
     {
       name: "react-router:build-client-route",
-      async transform(code, id, options) {
-        if (!id.endsWith(BUILD_CLIENT_ROUTE_QUERY_STRING)) return;
-        let routeModuleId = id.replace(BUILD_CLIENT_ROUTE_QUERY_STRING, "");
+      apply: "build",
+      transform: {
+        filter: { id: buildClientRouteIdRegExp },
+        async handler(code, id, options) {
+          let routeModuleId = id.replace(BUILD_CLIENT_ROUTE_QUERY_STRING, "");
 
-        let routeFileName = path.basename(routeModuleId);
+          let routeFileName = path.basename(routeModuleId);
 
-        let sourceExports = await getRouteModuleExports(
-          viteChildCompiler,
-          ctx,
-          routeModuleId,
-        );
-
-        let { chunkedExports = [], hasRouteChunkByExportName } = options?.ssr
-          ? {}
-          : await detectRouteChunksIfEnabled(cache, ctx, id, code);
-
-        if (hasRouteChunkByExportName) {
-          buildChunkDetection.set(
-            normalizeRelativeFilePath(id, ctx.reactRouterConfig),
-            hasRouteChunkByExportName,
+          let sourceExports = await getRouteModuleExports(
+            viteChildCompiler,
+            ctx,
+            routeModuleId,
           );
-        }
 
-        let reexports = sourceExports
-          .filter((exportName) => {
-            let isRouteEntryExport =
-              (options?.ssr &&
-                SERVER_ONLY_ROUTE_EXPORTS.includes(exportName)) ||
-              CLIENT_ROUTE_EXPORTS.includes(exportName);
+          let { chunkedExports = [], hasRouteChunkByExportName } = options?.ssr
+            ? {}
+            : await detectRouteChunksIfEnabled(cache, ctx, id, code);
 
-            let isChunkedExport = chunkedExports.includes(
-              exportName as string & RouteChunkExportName,
+          if (hasRouteChunkByExportName) {
+            buildChunkDetection.set(
+              normalizeRelativeFilePath(id, ctx.reactRouterConfig),
+              hasRouteChunkByExportName,
             );
+          }
 
-            return isRouteEntryExport && !isChunkedExport;
-          })
-          .join(", ");
+          let reexports = sourceExports
+            .filter((exportName) => {
+              let isRouteEntryExport =
+                (options?.ssr &&
+                  SERVER_ONLY_ROUTE_EXPORTS.includes(exportName)) ||
+                CLIENT_ROUTE_EXPORTS.includes(exportName);
 
-        return {
-          code: `export { ${reexports} } from "./${routeFileName}";`,
-          // This barrel is generated, so there's no original code behind it to
-          // map back to. An empty mappings string says so explicitly, rather
-          // than leaving Rollup to assume the output still lines up with the
-          // route module it replaced.
-          map: { mappings: "" },
-        };
+              let isChunkedExport = chunkedExports.includes(
+                exportName as string & RouteChunkExportName,
+              );
+
+              return isRouteEntryExport && !isChunkedExport;
+            })
+            .join(", ");
+
+          return {
+            code: `export { ${reexports} } from "./${routeFileName}";`,
+            // This barrel is generated, so there's no original code behind it to
+            // map back to. An empty mappings string says so explicitly, rather
+            // than leaving Rollup to assume the output still lines up with the
+            // route module it replaced.
+            map: { mappings: "" },
+          };
+        },
       },
     },
     {
       name: "react-router:split-route-modules",
-      async transform(code, id, options) {
-        // Routes aren't chunked on the server
-        if (options?.ssr) return;
+      apply: "build",
+      applyToEnvironment(environment) {
+        return environment.config.consumer === "client";
+      },
+      transform: {
+        filter: { id: routeChunkModuleIdRegExp },
+        async handler(code, id) {
+          invariant(
+            viteCommand === "build",
+            "Route modules are only split in build mode",
+          );
 
-        // Ignore anything not marked as a route chunk
-        if (!isRouteChunkModuleId(id)) return;
+          let chunkName = getRouteChunkNameFromModuleId(id);
 
-        invariant(
-          viteCommand === "build",
-          "Route modules are only split in build mode",
-        );
+          if (!chunkName) {
+            throw new Error(
+              `Invalid route chunk name "${chunkName}" in "${id}"`,
+            );
+          }
 
-        let chunkName = getRouteChunkNameFromModuleId(id);
-
-        if (!chunkName) {
-          throw new Error(`Invalid route chunk name "${chunkName}" in "${id}"`);
-        }
-
-        let chunk = await getRouteChunkIfEnabled(
-          cache,
-          ctx,
-          id,
-          chunkName,
-          code,
-        );
-
-        let preventEmptyChunkSnippet = ({
-          reason,
-        }: {
-          reason: string;
-        }): Vite.Rollup.SourceDescription => ({
-          code: `Math.random()<0&&console.log(${JSON.stringify(reason)});`,
-          // The placeholder is generated, so there's no original code to map
-          // back to. An empty map says so rather than leaving Rollup to warn
-          // that the transform dropped the source map.
-          map: { mappings: "" },
-        });
-
-        if (chunk === null) {
-          return preventEmptyChunkSnippet({
-            reason: "Split round modules disabled",
-          });
-        }
-
-        let enforceSplitRouteModules =
-          ctx.reactRouterConfig.splitRouteModules === "enforce";
-
-        if (enforceSplitRouteModules && chunkName === "main" && chunk) {
-          let exportNames = getExportNames(chunk.code);
-
-          validateRouteChunks({
+          let chunk = await getRouteChunkIfEnabled(
+            cache,
             ctx,
             id,
-            valid: {
-              clientAction: !exportNames.includes("clientAction"),
-              clientLoader: !exportNames.includes("clientLoader"),
-              clientMiddleware: !exportNames.includes("clientMiddleware"),
-              HydrateFallback: !exportNames.includes("HydrateFallback"),
-            },
-          });
-        }
+            chunkName,
+            code,
+          );
 
-        return (
-          chunk ?? preventEmptyChunkSnippet({ reason: `No ${chunkName} chunk` })
-        );
+          let preventEmptyChunkSnippet = ({
+            reason,
+          }: {
+            reason: string;
+          }): Vite.Rollup.SourceDescription => ({
+            code: `Math.random()<0&&console.log(${JSON.stringify(reason)});`,
+            // The placeholder is generated, so there's no original code to map
+            // back to. An empty map says so rather than leaving Rollup to warn
+            // that the transform dropped the source map.
+            map: { mappings: "" },
+          });
+
+          if (chunk === null) {
+            return preventEmptyChunkSnippet({
+              reason: "Split round modules disabled",
+            });
+          }
+
+          let enforceSplitRouteModules =
+            ctx.reactRouterConfig.splitRouteModules === "enforce";
+
+          if (enforceSplitRouteModules && chunkName === "main" && chunk) {
+            let exportNames = getExportNames(chunk.code);
+
+            validateRouteChunks({
+              ctx,
+              id,
+              valid: {
+                clientAction: !exportNames.includes("clientAction"),
+                clientLoader: !exportNames.includes("clientLoader"),
+                clientMiddleware: !exportNames.includes("clientMiddleware"),
+                HydrateFallback: !exportNames.includes("HydrateFallback"),
+              },
+            });
+          }
+
+          return (
+            chunk ??
+            preventEmptyChunkSnippet({ reason: `No ${chunkName} chunk` })
+          );
+        },
       },
     },
     {
@@ -2304,6 +2398,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     },
     {
       name: "react-router:dot-server",
+      apply: "serve",
       enforce: "pre",
       async resolveId(id, importer, options) {
         // https://vitejs.dev/config/dep-optimization-options
@@ -2388,6 +2483,34 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
       },
     },
     {
+      name: "react-router:dot-server-build",
+      apply: "build",
+      applyToEnvironment(environment) {
+        return environment.config.consumer === "client";
+      },
+      // Builds check the resolved imports once per module here, rather than
+      // resolving every import a second time in `resolveId`.
+      async moduleParsed({
+        id: importer,
+        code,
+        importedIds,
+        dynamicallyImportedIds,
+      }) {
+        for (let resolvedId of [...importedIds, ...dynamicallyImportedIds]) {
+          if (!isDotServerModuleId(resolvedId)) continue;
+
+          let specifier = resolvedId;
+          for (let { n } of code ? esModuleLexer(code)[0] : []) {
+            if (n && (await this.resolve(n, importer))?.id === resolvedId) {
+              specifier = n;
+              break;
+            }
+          }
+          throw getDotServerError(specifier, importer);
+        }
+      },
+    },
+    {
       name: "react-router:dot-client",
       async transform(code, id, options) {
         if (!options?.ssr) return;
@@ -2410,78 +2533,89 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     },
     {
       name: "react-router:route-exports",
-      async transform(code, id, options) {
-        // Ensure we perform this transform on all route module chunks
-        if (isRouteChunkModuleId(id)) {
-          id = id.split("?")[0];
-        }
-
-        let route = getRoute(ctx.reactRouterConfig, id);
-        if (!route) return;
-
-        let isServerEnvironment = isReactRouterServerEnvironment(
-          ctx,
-          this.environment.name,
-        );
-
-        if (
-          !options?.ssr &&
-          isSpaModeEnabled(ctx.reactRouterConfig) &&
-          !isApiOnlyMode(ctx.reactRouterConfig)
-        ) {
-          let exportNames = getExportNames(code);
-          let serverOnlyExports = exportNames.filter((exp) => {
-            // Root route can have a loader in SPA mode
-            if (route.id === "root" && exp === "loader") {
-              return false;
-            }
-            return SERVER_ONLY_ROUTE_EXPORTS.includes(exp);
-          });
-
-          if (serverOnlyExports.length > 0) {
-            let str = serverOnlyExports.map((e) => `\`${e}\``).join(", ");
-            let message =
-              `SPA Mode: ${serverOnlyExports.length} invalid route export(s) in ` +
-              `\`${route.file}\`: ${str}. See https://reactrouter.com/how-to/spa ` +
-              `for more information.`;
-            throw Error(message);
+      transform: {
+        // Routes can be added while the dev server is running, so only a
+        // build can narrow this hook down to the route files.
+        get filter() {
+          return viteCommand === "build"
+            ? { id: routeFileNameRegExp(ctx.reactRouterConfig) }
+            : undefined;
+        },
+        async handler(code, id, options) {
+          // Ensure we perform this transform on all route module chunks
+          if (isRouteChunkModuleId(id)) {
+            id = id.split("?")[0];
           }
 
-          if (route.id !== "root") {
-            let hasHydrateFallback = exportNames.some(
-              (exp) => exp === "HydrateFallback",
-            );
-            if (hasHydrateFallback) {
+          let route = getRoute(ctx.reactRouterConfig, id);
+          if (!route) return;
+
+          let isServerEnvironment = isReactRouterServerEnvironment(
+            ctx,
+            this.environment.name,
+          );
+
+          if (
+            !options?.ssr &&
+            isSpaModeEnabled(ctx.reactRouterConfig) &&
+            !isApiOnlyMode(ctx.reactRouterConfig)
+          ) {
+            let exportNames = getExportNames(code);
+            let serverOnlyExports = exportNames.filter((exp) => {
+              // Root route can have a loader in SPA mode
+              if (route.id === "root" && exp === "loader") {
+                return false;
+              }
+              return SERVER_ONLY_ROUTE_EXPORTS.includes(exp);
+            });
+
+            if (serverOnlyExports.length > 0) {
+              let str = serverOnlyExports.map((e) => `\`${e}\``).join(", ");
               let message =
-                `SPA Mode: Invalid \`HydrateFallback\` export found in ` +
-                `\`${route.file}\`. \`HydrateFallback\` is only permitted on ` +
-                `the root route in SPA Mode. See https://reactrouter.com/how-to/spa ` +
+                `SPA Mode: ${serverOnlyExports.length} invalid route export(s) in ` +
+                `\`${route.file}\`: ${str}. See https://reactrouter.com/how-to/spa ` +
                 `for more information.`;
               throw Error(message);
             }
+
+            if (route.id !== "root") {
+              let hasHydrateFallback = exportNames.some(
+                (exp) => exp === "HydrateFallback",
+              );
+              if (hasHydrateFallback) {
+                let message =
+                  `SPA Mode: Invalid \`HydrateFallback\` export found in ` +
+                  `\`${route.file}\`. \`HydrateFallback\` is only permitted on ` +
+                  `the root route in SPA Mode. See https://reactrouter.com/how-to/spa ` +
+                  `for more information.`;
+                throw Error(message);
+              }
+            }
           }
-        }
 
-        let [filepath] = id.split("?");
+          let [filepath] = id.split("?");
 
-        let ast = parse(code, { sourceType: "module" });
-        if (!options?.ssr) {
-          removeExports(ast, SERVER_ONLY_ROUTE_EXPORTS);
-        } else if (
-          isApiOnlyMode(ctx.reactRouterConfig) &&
-          isServerEnvironment &&
-          !isPrerenderingEnabled(ctx.reactRouterConfig) &&
-          viteCommand === "build" &&
-          route.id !== "root"
-        ) {
-          removeExports(ast, CLIENT_ROUTE_EXPORTS);
-        }
-        decorateComponentExportsWithProps(ast);
-        return generate(ast, {
-          sourceMaps: true,
-          filename: id,
-          sourceFileName: filepath,
-        });
+          let ast = parse(code, { sourceType: "module" });
+          if (!options?.ssr) {
+            removeExports(ast, SERVER_ONLY_ROUTE_EXPORTS);
+          } else if (
+            isApiOnlyMode(ctx.reactRouterConfig) &&
+            isServerEnvironment &&
+            !isPrerenderingEnabled(ctx.reactRouterConfig) &&
+            viteCommand === "build" &&
+            route.id !== "root"
+          ) {
+            removeExports(ast, CLIENT_ROUTE_EXPORTS);
+          }
+          decorateComponentExportsWithProps(ast);
+          return generate(ast, {
+            // Later transforms can consume this map even when the build
+            // doesn't emit source maps.
+            sourceMaps: true,
+            filename: id,
+            sourceFileName: filepath,
+          });
+        },
       },
     },
     {
@@ -2534,6 +2668,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
     },
     {
       name: "react-router:react-refresh-babel",
+      apply: "serve",
       async transform(code, id, options) {
         if (viteCommand !== "serve") return;
         if (id.includes("/node_modules/")) return;
@@ -3037,6 +3172,11 @@ if (import.meta.hot && !inWebWorker) {
   });
 }`;
 
+const routesByFile = new WeakMap<
+  ResolvedReactRouterConfig,
+  Map<string, RouteManifestEntry>
+>();
+
 function getRoute(
   pluginConfig: ResolvedReactRouterConfig,
   file: string,
@@ -3045,10 +3185,16 @@ function getRoute(
   let routePath = vite.normalizePath(
     path.relative(pluginConfig.appDirectory, file),
   );
-  let route = Object.values(pluginConfig.routes).find(
-    (r) => vite.normalizePath(r.file) === routePath,
-  );
-  return route;
+  let routes = routesByFile.get(pluginConfig);
+  if (!routes) {
+    routes = new Map();
+    for (let route of Object.values(pluginConfig.routes)) {
+      let file = vite.normalizePath(route.file);
+      if (!routes.has(file)) routes.set(file, route);
+    }
+    routesByFile.set(pluginConfig, routes);
+  }
+  return routes.get(routePath);
 }
 
 function isRoute(
@@ -3077,7 +3223,7 @@ async function getRouteMetadata(
     cache,
     ctx,
     routeFile,
-    { routeFile, readRouteFile, viteChildCompiler },
+    { routeFile, readRouteFile, viteChildCompiler, sourceExports },
   );
 
   let moduleUrl = combineURLs(
@@ -3450,6 +3596,7 @@ type ResolveRouteFileCodeInput =
       routeFile: string;
       readRouteFile?: () => string | Promise<string>;
       viteChildCompiler: Vite.ViteDevServer | null;
+      sourceExports?: string[];
     };
 const resolveRouteFileCode = async (
   ctx: ReactRouterPluginContext,
@@ -3500,6 +3647,16 @@ async function detectRouteChunksIfEnabled(
   // the initial page load. Instead of firing off multiple requests to resolve
   // the root route code, we want it to be downloaded in a single request.
   if (isRootRouteModuleId(ctx, id)) {
+    return noRouteChunks();
+  }
+
+  if (
+    typeof input !== "string" &&
+    input.sourceExports &&
+    !routeChunkExportNames.some((exportName) =>
+      input.sourceExports!.includes(exportName),
+    )
+  ) {
     return noRouteChunks();
   }
 
