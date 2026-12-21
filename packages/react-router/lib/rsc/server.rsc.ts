@@ -1207,9 +1207,9 @@ async function generateRenderResponse(
     }
   }
 
-  // If this is a RR submission, we just want the `actionData` but don't want
-  // to call any loaders or render any components back in the response - that
-  // will happen in the subsequent revalidation request
+  // If this is a RR submission data request, we just want the `actionData` but
+  // don't want to call any loaders or render any components back in the
+  // response - that will happen in the subsequent revalidation request
   let url = new URL(request.url);
   let isSubmission = isMutationMethod(request.method);
   let routeIdsToLoad =
@@ -1235,7 +1235,9 @@ async function generateRenderResponse(
     staticHandler.query(request, {
       requestContext,
       skipLoaderErrorBubbling: isDataRequest,
-      skipRevalidation: isSubmission,
+      // Data requests revalidate in a follow-up request, but document requests
+      // need loader data to render the page
+      skipRevalidation: isSubmission && isDataRequest,
       ...(routeIdsToLoad
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
