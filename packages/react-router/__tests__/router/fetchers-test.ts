@@ -1991,6 +1991,58 @@ describe("fetchers", () => {
     });
 
     describe(`
+      A) nav   GET /bar |------X
+      B) fetch GET /foo   |--R
+      C) redirect nav GET /baz |--O
+    `, () => {
+      it("aborts a pending navigation interrupted by a fetcher loader redirect", async () => {
+        let t = initializeTest();
+        let A = await t.navigate("/bar");
+        let B = await t.fetch("/foo");
+
+        let C = await B.loaders.foo.redirect("/baz");
+        expect(A.loaders.bar.signal.aborted).toBe(true);
+        await C.loaders.baz.resolve("BAZ");
+        await A.loaders.bar.resolve("BAR");
+
+        expect(t.router.state).toMatchObject({
+          navigation: IDLE_NAVIGATION,
+          location: { pathname: "/baz" },
+          loaderData: { root: "ROOT", baz: "BAZ" },
+        });
+        expect(t.router.state.loaderData).not.toHaveProperty("bar");
+      });
+    });
+
+    describe(`
+      A) nav   GET /bar |------X
+      B) fetch POST /foo  |--R
+      C) redirect nav GET /baz |--O
+    `, () => {
+      it("aborts a pending navigation interrupted by a fetcher action redirect", async () => {
+        let t = initializeTest();
+        let A = await t.navigate("/bar");
+        let B = await t.fetch("/foo", "key", {
+          formMethod: "post",
+          formData: createFormData({ key: "value" }),
+        });
+
+        let C = await B.actions.foo.redirect("/baz");
+        expect(A.loaders.bar.signal.aborted).toBe(true);
+        await C.loaders.root.resolve("ROOT*");
+        await C.loaders.baz.resolve("BAZ");
+        await A.loaders.bar.resolve("BAR");
+
+        expect(t.router.state).toMatchObject({
+          navigation: IDLE_NAVIGATION,
+          location: { pathname: "/baz" },
+          loaderData: { root: "ROOT*", baz: "BAZ" },
+        });
+        expect(t.router.state.loaderData).not.toHaveProperty("bar");
+      });
+    });
+
+    describe(`
       A) fetch POST /foo |---------R
       B) fetch POST /foo   |--R
       C) redirect nav GET /   |--O
