@@ -1018,6 +1018,7 @@ async function processServerAction(
       skipRevalidation: boolean;
       revalidationRequest: Request;
       actionResult?: Promise<unknown>;
+      actionError?: { error: unknown };
       formState?: ReactFormState;
     }
   | Response
@@ -1050,6 +1051,7 @@ async function processServerAction(
     const serverAction = action.bind(null, ...actionArgs);
 
     let actionResult = Promise.resolve(serverAction());
+    let actionError: { error: unknown } | undefined;
     try {
       // Wait for actions to finish regardless of state
       await actionResult;
@@ -1059,6 +1061,7 @@ async function processServerAction(
       }
       // The error is propagated to the client through the result promise in the stream
       onError?.(error);
+      actionError = { error };
     }
 
     let maybeFormData = actionArgs.length === 1 ? actionArgs[0] : actionArgs[1];
@@ -1073,6 +1076,7 @@ async function processServerAction(
 
     return {
       actionResult,
+      actionError,
       revalidationRequest: getRevalidationRequest(),
       skipRevalidation,
     };
@@ -1218,13 +1222,32 @@ async function generateRenderResponse(
       : null;
 
   let actionResult: Promise<unknown> | undefined;
+  let actionError: { error: unknown } | undefined;
   let handledSubmission = false;
   // Server components render after the response is created, so
   // `unstable_responseHeaders()` can't affect it from there
   let encodeResponse = generateResponse;
   generateResponse = (match, options) => {
     ctx.headers.locked = true;
-    return encodeResponse(match, options);
+    return encodeResponse(match, {
+      ...options,
+      // Errors thrown while rendering server components only reach the
+      // renderer's `onError`. Redirects and `Response`s are encoded into a
+      // digest instead of being reported, a Server Function's error was
+      // already reported when it was called, and an aborted request's render
+      // reports the abort reason, which isn't an error in the app.
+      onError(error) {
+        let digest = options.onError(error);
+        if (
+          digest === undefined &&
+          !request.signal.aborted &&
+          !(actionError && error === actionError.error)
+        ) {
+          onError?.(error);
+        }
+        return digest;
+      },
+    });
   };
   // React Router's responses for the route get the staged headers, including
   // the error responses it renders
@@ -1284,6 +1307,7 @@ async function generateRenderResponse(
 
           skipRevalidation = result?.skipRevalidation ?? false;
           actionResult = result?.actionResult;
+          actionError = result?.actionError;
           formState = result?.formState;
           request = result?.revalidationRequest ?? request;
 
