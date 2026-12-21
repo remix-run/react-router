@@ -17,6 +17,7 @@ import type { AppFixture, Fixture } from "./helpers/create-fixture.js";
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
 import {
   build,
+  createEditor,
   createProject,
   dev,
   reactRouterConfig,
@@ -100,16 +101,17 @@ test.describe("API-only Mode", () => {
           import { Form } from "react-router";
 
           export function loader() {
-            return { ready: true };
+            return { ready: "ready: 0" };
           }
 
           export async function action() {
             return { action: "action-only-server" };
           }
 
-          export default function ActionOnly({ actionData }) {
+          export default function ActionOnly({ loaderData, actionData }) {
             return (
               <>
+                <p data-ready>{loaderData.ready}</p>
                 <p data-action-only>{actionData?.action ?? ""}</p>
                 <Form method="post">
                   <button type="submit">Submit action</button>
@@ -340,6 +342,31 @@ test.describe("API-only Mode", () => {
     await expect(page.locator("[data-action-only]")).toHaveText(
       "action-only-server",
     );
+  });
+
+  test("submits a Form directly to a server action after an HMR update", async ({
+    page,
+  }) => {
+    await startDev();
+    let edit = createEditor(fixture.projectDir);
+
+    await page.goto(`http://localhost:${devPort}/action-only`, {
+      waitUntil: "networkidle",
+    });
+    await expect(page.locator("[data-ready]")).toHaveText("ready: 0");
+
+    let revert = await edit("app/routes/action-only.tsx", (contents) =>
+      contents.replace("ready: 0", "ready: 1"),
+    );
+    try {
+      await expect(page.locator("[data-ready]")).toHaveText("ready: 1");
+      await page.getByRole("button", { name: "Submit action" }).click();
+      await expect(page.locator("[data-action-only]")).toHaveText(
+        "action-only-server",
+      );
+    } finally {
+      await revert();
+    }
   });
 });
 

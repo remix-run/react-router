@@ -241,19 +241,20 @@ function createHydratedRouter({
     router.initialize();
   }
 
-  // Forward the arguments from the HMR runtime positionally (don't spread them)
-  // so the manifest always lands in the final parameter regardless of how many
-  // arguments the runtime passes
+  // Build HMR routes with the same settings as the initial routes - the HMR
+  // runtime only provides the updated routes and route modules
   let createRoutesForHMR = (
-    ...args: Parameters<typeof createClientRoutesWithHMRRevalidationOptOut>
+    needsRevalidation: Set<string>,
+    manifestRoutes: AssetsManifest["routes"],
+    routeModules: RouteModules,
   ) =>
     createClientRoutesWithHMRRevalidationOptOut(
-      args[0],
-      args[1],
-      args[2],
-      args[3],
-      args[4],
-      args[5],
+      needsRevalidation,
+      manifestRoutes,
+      routeModules,
+      ssr,
+      localSsrInfo.context.isSpaMode,
+      isApiOnly,
       localSsrInfo.manifest,
     );
 
