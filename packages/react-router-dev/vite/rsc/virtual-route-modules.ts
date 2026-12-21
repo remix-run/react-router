@@ -397,7 +397,8 @@ ${result}`;
             if (${chunk === "shared" ? "!mod.default || " : ""}mod.clientLoader || (
               mod.ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasClientLoader || ReactRouterHMRMeta___.hasLoader
             )) {
-              __reactRouterDataRouter.revalidate();
+              // Call this route's loader even if its \`shouldRevalidate\` returns false
+              __reactRouterDataRouter._internalRevalidateForHMR([${JSON.stringify(routeId)}]);
             }
           }
         });

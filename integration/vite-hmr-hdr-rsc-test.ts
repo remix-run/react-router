@@ -755,7 +755,7 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     expect(page.errors).toEqual([]);
   });
 
-  test("Fast Refreshes a route that exports shouldRevalidate", async ({
+  test("Fast Refreshes a route whose shouldRevalidate returns false", async ({
     page,
     dev,
   }) => {
@@ -772,18 +772,20 @@ test.describe("Vite HMR & HDR (RSC)", () => {
         export function loader() {
           // HMR reevaluates this module, so count on \`globalThis\`
           globalThis.loaderCalls = (globalThis.loaderCalls ?? 0) + 1;
-          return globalThis.loaderCalls;
+          return { calls: globalThis.loaderCalls, message: "HDR: 0" };
         }
 
         export function shouldRevalidate() {
-          return true;
+          console.log("shouldRevalidate: 0");
+          return false;
         }
 
         export function ServerComponent({ loaderData }) {
           return (
             <>
               <h1>HMR: 0</h1>
-              <p data-loader-calls>{loaderData}</p>
+              <p data-hdr>{loaderData.message}</p>
+              <p data-loader-calls>{loaderData.calls}</p>
               <input />
               <Link to="?again">Again</Link>
             </>
@@ -806,29 +808,24 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     const input = page.locator("input");
     await input.fill("stateful");
 
+    // The edited route's loader runs despite `shouldRevalidate`
     await edit("app/routes/example.tsx", (contents) =>
-      contents.replace("HMR: 0", "HMR: 1"),
+      contents
+        .replace("HMR: 0", "HMR: 1")
+        .replace("HDR: 0", "HDR: 1")
+        .replace("shouldRevalidate: 0", "shouldRevalidate: 1"),
     );
     await expect(page.getByRole("heading")).toHaveText("HMR: 1");
+    await expect(page.locator("[data-hdr]")).toHaveText("HDR: 1");
     await expect(input).toHaveValue("stateful");
 
-    // The router uses the edited `shouldRevalidate`
-    let calledShouldRevalidate = page.waitForEvent(
-      "console",
-      (message) => message.text() === "shouldRevalidate: false",
-    );
-    await edit("app/routes/example.tsx", (contents) =>
-      contents.replace(
-        "return true;",
-        `console.log("shouldRevalidate: false");\nreturn false;`,
-      ),
-    );
-    await calledShouldRevalidate;
+    // Later navigations use the edited `shouldRevalidate`
+    await page.waitForLoadState("networkidle");
     const loaderCalls = page.locator("[data-loader-calls]");
     const loaderCallsAfterEdit = await loaderCalls.textContent();
-    calledShouldRevalidate = page.waitForEvent(
+    const calledShouldRevalidate = page.waitForEvent(
       "console",
-      (message) => message.text() === "shouldRevalidate: false",
+      (message) => message.text() === "shouldRevalidate: 1",
     );
     await page.getByRole("link", { name: "Again" }).click();
     await calledShouldRevalidate;

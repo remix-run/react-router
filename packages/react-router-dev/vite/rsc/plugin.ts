@@ -697,7 +697,9 @@ export default assetsManifest.clientVersion;
     // the RSC payload (showing updated text) can arrive and be reconciled
     // against a DOM that still has the old text, causing a hydration mismatch.
     requestAnimationFrame(() => {
-      __reactRouterDataRouter.revalidate()
+      // Unlike \`revalidate()\`, this keeps the routes of an HMR revalidation
+      // it interrupts, so their loaders still run
+      __reactRouterDataRouter._internalRevalidateForHMR([])
     });
   })
 }`,
