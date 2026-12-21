@@ -118,6 +118,45 @@ test.describe("RSC request validation", () => {
     });
   });
 
+  test.describe("RSC Framework with allowedActionOrigins", () => {
+    let fixture: Fixture;
+
+    test.beforeAll(async () => {
+      fixture = await createFixture({
+        templateName: "rsc-vite-framework",
+        files: {
+          "react-router.config.ts": js`
+            export default {
+              allowedActionOrigins: ["allowed.example"],
+            };
+          `,
+          "app/root.tsx": rootRoute,
+          "app/routes/action.tsx": actionRoute,
+        },
+      });
+    });
+
+    function post(origin: string) {
+      return fixture.requestDocument("/action", {
+        method: "POST",
+        body: new URLSearchParams({ intent: "mutate" }),
+        headers: { Origin: origin },
+      });
+    }
+
+    test("allows document POST requests from configured origins", async () => {
+      let response = await post("https://allowed.example");
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain(`data-action-calls="1"`);
+    });
+
+    test("returns 400 for document POST requests from other origins", async () => {
+      let response = await post("https://other.example");
+      expect(response.status).toBe(400);
+      expect(await response.text()).toBe("Bad Request");
+    });
+  });
+
   implementations.forEach((implementation) => {
     test.describe(`RSC Data (${implementation.name})`, () => {
       let port: number;
