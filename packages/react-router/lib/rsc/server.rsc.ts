@@ -470,6 +470,13 @@ type RSCRouteConfigEntryBase = {
   shouldRevalidate?: ShouldRevalidateFunction;
 };
 
+/**
+ * A route in an {@link unstable_RSCRouteConfig}. It takes the same route module
+ * exports as a `lazy` route module, plus `id`, `path`, `index`, and `children`.
+ *
+ * @name unstable_RSCRouteConfigEntry
+ * @category Types
+ */
 export type RSCRouteConfigEntry = RSCRouteConfigEntryBase & {
   id: string;
   path?: string;
@@ -496,12 +503,41 @@ export type RSCRouteConfigEntry = RSCRouteConfigEntryBase & {
       }
   );
 
+/**
+ * The route config passed to {@link unstable_matchRSCServerRequest} in RSC
+ * Data Mode. Each entry needs an `id`, and either a `Component` or a `lazy`
+ * function that imports a route module.
+ *
+ * @example
+ * import type { unstable_RSCRouteConfig as RSCRouteConfig } from "react-router";
+ *
+ * export const routes = [
+ *   {
+ *     id: "root",
+ *     path: "",
+ *     lazy: () => import("./root/route"),
+ *     children: [
+ *       { id: "home", index: true, lazy: () => import("./home/route") },
+ *     ],
+ *   },
+ * ] satisfies RSCRouteConfig;
+ *
+ * @name unstable_RSCRouteConfig
+ * @category Types
+ */
 export type RSCRouteConfig = Array<RSCRouteConfigEntry>;
 
 type RSCRouteDataMatch = Omit<RouteMatch, "route"> & {
   route: RSCRouteConfigEntry;
 };
 
+/**
+ * A route as sent to the client in an RSC payload, with its rendered
+ * elements and client exports.
+ *
+ * @name unstable_RSCRouteManifest
+ * @category Types
+ */
 export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
@@ -529,12 +565,26 @@ export type RSCRouteManifest = {
   shouldRevalidate?: ShouldRevalidateFunction;
 };
 
+/**
+ * A matched route in an {@link unstable_RSCRenderPayload}.
+ *
+ * @name unstable_RSCRouteMatch
+ * @category Types
+ */
 export type RSCRouteMatch = RSCRouteManifest & {
   params: Params;
   pathname: string;
   pathnameBase: string;
 };
 
+/**
+ * The RSC payload for a document or navigation request. It carries the
+ * matched routes with their rendered elements, loader and action data,
+ * errors, and the location.
+ *
+ * @name unstable_RSCRenderPayload
+ * @category Types
+ */
 export type RSCRenderPayload = {
   type: "render";
   actionData: Record<string, any> | null;
@@ -553,6 +603,13 @@ export type RSCRenderPayload = {
   formState?: ReactFormState;
 };
 
+/**
+ * The RSC payload for a route discovery request. It carries the routes to
+ * add to the client router.
+ *
+ * @name unstable_RSCManifestPayload
+ * @category Types
+ */
 export type RSCManifestPayload = {
   type: "manifest";
   // Routes we should patch into the router for subsequent navigations.
@@ -576,32 +633,76 @@ export type RSCRedirectPayload = {
   actionResult?: Promise<unknown>;
 };
 
+/**
+ * The payload {@link unstable_matchRSCServerRequest} encodes into the RSC
+ * response. Check `type` to tell the variants apart: `"render"`, `"manifest"`,
+ * `"action"` (a Server Function result), or `"redirect"`.
+ *
+ * @name unstable_RSCPayload
+ * @category Types
+ */
 export type RSCPayload =
   | RSCRenderPayload
   | RSCManifestPayload
   | RSCActionPayload
   | RSCRedirectPayload;
 
+/**
+ * The `match` passed to the `generateResponse` option of
+ * {@link unstable_matchRSCServerRequest}: the payload to encode, and the
+ * status code and headers to send with it.
+ *
+ * @name unstable_RSCMatch
+ * @category Types
+ */
 export type RSCMatch = {
   statusCode: number;
   headers: Headers;
   payload: RSCPayload;
 };
 
+/**
+ * Your RSC bundler's `decodeAction` function, used for Server Functions
+ * submitted by forms before JavaScript loads.
+ *
+ * @name unstable_DecodeActionFunction
+ * @category Types
+ */
 export type DecodeActionFunction = (
   formData: FormData,
 ) => Promise<() => Promise<unknown>>;
 
+/**
+ * Your RSC bundler's `decodeFormState` function, used to return
+ * `useActionState` state for forms submitted before JavaScript loads.
+ *
+ * @name unstable_DecodeFormStateFunction
+ * @category Types
+ */
 export type DecodeFormStateFunction = (
   result: unknown,
   formData: FormData,
 ) => Promise<ReactFormState | undefined>;
 
+/**
+ * Your RSC bundler's `decodeReply` function, used to decode Server Function
+ * arguments.
+ *
+ * @name unstable_DecodeReplyFunction
+ * @category Types
+ */
 export type DecodeReplyFunction = (
   reply: FormData | string,
   options: { temporaryReferences: unknown },
 ) => Promise<unknown[]>;
 
+/**
+ * Your RSC bundler's `loadServerAction` function, used to load a Server
+ * Function by ID.
+ *
+ * @name unstable_LoadServerActionFunction
+ * @category Types
+ */
 export type LoadServerActionFunction = (id: string) => Promise<Function>;
 
 export type RouteDiscovery =
