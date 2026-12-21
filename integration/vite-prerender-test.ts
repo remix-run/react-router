@@ -22,6 +22,8 @@ import {
   viteConfig,
 } from "./helpers/vite.js";
 
+test.describe.configure({ mode: "parallel" });
+
 let createFixture = (...args: Parameters<typeof _createFixture>) =>
   _createFixture(
     {

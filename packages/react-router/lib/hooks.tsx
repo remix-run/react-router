@@ -33,6 +33,7 @@ import type {
   NavigationStates,
 } from "./router/router";
 import { hasInvalidProtocol, IDLE_BLOCKER } from "./router/router";
+import { toMetaRefreshUrl } from "./server-runtime/urls";
 import type {
   DataRouteMatch,
   ParamParseKey,
@@ -73,6 +74,7 @@ import {
 } from "./errors";
 import {
   getNavigatorCurrentUrl,
+  validateDocumentNavigationTarget,
   validateNavigationTarget,
 } from "./router/navigation";
 
@@ -232,6 +234,10 @@ const navigateEffectWarning =
  *
  * It's often better to use {@link redirect} in [`action`](../../start/framework/route-module#action)/[`loader`](../../start/framework/route-module#loader)
  * functions than this hook.
+ *
+ * Applications should validate any user-supplied destinations before passing
+ * them to `navigate()` rather than relying on React Router's internal
+ * navigation checks.
  *
  * The returned function signature is `navigate(to, options?)`/`navigate(delta)` where:
  *
@@ -1029,6 +1035,7 @@ type RenderErrorBoundaryProps = React.PropsWithChildren<{
   revalidation: RevalidationState;
   error: any;
   component: React.ReactNode;
+  match: RouteMatch<string, RouteObject>;
   routeContext: RouteContextObject;
   onError?: (error: unknown, errorInfo?: React.ErrorInfo) => void;
 }>;
@@ -1037,6 +1044,7 @@ type RenderErrorBoundaryState = {
   location: Location;
   revalidation: RevalidationState;
   error: any;
+  errorSource: "data" | "render" | null;
 };
 
 export class RenderErrorBoundary extends React.Component<
@@ -1049,13 +1057,14 @@ export class RenderErrorBoundary extends React.Component<
       location: props.location,
       revalidation: props.revalidation,
       error: props.error,
+      errorSource: props.error !== undefined ? "data" : null,
     };
   }
 
   static contextType = RSCRouterContext;
 
   static getDerivedStateFromError(error: any) {
-    return { error: error };
+    return { error: error, errorSource: "render" as const };
   }
 
   static getDerivedStateFromProps(
@@ -1076,6 +1085,7 @@ export class RenderErrorBoundary extends React.Component<
     ) {
       return {
         error: props.error,
+        errorSource: props.error !== undefined ? ("data" as const) : null,
         location: props.location,
         revalidation: props.revalidation,
       };
@@ -1087,6 +1097,8 @@ export class RenderErrorBoundary extends React.Component<
     // the location changing.
     return {
       error: props.error !== undefined ? props.error : state.error,
+      errorSource:
+        props.error !== undefined ? ("data" as const) : state.errorSource,
       location: state.location,
       revalidation: props.revalidation || state.revalidation,
     };
@@ -1117,8 +1129,15 @@ export class RenderErrorBoundary extends React.Component<
       if (decoded) error = decoded;
     }
 
+    // Keep the element tree shape (`RouteErrorContext.Provider` ->
+    // `RenderedRoute`) identical across the happy path and data errors (both
+    // active and retained after router state clears errors without a location
+    // change) so ancestor layouts don't remount and lose state. Render errors
+    // caught via `getDerivedStateFromError` intentionally keep the separate
+    // fallback branch so React unmounts the crashed subtree instead of reusing
+    // potentially corrupted layout state.
     let result =
-      error !== undefined ? (
+      error !== undefined && this.state.errorSource !== "data" ? (
         <RouteContext.Provider value={this.props.routeContext}>
           <IsDataRouteContext.Provider
             value={this.props.routeContext.isDataRoute}
@@ -1138,7 +1157,18 @@ export class RenderErrorBoundary extends React.Component<
           </IsDataRouteContext.Provider>
         </RouteContext.Provider>
       ) : (
-        this.props.children
+        <RouteErrorContext.Provider value={error}>
+          {error !== undefined ? (
+            <RenderedRoute
+              match={this.props.match}
+              hasError={true}
+              routeContext={this.props.routeContext}
+              children={this.props.component}
+            />
+          ) : (
+            this.props.children
+          )}
+        </RouteErrorContext.Provider>
       );
 
     if (this.context) {
@@ -1151,7 +1181,7 @@ export class RenderErrorBoundary extends React.Component<
 
 const errorRedirectHandledMap = new WeakMap<any, Promise<void>>();
 
-function RSCErrorHandler({
+export function RSCErrorHandler({
   children,
   error,
 }: {
@@ -1182,6 +1212,9 @@ function RSCErrorHandler({
       if (hasInvalidProtocol(target)) {
         throw new Error("Invalid redirect location");
       }
+      // The navigator's origin is a placeholder during SSR, so also apply the
+      // origin-independent check that redirect() uses
+      validateDocumentNavigationTarget(redirect.location);
 
       if (isBrowser) {
         if (parsed.isExternal || redirect.reloadDocument) {
@@ -1204,7 +1237,12 @@ function RSCErrorHandler({
         }
       }
 
-      return <meta httpEquiv="refresh" content={`0;url=${target}`} />;
+      return (
+        <meta
+          httpEquiv="refresh"
+          content={`0;url=${toMetaRefreshUrl(target)}`}
+        />
+      );
     }
   }
   return children;
@@ -1213,15 +1251,23 @@ function RSCErrorHandler({
 interface RenderedRouteProps {
   routeContext: RouteContextObject;
   match: RouteMatch<string, RouteObject>;
+  hasError?: boolean;
   children: React.ReactNode | null;
 }
 
-function RenderedRoute({ routeContext, match, children }: RenderedRouteProps) {
+function RenderedRoute({
+  routeContext,
+  match,
+  hasError,
+  children,
+}: RenderedRouteProps) {
   let dataRouterContext = React.useContext(DataRouterContext);
 
   // Track how deep we got in our render pass to emulate SSR componentDidCatch
-  // in a DataStaticRouter
+  // in a DataStaticRouter. Skip routes that are already rendering their own
+  // error boundary so a throw inside that boundary bubbles to its ancestor.
   if (
+    !hasError &&
     dataRouterContext &&
     dataRouterContext.static &&
     dataRouterContext.staticContext &&
@@ -1378,7 +1424,7 @@ export function _renderMatches(
       let matches = parentMatches.concat(renderedMatches.slice(0, index + 1));
       let getChildren = () => {
         let children: React.ReactNode;
-        if (error) {
+        if (error !== undefined) {
           children = errorElement;
         } else if (shouldRenderHydrateFallback) {
           children = hydrateFallbackElement;
@@ -1399,6 +1445,7 @@ export function _renderMatches(
         return (
           <RenderedRoute
             match={match}
+            hasError={error !== undefined}
             routeContext={{
               outlet,
               matches,
@@ -1420,6 +1467,7 @@ export function _renderMatches(
           revalidation={dataRouterState.revalidation}
           component={errorElement}
           error={error}
+          match={match}
           children={getChildren()}
           routeContext={{ outlet: null, matches, isDataRoute: true }}
           onError={onError}

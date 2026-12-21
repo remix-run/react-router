@@ -983,7 +983,9 @@ export function MemoryRouter({
  */
 export interface NavigateProps {
   /**
-   * The path to navigate to. This can be a string or a {@link Path} object
+   * The path to navigate to. This can be a string or a {@link Path} object.
+   * Applications should validate any user-supplied values before passing them
+   * to `to` rather than relying on React Router's internal navigation checks.
    */
   to: To;
   /**

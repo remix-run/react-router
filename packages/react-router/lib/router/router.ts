@@ -83,7 +83,10 @@ import {
 import type { DataRouteMatcher } from "./matcher";
 import { V6RegExMatcher } from "./matcher";
 import { getRoutePatternMatcher } from "./matcher-route-pattern.preload";
-import { validateNavigationTarget } from "./navigation";
+import {
+  validateDocumentNavigationTarget,
+  validateNavigationTarget,
+} from "./navigation";
 
 ////////////////////////////////////////////////////////////////////////////////
 //#region Types and Constants
@@ -5360,8 +5363,13 @@ export function createStaticHandler(
         : undefined;
     },
     match,
-    query,
-    queryRoute,
+    // Every redirect the handler returns or throws gets the same external
+    // navigation check, whichever path produced it: a loader or action,
+    // middleware, an error render, or lazily loaded route properties
+    query: (request, opts) =>
+      withRedirectCheck(request, () => query(request, opts)),
+    queryRoute: (request, opts) =>
+      withRedirectCheck(request, () => queryRoute(request, opts)),
   };
 }
 
@@ -7184,6 +7192,40 @@ async function convertDataStrategyResultToDataResult(
   }
 
   return { type: ResultType.data, data: result };
+}
+
+// Throws if a redirect Response returned or thrown by `run` has a location
+// that is external without being explicit, such as `///host` or `/\host`,
+// even when it names the request's own host. A thrown Response stays thrown.
+async function withRedirectCheck<T>(
+  request: Request,
+  run: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    validateRedirectResponse(error, request);
+    throw error;
+  }
+  validateRedirectResponse(result, request);
+  return result;
+}
+
+function validateRedirectResponse(result: unknown, request: Request) {
+  if (isRedirectResponse(result)) {
+    let location = result.headers.get("Location")!;
+    // The browser may resolve the location against a different origin than
+    // the request URL (for example behind a proxy), so also apply the
+    // origin-independent check that redirect() uses
+    validateDocumentNavigationTarget(location);
+    validateNavigationTarget(
+      location,
+      location,
+      new URL(request.url),
+      "allow-explicit",
+    );
+  }
 }
 
 // Support relative routing in internal redirects

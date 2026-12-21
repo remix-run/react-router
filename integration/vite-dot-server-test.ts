@@ -15,6 +15,8 @@ import {
   viteMajorTemplates,
 } from "./helpers/vite.js";
 
+test.describe.configure({ mode: "parallel" });
+
 let serverOnlyModule = `
   export const serverOnly = "SERVER_ONLY";
   export default serverOnly;

@@ -142,12 +142,7 @@ for (let templateName of ["vite-7-template", "rsc-vite-framework"] as const) {
       try {
         let page = await context.newPage();
         let fixture = new PlaywrightFixture(app, page);
-        for (let id of [
-          "href",
-          "generate",
-          "generate-mixed",
-          "generate-query",
-        ]) {
+        for (let id of ["href", "generate"]) {
           await fixture.goto("/paths");
           expect(
             await page
@@ -157,10 +152,23 @@ for (let templateName of ["vite-7-template", "rsc-vite-framework"] as const) {
           await page.locator(`#${id}`).click();
           await expect(page.locator("h1")).toHaveText("local loader");
           expect(new URL(page.url()).origin).toBe(app.serverUrl);
-          if (id === "generate-query") {
-            expect(new URL(page.url()).search).toBe("?value=a%20b");
-            expect(new URL(page.url()).hash).toBe("#top");
-          }
+        }
+        // Splat values are pathnames, so backslashes, `?` and `#` are encoded
+        // into the path instead of becoming separators, a query, or a hash.
+        await fixture.goto("/paths");
+        for (let [id, pathname] of [
+          ["generate-mixed", "/%5Ctarget"],
+          ["generate-query", "/target%3Fvalue=a%2520b%23top"],
+        ]) {
+          let url = new URL(
+            await page
+              .locator(`#${id}`)
+              .evaluate((a: HTMLAnchorElement) => a.href),
+          );
+          expect(url.origin).toBe(app.serverUrl);
+          expect(url.pathname).toBe(pathname);
+          expect(url.search).toBe("");
+          expect(url.hash).toBe("");
         }
         await fixture.goto("/paths");
         await page.getByRole("button", { name: "Native submit" }).click();
