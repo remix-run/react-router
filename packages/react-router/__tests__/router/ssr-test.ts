@@ -13,6 +13,7 @@ import {
 } from "../../lib/router/router";
 import {
   ErrorResponseImpl,
+  data,
   isRouteErrorResponse,
   redirect,
 } from "../../lib/router/utils";
@@ -2329,6 +2330,39 @@ describe("ssr", () => {
             new Error('Invalid request method "CHICKEN"'),
           );
           expect(data.internal).toBe(true);
+        }
+      });
+
+      it("should not default statusText to Internal Server Error for thrown data() with a status", async () => {
+        let cases: Array<[unknown, number, string]> = [
+          [data("Not here", 404), 404, ""],
+          [data("No", { status: 403 }), 403, ""],
+          [
+            data("No", { status: 403, statusText: "Forbidden" }),
+            403,
+            "Forbidden",
+          ],
+          [data("Oops"), 500, "Internal Server Error"],
+          [data("Oops", 500), 500, "Internal Server Error"],
+        ];
+
+        for (let [thrown, status, statusText] of cases) {
+          let { query } = createStaticHandler([
+            {
+              id: "root",
+              path: "/",
+              loader: () => {
+                throw thrown;
+              },
+            },
+          ]);
+          let context = (await query(
+            createRequest("/"),
+          )) as StaticHandlerContext;
+          let error = context.errors?.root;
+          expect(isRouteErrorResponse(error)).toBe(true);
+          expect(error.status).toBe(status);
+          expect(error.statusText).toBe(statusText);
         }
       });
 
