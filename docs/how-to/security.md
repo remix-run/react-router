@@ -33,4 +33,4 @@ For RSC Framework and RSC Data Mode, generate the nonce in `entry.ssr.tsx` and p
 [scripts]: ../api/components/Scripts
 [scrollrestoration]: ../api/components/ScrollRestoration
 [serverrouter]: ../api/framework-routers/ServerRouter
-[rsc-csp]: ./react-server-components#content-security-policy-nonces
+[rsc-csp]: ../api/rsc/entry.ssr.tsx#content-security-policy-nonces

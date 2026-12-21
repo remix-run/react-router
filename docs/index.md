@@ -15,17 +15,19 @@ There are three primary ways, or "modes", to use it in your app, so there are th
 - [Data](./start/data/installation)
 - [Framework](./start/framework/installation)
 
+[React Server Components (RSC)](./start/rsc/installation) support is available as an unstable RSC Framework Mode, with its own guide.
+
 Learn which mode is right for you in [Picking a Mode](./start/modes).
 
 ## Using These Guides
 
 Across the docs you'll see the following icons:
 
-[MODES: framework, data, declarative]
+[MODES: framework, data, declarative, rsc]
 
 <p></p>
 
-These icons indicate which mode the content is relevant to.
+These icons indicate which mode the content is relevant to. The RSC icon marks content that applies to [React Server Components][rsc] apps, in either RSC Framework Mode or RSC Data Mode. In those apps, hooks and other client-only APIs work in client components (`"use client"`), not in server components.
 
 Additional auto-generated reference documentation is available:
 
@@ -34,3 +36,5 @@ Additional auto-generated reference documentation is available:
 ## Upgrading
 
 If you are caught up on future flags, [upgrading from React Router v7](./upgrading/v7) is generally non-breaking.
+
+[rsc]: ./start/rsc/installation

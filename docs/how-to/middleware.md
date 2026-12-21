@@ -353,9 +353,9 @@ In theory, we could have leveraged [`AsyncLocalStorage`][asynclocalstorage] dire
 
 That said, this API still works great with React Router middleware and can be used in place of, or alongside of the `context` API:
 
-<docs-info>[`AsyncLocalStorage`][asynclocalstorage] is _especially_ powerful when using [React Server Components](../how-to/react-server-components) because it allows you to provide information from `middleware` to your Server Components and route actions because they run in the same server execution context 🤯</docs-info>
+<docs-info>[`AsyncLocalStorage`][asynclocalstorage] is _especially_ powerful when using [React Server Components](../start/rsc/data-loading#fetching-in-server-components) because it allows you to provide information from `middleware` to your Server Components and route actions because they run in the same server execution context 🤯</docs-info>
 
-<docs-warning>Do not rely on route middleware to provide access control for React Server Functions. A Server Function call runs the middleware of the routes matching the URL it's sent to, so the page it re-renders gets the same `context` as any other request (see [Middleware and revalidation][rsc-middleware-and-revalidation]). Server Functions are not inherently associated with a route, though, and a client can call the same Server Function through a URL with different middleware. Server Functions must perform all of their own access control checks. Use a route `action` instead when you want middleware-driven access control.</docs-warning>
+<docs-warning>Do not rely on route middleware to provide access control for React Server Functions. A Server Function call runs the middleware of the routes matching the URL it's sent to, so the page it re-renders gets the same `context` as any other request (see [Server Functions and middleware][rsc-middleware-and-revalidation]). Server Functions are not inherently associated with a route, though, and a client can call the same Server Function through a URL with different middleware. Server Functions must perform all of their own access control checks. Use a route `action` instead when you want middleware-driven access control.</docs-warning>
 
 ```tsx filename=app/user-context.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -649,4 +649,4 @@ export async function loader({
 [bun]: https://bun.sh/blog/bun-v0.7.0#asynclocalstorage-support
 [deno]: https://docs.deno.com/api/node/async_hooks/~/AsyncLocalStorage
 [ErrorBoundary]: ../start/framework/route-module#errorboundary
-[rsc-middleware-and-revalidation]: ./react-server-components#middleware-and-revalidation
+[rsc-middleware-and-revalidation]: ../start/rsc/server-functions#middleware
