@@ -43,7 +43,10 @@ import {
 import { getDocumentHeadersImpl } from "../server-runtime/headers";
 import { sanitizeError } from "../server-runtime/errors";
 import { ServerMode } from "../server-runtime/mode";
-import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
+import {
+  SINGLE_FETCH_REDIRECT_STATUS,
+  decodeRoutesParam,
+} from "../dom/ssr/single-fetch";
 import {
   URL_LIMIT,
   MANIFEST_MATCH_COST_LIMIT,
@@ -1214,7 +1217,7 @@ async function generateRenderResponse(
   let isSubmission = isMutationMethod(request.method);
   let routeIdsToLoad =
     !isSubmission && url.searchParams.has("_routes")
-      ? url.searchParams.get("_routes")!.split(",")
+      ? decodeRoutesParam(url.searchParams.get("_routes")!)
       : null;
 
   let actionResult: Promise<unknown> | undefined;

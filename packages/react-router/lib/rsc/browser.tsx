@@ -32,6 +32,7 @@ import type {
   FetchAndDecodeFunction,
 } from "../dom/ssr/single-fetch";
 import {
+  encodeRoutesParam,
   getSingleFetchDataStrategyImpl,
   singleFetchUrl,
   stripIndexParam,
@@ -624,7 +625,7 @@ function getFetchAndDecodeViaRSC(
     if (request.method === "GET") {
       url = stripIndexParam(url);
       if (targetRoutes) {
-        url.searchParams.set("_routes", targetRoutes.join(","));
+        url.searchParams.set("_routes", encodeRoutesParam(targetRoutes));
       }
     }
 
