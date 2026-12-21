@@ -3078,6 +3078,47 @@ function testDomRouter(
         `);
       });
 
+      it.each([
+        ["?tab=2", "/base/items?tab=2"],
+        ["edit?tab=2", "/base/items/edit?tab=2"],
+      ])(
+        "preserves a relative form action %s in useSubmit with a basename",
+        async (action, expected) => {
+          let handler = jest.fn(
+            ({ request }: ActionFunctionArgs) => request.url,
+          );
+          let router = createTestRouter(
+            [
+              {
+                path: "/items/:id?",
+                action: handler,
+                Component() {
+                  let submit = useSubmit();
+                  return (
+                    <form method="post" action={action}>
+                      <button
+                        type="button"
+                        onClick={(e) => submit(e.currentTarget.form!)}
+                      >
+                        Submit
+                      </button>
+                    </form>
+                  );
+                },
+              },
+            ],
+            { basename: "/base", window: getWindow("/base/items") },
+          );
+          render(<RouterProvider router={router} />);
+
+          fireEvent.click(screen.getByText("Submit"));
+          await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+          expect(handler.mock.calls[0][0].request.url).toBe(
+            "http://localhost" + expected,
+          );
+        },
+      );
+
       it("preserves search and hash when submitting a root <Form> action with a basename", async () => {
         let indexAction = jest.fn(
           ({ request }: ActionFunctionArgs) => request.url,
