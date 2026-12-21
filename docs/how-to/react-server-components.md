@@ -81,15 +81,23 @@ Editing a route component or client component updates it in place and keeps its 
 
 ### Build Output
 
-The RSC Framework Mode server build file (`build/server/index.js`) exports a `default` request handler function (`(request: Request) => Promise<Response>`) for document/data requests.
+The RSC Framework Mode server build file (`build/server/index.js`) has a `default` export with a `fetch(request, requestContext?)` method that handles document, data, and resource requests and returns a `Response`. `requestContext`, when passed, must be a [`RouterContextProvider`][router-context-provider].
 
-If needed, you can convert this into a [standard Node.js request listener][node-request-listener] for use with Node's built-in `http.createServer` function (or anything that supports it, e.g. [Express][express]) by using the `createRequestListener` function from [@remix-run/node-fetch-server][node-fetch-server].
+The [RSC Framework Mode template][framework-rsc-template] serves the build with [`@react-router/serve`][react-router-serve], which detects this export and serves the static assets in `build/client`:
+
+```shellscript
+react-router-serve ./build/server/index.js
+```
+
+The `createRequestHandler` functions in `@react-router/node`, `@react-router/express`, and `@react-router/cloudflare` expect a non-RSC server build and don't work with this output.
+
+To use your own server, convert `fetch` into a [standard Node.js request listener][node-request-listener] for use with Node's built-in `http.createServer` function (or anything that supports it, e.g. [Express][express]) with the `createRequestListener` function from [@remix-run/node-fetch-server][node-fetch-server].
 
 For example, in Express:
 
 ```tsx filename=start.js
 import express from "express";
-import requestHandler from "./build/server/index.js";
+import build from "./build/server/index.js";
 import { createRequestListener } from "@remix-run/node-fetch-server";
 
 const app = express();
@@ -102,7 +110,7 @@ app.use(
   }),
 );
 app.use(express.static("build/client"));
-app.use(createRequestListener(requestHandler));
+app.use(createRequestListener(build.fetch));
 app.listen(3000);
 ```
 
@@ -266,6 +274,7 @@ If you'd like to quickly migrate existing code that relies on the `.server` and 
 import { defineConfig } from "vite";
 import { denyImports } from "vite-env-only";
 import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+import react from "@vitejs/plugin-react";
 import rsc from "@vitejs/plugin-rsc";
 
 export default defineConfig({
@@ -274,6 +283,7 @@ export default defineConfig({
       client: { files: ["**/.server/*", "**/*.server.*"] },
     }),
     reactRouterRSC(),
+    react(),
     rsc(),
   ],
 });
@@ -383,12 +393,14 @@ When copying default entries, make sure to maintain the required exports:
 
 ### Unsupported Config Options
 
-The following options from `react-router.config.ts` are not currently supported in RSC Framework Mode:
+The following options from `react-router.config.ts` are not currently supported in RSC Framework Mode, and the build fails if you set them:
 
 - `buildEnd`
 - `presets`
 - `serverBundles`
-- `splitRouteModules`
+- `ssr: "unstable_api-only"`
+
+RSC Framework Mode always splits `clientAction`, `clientLoader`, `clientMiddleware`, and `HydrateFallback` into their own chunks (except in the root route), so `splitRouteModules: false` has no effect. `splitRouteModules: "enforce"` is supported.
 
 ## RSC Data Mode
 
@@ -564,6 +576,34 @@ export async function AddToFavoritesForm({
 
 Note that after server functions are called, React Router will automatically revalidate the route and update the UI with the new server content. You don't have to mess around with any cache invalidation.
 
+#### Skipping revalidation
+
+When a Server Function doesn't change anything the page displays, add a hidden `$SKIP_REVALIDATION` field to the form. React Router then calls the function without running loaders or re-rendering the route, and only its return value comes back:
+
+```tsx filename=src/routes/newsletter/form.tsx
+"use client";
+
+import { useActionState } from "react";
+import { subscribe } from "./actions";
+
+export function NewsletterForm() {
+  let [state, action, pending] = useActionState(
+    subscribe,
+    null,
+  );
+  return (
+    <form action={action}>
+      <input type="hidden" name="$SKIP_REVALIDATION" />
+      <input type="email" name="email" />
+      <button disabled={pending}>Subscribe</button>
+      {state?.message}
+    </form>
+  );
+}
+```
+
+Middleware still runs. React Router looks for the field in the `FormData` the function receives, which covers functions passed directly to `<form action>` and actions from `useActionState`. Arguments bound with `.bind()` can shift the `FormData` out of the position React Router checks, in which case the field is ignored. Submissions made before JavaScript loads always revalidate.
+
 #### Middleware and revalidation
 
 Calling a Server Function sends a `POST` to the current URL. React Router matches that URL and runs the server `middleware` of the matched routes, from the root route to the leaf route, and calls the Server Function where the route handlers would run, inside the leaf route's `next()`. In the same request, it then runs the matched loaders and renders the route's Server Components, so the Server Function's result and the updated UI come back in a single response.
@@ -611,7 +651,7 @@ export async function subscribe(formData: FormData) {
 
 ### Client Properties
 
-Routes are defined on the server at runtime, but we can still provide `clientLoader`, `clientAction`, and `shouldRevalidate` through the utilization of client references and `"use client"`.
+Routes are defined on the server at runtime, but we can still provide `clientLoader`, `clientAction`, `clientMiddleware`, and `shouldRevalidate` through the utilization of client references and `"use client"`.
 
 ```tsx filename=src/routes/root/client.tsx
 "use client";
@@ -619,6 +659,8 @@ Routes are defined on the server at runtime, but we can still provide `clientLoa
 export function clientAction() {}
 
 export function clientLoader() {}
+
+export const clientMiddleware = [];
 
 export function shouldRevalidate() {}
 
@@ -633,6 +675,7 @@ We can then re-export these from our lazy loaded route module:
 export {
   clientAction,
   clientLoader,
+  clientMiddleware,
   shouldRevalidate,
 } from "./client";
 
@@ -1011,6 +1054,8 @@ The default RSC Framework entry does not generate a nonce. Only generate one whe
 [get-rsc-stream]: ../api/rsc/getRSCStream
 [rsc-hydrated-router]: ../api/rsc/RSCHydratedRouter
 [express]: https://expressjs.com/
+[router-context-provider]: ../api/utils/RouterContextProvider
+[react-router-serve]: ../api/other-api/serve
 [node-fetch-server]: https://www.npmjs.com/package/@remix-run/node-fetch-server
 [framework-rsc-template]: https://github.com/remix-run/react-router-templates/tree/main/unstable_rsc-framework-mode
 [vite-rsc-template]: https://github.com/remix-run/react-router-templates/tree/main/unstable_rsc-data-mode-vite
