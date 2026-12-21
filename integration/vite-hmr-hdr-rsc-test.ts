@@ -754,4 +754,179 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     expect(requests).toEqual([]);
     expect(page.errors).toEqual([]);
   });
+
+  test("Fast Refreshes a route that exports shouldRevalidate", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { route } from "@react-router/dev/routes";
+
+        export default [route("example", "./routes/example.tsx")];
+      `,
+      "app/routes/example.tsx": `
+        import { Link } from "react-router";
+
+        export function loader() {
+          // HMR reevaluates this module, so count on \`globalThis\`
+          globalThis.loaderCalls = (globalThis.loaderCalls ?? 0) + 1;
+          return globalThis.loaderCalls;
+        }
+
+        export function shouldRevalidate() {
+          return true;
+        }
+
+        export function ServerComponent({ loaderData }) {
+          return (
+            <>
+              <h1>HMR: 0</h1>
+              <p data-loader-calls>{loaderData}</p>
+              <input />
+              <Link to="?again">Again</Link>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/example`, {
+      waitUntil: "networkidle",
+    });
+    const input = page.locator("input");
+    await input.fill("stateful");
+
+    await edit("app/routes/example.tsx", (contents) =>
+      contents.replace("HMR: 0", "HMR: 1"),
+    );
+    await expect(page.getByRole("heading")).toHaveText("HMR: 1");
+    await expect(input).toHaveValue("stateful");
+
+    // The router uses the edited `shouldRevalidate`
+    let calledShouldRevalidate = page.waitForEvent(
+      "console",
+      (message) => message.text() === "shouldRevalidate: false",
+    );
+    await edit("app/routes/example.tsx", (contents) =>
+      contents.replace(
+        "return true;",
+        `console.log("shouldRevalidate: false");\nreturn false;`,
+      ),
+    );
+    await calledShouldRevalidate;
+    const loaderCalls = page.locator("[data-loader-calls]");
+    const loaderCallsAfterEdit = await loaderCalls.textContent();
+    calledShouldRevalidate = page.waitForEvent(
+      "console",
+      (message) => message.text() === "shouldRevalidate: false",
+    );
+    await page.getByRole("link", { name: "Again" }).click();
+    await calledShouldRevalidate;
+    await expect(page).toHaveURL(/\?again$/);
+    await expect(loaderCalls).toHaveText(loaderCallsAfterEdit!);
+    await expect(input).toHaveValue("stateful");
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
+
+  test("Fast Refreshes a route's handle, meta, links and clientLoader", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { route } from "@react-router/dev/routes";
+
+        export default [route("example", "./routes/example.tsx")];
+      `,
+      "app/routes/route-info.tsx": `
+        "use client";
+
+        import { useMatches } from "react-router";
+
+        export function RouteInfo() {
+          const match = useMatches().find((match) => match.id === "routes/example");
+          return (
+            <>
+              <p data-handle>{match.handle.message}</p>
+              <p data-client-loader>{match.loaderData.message ?? "clientLoader: none"}</p>
+            </>
+          );
+        }
+      `,
+      "app/routes/example.tsx": `
+        import { RouteInfo } from "./route-info";
+
+        export function loader() {
+          return {};
+        }
+
+        // Sharing code with the other exports keeps \`clientLoader\` out of
+        // its own chunk
+        const version = 0;
+
+        export async function clientLoader({ serverLoader }) {
+          return { ...(await serverLoader()), message: "clientLoader: " + version };
+        }
+
+        export const handle = { message: "handle: " + version };
+
+        export const meta = () => [{ title: "meta: " + version }];
+
+        export const links = () => [{ rel: "icon", href: "/links-" + version + ".ico" }];
+
+        export function ServerComponent() {
+          return (
+            <>
+              <RouteInfo />
+              <input />
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/example`, {
+      waitUntil: "networkidle",
+    });
+    const handle = page.locator("[data-handle]");
+    const clientLoader = page.locator("[data-client-loader]");
+    const icon = page.locator('link[rel="icon"]');
+    const input = page.locator("input");
+    await expect(page).toHaveTitle("meta: 0");
+    await expect(icon).toHaveAttribute("href", "/links-0.ico");
+    await expect(handle).toHaveText("handle: 0");
+    await expect(clientLoader).toHaveText("clientLoader: none");
+    await input.fill("stateful");
+
+    await edit("app/routes/example.tsx", (contents) =>
+      contents.replace("const version = 0;", "const version = 1;"),
+    );
+    await expect(clientLoader).toHaveText("clientLoader: 1");
+    await expect(page).toHaveTitle("meta: 1");
+    await expect(icon).toHaveAttribute("href", "/links-1.ico");
+    await expect(handle).toHaveText("handle: 1");
+    await expect(input).toHaveValue("stateful");
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
 });

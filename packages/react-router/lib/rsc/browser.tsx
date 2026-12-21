@@ -480,7 +480,7 @@ function createRouterFromPayload({
               : undefined,
             element: route.element as React.ReactElement,
             errorElement: route.errorElement as React.ReactElement,
-            handle: route.handle,
+            handle: routeModule.handle,
             hasAction,
             hasComponent,
             hasLoader,

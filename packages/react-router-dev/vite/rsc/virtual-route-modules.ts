@@ -344,6 +344,26 @@ ${result}`;
       staticExports.includes("ErrorBoundary") ||
       staticExports.includes("ServerErrorBoundary");
 
+    if (isDevMode && chunk === "shared") {
+      // The React plugin's Fast Refresh only accepts component exports, and
+      // invalidates the module (reloading the page) when any other export
+      // changes. The HMR handler below applies a route's non-component
+      // exports to the router, so tell Fast Refresh to ignore them. The hook
+      // is global, so wrap any existing one and match only shared chunks.
+      appendUnmappedCode(
+        result,
+        `if (import.meta.hot && typeof window !== "undefined" && !window.__getReactRefreshIgnoredExports?.reactRouter) {
+          const getIgnoredExports = window.__getReactRefreshIgnoredExports;
+          window.__getReactRefreshIgnoredExports = Object.assign((args) => {
+            const ignoredExports = getIgnoredExports?.(args) ?? [];
+            return /[?&]client-route-module=shared(&|$)/.test(args.id)
+              ? [...ignoredExports, ...${JSON.stringify(CLIENT_NON_COMPONENT_EXPORTS)}]
+              : ignoredExports;
+          }, { reactRouter: true });
+        }\n`,
+      );
+    }
+
     if (isDevMode) {
       appendUnmappedCode(
         result,

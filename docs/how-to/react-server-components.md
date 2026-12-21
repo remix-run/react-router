@@ -77,7 +77,7 @@ export default defineConfig({
 
 ### HMR
 
-Editing a route component or client component updates it in place and keeps its state. Editing a route module that also exports something other than components to the client, such as `meta`, `shouldRevalidate` or `clientLoader`, reloads the page instead.
+Editing a route component or client component updates it in place and keeps its state. Editing a route module also updates its `handle`, `meta`, `links` and `shouldRevalidate` exports in place. Editing a route module whose `clientLoader`, `clientAction` or `clientMiddleware` is split into its own chunk reloads the page instead.
 
 ### Build Output
 
