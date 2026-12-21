@@ -262,18 +262,21 @@ describe("generatePath", () => {
 
   describe("dot segments", () => {
     it.each([
-      ["/users/:id/edit", { id: "." }],
       ["/users/:id/edit", { id: ".." }],
       ["/files/:name.", { name: "." }],
-    ])("throws when a param in %s produces a dot segment", (path, params) => {
-      // URLs resolve these (and their %2E forms) as relative segments
+    ])("throws when a param in %s produces a .. segment", (path, params) => {
+      // URLs resolve these (and their %2E forms) by removing the preceding segment
       expect(() => generatePath(path, params)).toThrow(
-        /cannot produce a "\.\.?" path segment/,
+        /cannot produce a "\.\." path segment/,
       );
     });
 
-    it("allows dots that don't form a dot segment", () => {
+    it("allows dots that don't form a .. segment", () => {
       expect(generatePath("/users/:id", { id: "..." })).toBe("/users/...");
+      // a single dot only drops its own segment, like an empty value
+      expect(generatePath("/users/:id/edit", { id: "." })).toBe(
+        "/users/./edit",
+      );
       expect(generatePath("/files/:name.txt", { name: "." })).toBe(
         "/files/..txt",
       );

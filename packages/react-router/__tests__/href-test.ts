@@ -126,18 +126,19 @@ describe("href", () => {
   });
 
   it.each([
-    ["/users/:id/edit", { id: "." }],
     ["/users/:id/edit", { id: ".." }],
     ["/files/:name.", { name: "." }],
-  ])("throws when a param in %s produces a dot segment", (path, params) => {
-    // URLs resolve these (and their %2E forms) as relative segments
+  ])("throws when a param in %s produces a .. segment", (path, params) => {
+    // URLs resolve these (and their %2E forms) by removing the preceding segment
     expect(() => href(path, params)).toThrow(
-      /cannot produce a "\.\.?" path segment/,
+      /cannot produce a "\.\." path segment/,
     );
   });
 
-  it("allows dots that don't form a dot segment", () => {
+  it("allows dots that don't form a .. segment", () => {
     expect(href("/users/:id", { id: "..." })).toBe("/users/...");
+    // a single dot only drops its own segment, like an empty value
+    expect(href("/users/:id/edit", { id: "." })).toBe("/users/./edit");
     expect(href("/files/:name.txt", { name: "." })).toBe("/files/..txt");
     expect(href("/files/:name", { name: "%2E%2E" })).toBe("/files/%252E%252E");
   });

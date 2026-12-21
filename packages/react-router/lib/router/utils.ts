@@ -1595,17 +1595,17 @@ export function encodePathParam(value: string): string {
 }
 
 /**
- * Throws if a named param produces a `.` or `..` path segment. URL parsers
- * resolve those as relative segments (as well as their percent-encoded `%2E`
- * forms), so no encoding can preserve them as a literal param value.
+ * Throws if a named param produces a `..` path segment. URL parsers resolve it
+ * (and its percent-encoded `%2E` forms) by removing the preceding segment, so no
+ * encoding can preserve it as a literal param value.
  *
  * @param key The param name.
  * @param segment The encoded param value plus any static suffix from the pattern.
  */
 export function validateParamSegment(key: string, segment: string): void {
   invariant(
-    segment !== "." && segment !== "..",
-    `Param ":${key}" cannot produce a "${segment}" path segment`,
+    segment !== "..",
+    `Param ":${key}" cannot produce a ".." path segment`,
   );
 }
 
@@ -1647,12 +1647,12 @@ export function encodeSplatParam(value: string): string {
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are pathnames and are
  * encoded per segment the same way, preserving `/` separators, so pass decoded
- * values (such as those from `useParams()`). URLs resolve `.` and `..` segments
- * (even when percent-encoded), so this throws if a named param value would
- * produce one, or if `..` segments in a splat value would climb above the
- * splat. Leading URL separators and schemes are handled as best-effort
- * hardening, so applications should still validate any user-supplied inputs
- * (especially splat values).
+ * values (such as those from `useParams()`). URLs resolve `..` segments (even
+ * when percent-encoded), so this throws if a named param value would produce
+ * one, or if `..` segments in a splat value would climb above the splat.
+ * Leading URL separators and schemes are handled as best-effort hardening, so
+ * applications should still validate any user-supplied inputs (especially
+ * splat values).
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
