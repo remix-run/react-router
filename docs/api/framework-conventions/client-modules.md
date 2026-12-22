@@ -6,6 +6,9 @@ title: .client modules
 
 [MODES: framework]
 
+<docs-info>RSC Framework Mode doesn't support this convention. Use `"server-only"` and `"client-only"` imports instead. See [`.server` and `.client` Modules](../../start/rsc/route-module#server-and-client-modules).</docs-info>
+
+
 ## Summary
 
 You may have a file or dependency that uses module side effects in the browser. You can use `*.client.ts` on file names or nest files within `.client` directories to force them out of server bundles.

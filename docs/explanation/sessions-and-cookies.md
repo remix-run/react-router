@@ -4,7 +4,7 @@ title: Sessions and Cookies
 
 # Sessions and Cookies
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 ## Sessions
 

@@ -1,4 +1,4 @@
 ---
 title: Declarative Mode
-order: 4
+order: 5
 ---

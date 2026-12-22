@@ -4,7 +4,7 @@ title: Resource Routes
 
 # Resource Routes
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 When server rendering, routes can serve "resources" instead of rendering components, like images, PDFs, JSON payloads, webhooks, etc.
 

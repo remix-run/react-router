@@ -87,7 +87,7 @@ type WindowWithRouterGlobals = Window &
  *   encodeReply,
  *   setServerCallback,
  * } from "@vitejs/plugin-rsc/browser";
- * import { unstable_createCallServer as createCallServer } from "react-router";
+ * import { unstable_createCallServer as createCallServer } from "react-router/dom";
  *
  * setServerCallback(
  *   createCallServer({
@@ -100,7 +100,7 @@ type WindowWithRouterGlobals = Window &
  * @name unstable_createCallServer
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param opts Options
  * @param opts.createFromReadableStream Your `react-server-dom-xyz/client`'s
  * `createFromReadableStream`. Used to decode payloads from the server.
@@ -761,16 +761,20 @@ export interface RSCHydratedRouterProps {
  * Hydrates a server rendered {@link unstable_RSCPayload} in the browser.
  *
  * @example
+ * import { createFromReadableStream } from "@vitejs/plugin-rsc/browser";
  * import { startTransition, StrictMode } from "react";
  * import { hydrateRoot } from "react-dom/client";
  * import {
  *   unstable_getRSCStream as getRSCStream,
  *   unstable_RSCHydratedRouter as RSCHydratedRouter,
- * } from "react-router";
- * import type { unstable_RSCPayload as RSCPayload } from "react-router";
+ *   type unstable_RSCPayload as RSCPayload,
+ * } from "react-router/dom";
  *
- * createFromReadableStream(getRSCStream()).then((payload) =>
+ * createFromReadableStream<RSCPayload>(getRSCStream()).then((payload) =>
  *   startTransition(async () => {
+ *     const formState =
+ *       payload.type === "render" ? await payload.formState : undefined;
+ *
  *     hydrateRoot(
  *       document,
  *       <StrictMode>
@@ -779,7 +783,7 @@ export interface RSCHydratedRouterProps {
  *           payload={payload}
  *         />
  *       </StrictMode>,
- *       { formState: await getFormState(payload) },
+ *       { formState },
  *     );
  *   }),
  * );
@@ -787,7 +791,7 @@ export interface RSCHydratedRouterProps {
  * @name unstable_RSCHydratedRouter
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param props Props
  * @param {unstable_RSCHydratedRouterProps.createFromReadableStream} props.createFromReadableStream n/a
  * @param {unstable_RSCHydratedRouterProps.fetch} props.fetch n/a

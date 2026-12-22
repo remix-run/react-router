@@ -4,7 +4,7 @@ title: Form vs. fetcher
 
 # Form vs. fetcher
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 ## Overview
 

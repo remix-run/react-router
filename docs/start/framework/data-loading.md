@@ -5,7 +5,7 @@ order: 5
 
 # Data Loading
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Introduction
 
@@ -202,7 +202,7 @@ See also:
 
 [type-safety]: ../../explanation/type-safety
 [serializable-types]: https://react.dev/reference/rsc/use-client#serializable-types
-[rsc]: ../../how-to/react-server-components
+[rsc]: ../rsc/installation
 [actions]: ./actions
 [streaming]: ../../how-to/suspense
 [client-data]: ../../how-to/client-data

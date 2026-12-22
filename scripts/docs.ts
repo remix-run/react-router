@@ -72,7 +72,7 @@ type SimplifiedComment = {
   additionalExamples?: string;
 };
 
-const MODES = ["framework", "data", "declarative"] as const;
+const MODES = ["framework", "data", "declarative", "rsc"] as const;
 const CATEGORIES = [
   "Components",
   "Hooks",

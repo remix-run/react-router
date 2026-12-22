@@ -4,7 +4,7 @@ title: Security
 
 # Security
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 This is by no means a comprehensive guide, but React Router provides features to help address a few aspects under the _very large_ umbrella that is _Security_.
 
@@ -33,4 +33,4 @@ For RSC Framework and RSC Data Mode, generate the nonce in `entry.ssr.tsx` and p
 [scripts]: ../api/components/Scripts
 [scrollrestoration]: ../api/components/ScrollRestoration
 [serverrouter]: ../api/framework-routers/ServerRouter
-[rsc-csp]: ./react-server-components#content-security-policy-nonces
+[rsc-csp]: ../api/rsc/entry.ssr.tsx#content-security-policy-nonces

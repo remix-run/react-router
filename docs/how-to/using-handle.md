@@ -4,7 +4,7 @@ title: Using handle
 
 # Using `handle`
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 You can build dynamic UI elements like breadcrumbs based on your route hierarchy using the [`useMatches`][use-matches] hook and [`handle`][handle] route exports.
 

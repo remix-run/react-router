@@ -4,7 +4,7 @@ title: View Transitions
 
 # View Transitions
 
-[MODES: framework, data, declarative]
+[MODES: framework, data, declarative, rsc]
 
 Use React's [`<ViewTransition>`][react-view-transition] component to animate client-side navigations. This requires React and React DOM 19.3 or later.
 

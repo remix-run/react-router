@@ -4,7 +4,7 @@ title: Using Fetchers
 
 # Using Fetchers
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 Fetchers are useful for creating complex, dynamic user interfaces that require multiple, concurrent data interactions without causing a navigation.
 

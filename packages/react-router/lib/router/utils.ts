@@ -184,6 +184,7 @@ export interface RouterContext<T = unknown> {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param defaultValue An optional default value for the context. This value
  * will be returned if no value has been set for this context.
  * @returns A {@link RouterContext} object that can be used with
@@ -215,6 +216,7 @@ export function createContext<T>(defaultValue?: T): RouterContext<T> {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  */
 export class RouterContextProvider {
   #map = new Map<RouterContext, unknown>();
@@ -2301,6 +2303,7 @@ export class DataWithResponseInit<D> {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param data The data to be included in the response.
  * @param init The status code or a `ResponseInit` object to be included in the
  * response.
@@ -2351,6 +2354,7 @@ export type RedirectFunction = (
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param url The URL to redirect to.
  * @param init The status code or a `ResponseInit` object to be included in the
  * response.
@@ -2402,6 +2406,7 @@ export const redirect: RedirectFunction = (url, init = 302) => {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param url The URL to redirect to.
  * @param init The status code or a `ResponseInit` object to be included in the
  * response.
@@ -2437,6 +2442,7 @@ export const redirectDocument: RedirectFunction = (url, init) => {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param url The URL to redirect to.
  * @param init The status code or a `ResponseInit` object to be included in the
  * response.
@@ -2525,6 +2531,7 @@ export class ErrorResponseImpl implements ErrorResponse {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param error The error to check.
  * @returns `true` if the error is an {@link ErrorResponse}, `false` otherwise.
  */

@@ -42,6 +42,7 @@ function stringify(p: any) {
  * @public
  * @category Utils
  * @mode framework
+ * @mode rsc
  * @param path The route path to resolve
  * @param args The route params to use when resolving the path
  * @returns The resolved URL path

@@ -246,6 +246,7 @@ export interface LinksProps {
  * @public
  * @category Components
  * @mode framework
+ * @mode rsc
  * @param props Props
  * @param {LinksProps.nonce} props.nonce n/a
  * @param {LinksProps.crossOrigin} props.crossOrigin n/a
@@ -341,6 +342,7 @@ export function Links({ nonce, crossOrigin }: LinksProps): React.JSX.Element {
  * @public
  * @category Components
  * @mode framework
+ * @mode rsc
  * @param props Props
  * @param {PageLinkDescriptor.page} props.page n/a
  * @param props.linkProps Additional props to spread onto the [`<link>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/link)
@@ -607,6 +609,7 @@ function PrefetchPageLinksImpl({
  * @public
  * @category Components
  * @mode framework
+ * @mode rsc
  * @returns A collection of React elements for [`<meta>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/meta)
  * tags
  */

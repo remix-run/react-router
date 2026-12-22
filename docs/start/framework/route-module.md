@@ -5,7 +5,9 @@ order: 3
 
 # Route Module
 
-[MODES: framework]
+[MODES: framework, rsc]
+
+<docs-info>In RSC Framework Mode, route modules can also export server components, such as `ServerComponent` and `ServerErrorBoundary`. See [RSC Route Module](../rsc/route-module).</docs-info>
 
 ## Introduction
 
