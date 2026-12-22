@@ -450,6 +450,8 @@ function createRouterFromPayload({
         hasAction: boolean;
         hasComponent: boolean;
         hasLoader: boolean;
+        hasClientAction: boolean;
+        hasClientLoader: boolean;
         hasClientMiddleware: boolean;
       }
     >,
@@ -473,12 +475,18 @@ function createRouterFromPayload({
             hasAction,
             hasComponent,
             hasLoader,
+            hasClientAction,
+            hasClientLoader,
             hasClientMiddleware,
           } = routeUpdate;
           const newRoute = createRouteFromServerManifest({
-            clientAction: routeModule.clientAction,
-            clientLoader: routeModule.clientLoader,
-            // A component chunk doesn't include separately chunked middleware.
+            // A route chunk doesn't include separately chunked handlers.
+            clientAction: hasClientAction
+              ? (routeModule.clientAction ?? route.clientAction)
+              : undefined,
+            clientLoader: hasClientLoader
+              ? (routeModule.clientLoader ?? route.clientLoader)
+              : undefined,
             clientMiddleware: hasClientMiddleware
               ? (routeModule.clientMiddleware ?? route.middleware)
               : undefined,
@@ -529,6 +537,9 @@ const renderedRoutesContext = createContext<RSCRouteManifest[]>();
 
 type DataRouteObjectWithManifestInfo = DataRouteObject & {
   children?: DataRouteObjectWithManifestInfo[];
+  // Kept so HMR can rebuild a route from a chunk that doesn't include them
+  clientAction?: RSCRouteManifest["clientAction"];
+  clientLoader?: RSCRouteManifest["clientLoader"];
   hasLoader: boolean;
   hasClientLoader: boolean;
   hasComponent: boolean;
@@ -1073,6 +1084,8 @@ function createRouteFromServerManifest(
     hasComponent: match.hasComponent,
     hasAction: match.hasAction,
     hasClientAction: match.clientAction != null,
+    clientAction: match.clientAction,
+    clientLoader: match.clientLoader,
   };
 
   if (typeof dataRoute.loader === "function") {
