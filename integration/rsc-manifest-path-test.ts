@@ -74,9 +74,11 @@ for (let [server, manifestPath] of [
       }
     });
 
-    // Eager discovery of rendered links
+    // Eager discovery of rendered links. StrictMode can repeat a request in dev.
     await page.goto(`${origin}/base/`);
-    await expect.poll(() => manifestRequests).toEqual(["/base,/base/other"]);
+    await expect
+      .poll(() => [...new Set(manifestRequests)])
+      .toEqual(["/base,/base/other"]);
     await page.getByRole("link", { name: "Other" }).click();
     await expect(page.getByRole("heading", { name: "Other" })).toBeVisible();
     await page.getByRole("link", { name: "Home" }).click();
