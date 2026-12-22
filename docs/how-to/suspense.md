@@ -108,7 +108,7 @@ By default, loaders and actions reject any outstanding promises after 4950ms. Yo
 export const streamTimeout = 10_000;
 ```
 
-In RSC modes, pass a `streamTimeout` option to [`unstable_matchRSCServerRequest`](../api/rsc/matchRSCServerRequest) instead. It has the same 4950ms default. In RSC Framework Mode, run `react-router reveal entry.rsc` to set it. The timer starts after loaders finish, when the RSC payload starts rendering, so it also covers data fetched in async server components. On timeout, an `<Await>` in a client component renders its `errorElement`. A pending server component, including an `<Await>` rendered in one, throws to the nearest error boundary instead. A custom `generateResponse` must pass its `options` through to `renderToReadableStream` for the timeout to apply.
+In RSC modes, pass a `streamTimeout` option to [`unstable_matchRSCServerRequest`](../api/rsc/matchRSCServerRequest) instead. It defaults to 5000ms. In RSC Framework Mode, run `react-router reveal entry.rsc` to set it. The timer starts after loaders finish, when the RSC payload starts rendering, so it also covers data fetched in async server components. On timeout, an `<Await>` in a client component renders its `errorElement`. A pending server component, including an `<Await>` rendered in one, throws to the nearest error boundary instead. A custom `generateResponse` must pass its `options` through to `renderToReadableStream` for the timeout to apply.
 
 ## Handling early rejections (Node)
 

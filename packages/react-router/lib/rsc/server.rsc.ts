@@ -102,8 +102,9 @@ const RESERVED_RESPONSE_HEADERS = new Set([
   "transfer-encoding",
 ]);
 
-// Matches the default `streamTimeout` in Framework Mode
-const DEFAULT_STREAM_TIMEOUT = 4950;
+// Framework Mode falls back to 4950ms so it fires before the 5000ms render abort
+// in older `entry.server` files. RSC entries have no render abort to stay ahead of.
+const DEFAULT_STREAM_TIMEOUT = 5000;
 
 type HeaderOperation =
   | { type: "set" | "append"; name: string; value: string }
@@ -669,7 +670,7 @@ export type RouteDiscovery =
  * rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
  * renders its `errorElement`, while a pending Server Component, including an
  * `<Await>` rendered in one, throws to the nearest error boundary. The timeout
- * is not reported to `onError`. Defaults to `4950`.
+ * is not reported to `onError`. Defaults to `5000`.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.

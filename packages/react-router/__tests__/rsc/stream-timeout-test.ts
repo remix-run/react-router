@@ -59,9 +59,9 @@ describe("matchRSCServerRequest streamTimeout", () => {
     jest.useRealTimers();
   });
 
-  test("aborts the render signal after 4950ms by default", async () => {
+  test("aborts the render signal after 5000ms by default", async () => {
     let { onError, options } = await handle();
-    jest.advanceTimersByTime(4949);
+    jest.advanceTimersByTime(4999);
     expect(options.signal.aborted).toBe(false);
     jest.advanceTimersByTime(1);
     expect(options.signal.aborted).toBe(true);
