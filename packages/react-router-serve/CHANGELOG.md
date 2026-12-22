@@ -1,5 +1,14 @@
 # `@react-router/serve`
 
+## v8.5.6
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`react-router@8.5.6`](https://github.com/remix-run/react-router/releases/tag/react-router@8.5.6)
+  - [`@react-router/express@8.5.6`](https://github.com/remix-run/react-router/releases/tag/@react-router/express@8.5.6)
+  - [`@react-router/node@8.5.6`](https://github.com/remix-run/react-router/releases/tag/@react-router/node@8.5.6)
+
 ## v8.5.5
 
 ### Patch Changes
