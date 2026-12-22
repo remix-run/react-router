@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test, expect } from "@playwright/test";
 
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
@@ -388,6 +390,78 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
       expect(output).toContain('"use server" directive is not allowed');
       expect(output).toContain("node_modules/fake-server-fn-pkg/index.js");
     });
+  });
+
+  // External dependencies aren't transformed, so the build doesn't check them,
+  // but that also means their functions never become Server Functions
+  test("does not expose 'use server' functions from external dependencies", async () => {
+    let fixture = await createFixture({
+      templateName: "rsc-vite-framework",
+      files: {
+        "react-router.config.ts": reactRouterConfig({
+          unstable_serverFunctions: false,
+        }),
+        "node_modules/external-server-fn-pkg/package.json": JSON.stringify({
+          name: "external-server-fn-pkg",
+          version: "1.0.0",
+          type: "module",
+          main: "./index.js",
+        }),
+        "node_modules/external-server-fn-pkg/index.js": js`
+          "use server";
+          let calls = 0;
+          export async function depAction() {
+            return ++calls;
+          }
+          export async function getCalls() {
+            return calls;
+          }
+        `,
+        "app/routes/external.tsx": js`
+          import { depAction, getCalls } from "external-server-fn-pkg";
+
+          export async function loader() {
+            return Response.json({
+              calls: await getCalls(),
+              registered: "$$typeof" in depAction || "$$id" in depAction,
+            });
+          }
+
+          export async function action() {
+            return Response.json({ handledBy: "route action" });
+          }
+        `,
+      },
+    });
+
+    // Make sure the dependency is external, so this covers the unchecked case
+    let serverFiles = globSync("build/server/**/*.js", {
+      cwd: fixture.projectDir,
+    }).map((file) =>
+      readFileSync(path.join(fixture.projectDir, file), "utf-8"),
+    );
+    expect(
+      serverFiles.some((code) =>
+        /from\s*["']external-server-fn-pkg["']/.test(code),
+      ),
+    ).toBe(true);
+
+    let id = "node_modules/external-server-fn-pkg/index.js#depAction";
+    let enhanced = await fixture.requestDocument("/external.rsc", {
+      method: "POST",
+      headers: { "rsc-action-id": id },
+      body: "[]",
+    });
+    expect(enhanced.status).toBe(400);
+
+    let form = await fixture.requestDocument("/external", {
+      method: "POST",
+      body: new URLSearchParams({ [`$ACTION_ID_${id}`]: "" }),
+    });
+    expect(await form.json()).toEqual({ handledBy: "route action" });
+
+    let response = await fixture.requestDocument("/external");
+    expect(await response.json()).toEqual({ calls: 0, registered: false });
   });
 
   test("rejects unstable_serverFunctions when not using the RSC plugin", async () => {
