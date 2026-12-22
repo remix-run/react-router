@@ -14,14 +14,17 @@ import {
   unstable_RSCHydratedRouter as RSCHydratedRouter,
   type unstable_RSCPayload as RSCPayload,
 } from "react-router/dom";
+import serverFunctions from "virtual:react-router/unstable_rsc/server-functions";
 
-setServerCallback(
-  createCallServer({
-    createFromReadableStream,
-    createTemporaryReferenceSet,
-    encodeReply,
-  }),
-);
+if (serverFunctions) {
+  setServerCallback(
+    createCallServer({
+      createFromReadableStream,
+      createTemporaryReferenceSet,
+      encodeReply,
+    }),
+  );
+}
 
 createFromReadableStream<RSCPayload>(getRSCStream()).then((payload) => {
   startTransition(async () => {

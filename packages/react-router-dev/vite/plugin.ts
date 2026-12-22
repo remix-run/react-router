@@ -1307,6 +1307,11 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           rootDirectory,
           mode,
           watch: viteCommand === "serve",
+          validateConfig: (userConfig) => {
+            if (userConfig.unstable_serverFunctions !== undefined) {
+              return "The `unstable_serverFunctions` config is only supported in RSC Framework Mode.";
+            }
+          },
         });
 
         await updatePluginContext();
