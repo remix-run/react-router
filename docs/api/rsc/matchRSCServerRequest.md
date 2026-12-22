@@ -179,7 +179,11 @@ An instance of [`RouterContextProvider`](../utils/RouterContextProvider) that sh
 
 ### opts.routeDiscovery
 
-The route discovery configuration, used to determine how the router should discover new routes during navigations.
+The route discovery configuration, used to determine how the router should discover new routes during navigations. Defaults to
+`{ mode: "lazy" }`, which requests route manifests from URLs ending in
+`.manifest`. Set `manifestPath` to a root-relative pathname (i.e.,
+`"/__manifest"`) to request them from that path, prefixed with the `basename`,
+instead. URLs ending in `.manifest` then match your routes like any other URL.
 
 ### opts.routes
 
