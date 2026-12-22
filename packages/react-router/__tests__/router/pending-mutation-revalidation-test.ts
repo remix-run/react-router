@@ -245,4 +245,48 @@ describe("pending mutation revalidation", () => {
       expect(t.router._internalFetchControllers.size).toBe(0);
     },
   );
+
+  it("reloads reused routes after a navigation action when a fetcher reload lands during it", async () => {
+    let t = setup({
+      routes: [
+        {
+          id: "root",
+          path: "/",
+          loader: true,
+          children: [{ id: "a", path: "a", loader: true, action: true }],
+        },
+      ],
+      hydrationData: { loaderData: { root: "ROOT 0" } },
+    });
+
+    // A fetcher mutation succeeds and starts reloading root
+    let A = await t.fetch("/a", "mutation", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    await A.actions.a.resolve("ACTION A");
+    expect(A.loaders.root.stub).toHaveBeenCalledTimes(1);
+
+    // A form submission to a different URL starts while that reload is pending
+    let B = await t.navigate("/a", {
+      formMethod: "post",
+      formData: createFormData({}),
+    });
+    expect(t.router.state.navigation.state).toBe("submitting");
+
+    // The fetcher's reload lands while B's action is still running
+    await A.loaders.root.resolve("ROOT 1");
+    expect(t.router.state.navigation.state).toBe("submitting");
+
+    // B's action succeeds, so the root loader must run again
+    await B.actions.a.resolve("ACTION B");
+    expect(B.loaders.root.stub).toHaveBeenCalledTimes(1);
+    await B.loaders.root.resolve("ROOT 2");
+    await B.loaders.a.resolve("A");
+    expect(t.router.state).toMatchObject({
+      navigation: { state: "idle" },
+      location: { pathname: "/a" },
+      loaderData: { root: "ROOT 2", a: "A" },
+    });
+  });
 });
