@@ -16,6 +16,7 @@ import routes from "virtual:react-router/unstable_rsc/routes";
 import routeDiscovery from "virtual:react-router/unstable_rsc/route-discovery";
 import basename from "virtual:react-router/unstable_rsc/basename";
 import allowedActionOrigins from "virtual:react-router/unstable_rsc/allowed-action-origins";
+import serverFunctions from "virtual:react-router/unstable_rsc/server-functions";
 import clientVersion from "virtual:react-router/unstable_rsc/client-version";
 import unstable_reactRouterServeConfig from "virtual:react-router/unstable_rsc/react-router-serve-config";
 
@@ -31,10 +32,16 @@ export function fetchServer(
     basename,
     // Provide the React Server touchpoints.
     createTemporaryReferenceSet,
-    decodeAction,
-    decodeFormState,
-    decodeReply,
-    loadServerAction,
+    ...(serverFunctions
+      ? {
+          decodeAction,
+          decodeFormState,
+          decodeReply,
+          loadServerAction,
+        }
+      : {
+          serverFunctions: false,
+        }),
     // Detect stale clients after a new deployment.
     clientVersion,
     // The incoming request.

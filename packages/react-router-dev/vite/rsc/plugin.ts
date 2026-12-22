@@ -31,6 +31,7 @@ import {
   createClientRouteModuleForOptimizeDepsScan,
   virtualRouteModulesPlugin,
 } from "./virtual-route-modules";
+import { disableServerFunctionsPlugin } from "./disable-server-functions";
 import { loadDotenv } from "../load-dotenv";
 import { validatePluginOrder } from "../plugins/validate-plugin-order";
 import { warnOnClientSourceMaps } from "../plugins/warn-on-client-source-maps";
@@ -625,6 +626,24 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
       },
     },
     {
+      name: "react-router/rsc/virtual-server-functions",
+      resolveId(id) {
+        if (id === virtual.serverFunctions.id) {
+          return virtual.serverFunctions.resolvedId;
+        }
+      },
+      load(id) {
+        if (id === virtual.serverFunctions.resolvedId) {
+          return `export default ${JSON.stringify(config.unstable_serverFunctions)};`;
+        }
+      },
+    },
+    disableServerFunctionsPlugin({
+      isDisabled: () => config?.unstable_serverFunctions === false,
+      getRootDirectory: () => resolvedViteConfig?.root ?? process.cwd(),
+      getViteConfig: () => resolvedViteConfig,
+    }),
+    {
       name: "react-router/rsc/virtual-route-discovery",
       resolveId(id) {
         if (id === virtual.routeDiscovery.id) {
@@ -904,6 +923,7 @@ const virtual = {
   injectHmrRuntime: create("unstable_rsc/inject-hmr-runtime"),
   basename: create("unstable_rsc/basename"),
   allowedActionOrigins: create("unstable_rsc/allowed-action-origins"),
+  serverFunctions: create("unstable_rsc/server-functions"),
   reactRouterServeConfig: create("unstable_rsc/react-router-serve-config"),
 };
 

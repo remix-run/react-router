@@ -655,6 +655,9 @@ export type RouteDiscovery =
  * [`loader`](../../start/data/route-object#loader)s and [middleware](../../how-to/middleware).
  * @param opts.routeDiscovery The route discovery configuration, used to determine how the router should discover new routes during navigations.
  * @param opts.routes Your {@link unstable_RSCRouteConfigEntry | route definitions}.
+ * @param opts.serverFunctions Whether to enable React Server Functions (`"use server"`).
+ * Defaults to `true`. Set to `false` to refuse Server Function requests without
+ * decoding or loading server actions.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.
@@ -673,6 +676,7 @@ export async function matchRSCServerRequest({
   onError,
   request,
   routes,
+  serverFunctions = true,
   generateResponse: encodeResponse,
 }: {
   allowedActionOrigins?: string[];
@@ -688,6 +692,7 @@ export async function matchRSCServerRequest({
   request: Request;
   routes: RSCRouteConfigEntry[];
   routeDiscovery?: RouteDiscovery;
+  serverFunctions?: boolean;
   generateResponse: (
     match: RSCMatch,
     {
@@ -823,6 +828,7 @@ export async function matchRSCServerRequest({
     allowedActionOrigins,
     routeDiscovery,
     clientVersion,
+    serverFunctions,
   );
   // Middleware can return its own response without React Router creating one
   ctx.headers.locked = true;
@@ -1200,8 +1206,14 @@ async function generateRenderResponse(
   allowedActionOrigins: string[] | undefined,
   routeDiscovery: RouteDiscovery | undefined,
   clientVersion: string | undefined,
+  serverFunctions: boolean,
 ): Promise<Response> {
   if (isMutationMethod(request.method)) {
+    if (!serverFunctions && request.headers.has("rsc-action-id")) {
+      // Refuse JS-initiated Server Function requests before middleware or
+      // decoding, and pass the rejection through SSR without rendering app code.
+      return tagResourceResponse(new Response("Bad Request", { status: 400 }));
+    }
     try {
       throwIfPotentialCSRFAttack(request, allowedActionOrigins);
     } catch (error) {
@@ -1275,7 +1287,12 @@ async function generateRenderResponse(
         // Error renders don't reach the route handlers, so there's no
         // submission to process. Middleware that doesn't await `next()` can
         // reach the handlers twice, so process the submission at most once.
-        if (isSubmission && !isErrorRender && !handledSubmission) {
+        if (
+          serverFunctions &&
+          isSubmission &&
+          !isErrorRender &&
+          !handledSubmission
+        ) {
           handledSubmission = true;
           ctx.runningAction = true;
           let result = await processServerAction(

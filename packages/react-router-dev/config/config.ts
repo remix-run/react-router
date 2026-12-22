@@ -241,6 +241,20 @@ export type ReactRouterConfig = {
   unstable_apiServerOrigin?: string;
 
   /**
+   * Enable React Server Functions (`"use server"`) in RSC Framework Mode.
+   * Defaults to `true`.
+   *
+   * Set to `false` to opt out of Server Functions completely: `"use server"`
+   * directives fail the build, the server reference manifest is left empty,
+   * and Server Function requests are refused at runtime. Route `action`s,
+   * `loader`s, Server Components, and client-only `<form action={fn}>` /
+   * `useActionState` continue to work normally.
+   *
+   * Only supported in RSC Framework Mode.
+   */
+  unstable_serverFunctions?: boolean;
+
+  /**
    * Enable subresource integrity hashes on asset script tags. Defaults to
    * `false`.
    */
@@ -374,6 +388,10 @@ export type ResolvedReactRouterConfig = Readonly<{
    * The origin to use for server requests in API-only mode.
    */
   unstable_apiServerOrigin?: string;
+  /**
+   * Whether React Server Functions (`"use server"`) are enabled in RSC Framework Mode.
+   */
+  unstable_serverFunctions: boolean;
   /**
    * Whether to generate subresource integrity hashes for asset script tags.
    */
@@ -810,6 +828,14 @@ async function resolveConfig({
   let allowedActionOrigins = userAndPresetConfigs.allowedActionOrigins ?? false;
   let splitRouteModules = userAndPresetConfigs.splitRouteModules ?? true;
   let subResourceIntegrity = userAndPresetConfigs.subResourceIntegrity ?? false;
+  if (
+    userAndPresetConfigs.unstable_serverFunctions !== undefined &&
+    typeof userAndPresetConfigs.unstable_serverFunctions !== "boolean"
+  ) {
+    return err("The `unstable_serverFunctions` config must be a boolean.");
+  }
+  let unstable_serverFunctions =
+    userAndPresetConfigs.unstable_serverFunctions ?? true;
 
   let reactRouterConfig: ResolvedReactRouterConfig = deepFreeze({
     appDirectory,
@@ -825,6 +851,7 @@ async function resolveConfig({
     serverModuleFormat,
     ssr,
     unstable_apiServerOrigin,
+    unstable_serverFunctions,
     splitRouteModules,
     subResourceIntegrity,
     allowedActionOrigins,

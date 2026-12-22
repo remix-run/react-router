@@ -15,6 +15,11 @@ declare module "virtual:react-router/unstable_rsc/allowed-action-origins" {
   export default allowedActionOrigins;
 }
 
+declare module "virtual:react-router/unstable_rsc/server-functions" {
+  const serverFunctions: boolean;
+  export default serverFunctions;
+}
+
 declare module "virtual:react-router/unstable_rsc/ssr" {
   const ssr: boolean;
   export default ssr;

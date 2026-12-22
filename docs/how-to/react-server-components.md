@@ -381,6 +381,27 @@ When copying default entries, make sure to maintain the required exports:
 
 </docs-info>
 
+### Disabling Server Functions
+
+If you want to use Server Components for server rendering while handling mutations exclusively through React Router route `action`s, set `unstable_serverFunctions: false` in `react-router.config.ts`:
+
+```ts filename=react-router.config.ts
+import type { Config } from "@react-router/dev/config";
+
+export default {
+  unstable_serverFunctions: false,
+} satisfies Config;
+```
+
+With `unstable_serverFunctions: false`:
+
+- Any `"use server"` directive (module-level or inline) in app code or a dependency bundled by Vite fails the build, or errors in dev when the module is loaded. Dependencies that Vite leaves external aren't checked, but their functions are never registered as Server Functions.
+- The server reference manifest is left empty and the browser entry does not install `createCallServer`.
+- Mutation requests with an `rsc-action-id` header are rejected with `400 Bad Request` before middleware runs or the request body is decoded, and form submissions are handled as ordinary React Router route `action` requests without Flight action decoding.
+- Route `action`s (`<Form>`, `useSubmit`, `useFetcher`), `loader`s, Server Components, streaming, and client-only `<form action={fn}>` / `useActionState` continue to work normally.
+
+If you copied the default entry files via `react-router reveal`, pass `serverFunctions: false` to `matchRSCServerRequest` (or omit `decodeAction`, `decodeFormState`, `decodeReply`, and `loadServerAction` and pass `serverFunctions: false`) in `app/entry.rsc.tsx` and skip `setServerCallback` in `app/entry.client.tsx`. In RSC Data Mode, pass `serverFunctions: false` to `matchRSCServerRequest` to disable Server Function request handling at runtime.
+
 ### Unsupported Config Options
 
 The following options from `react-router.config.ts` are not currently supported in RSC Framework Mode:
