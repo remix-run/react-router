@@ -151,7 +151,19 @@ describe("matchRSCServerRequest streamTimeout", () => {
           return response;
         },
       }),
-    ).rejects.toThrow("generateResponse returned a locked response body");
+    ).rejects.toThrow("generateResponse returned a used response body");
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test("throws when the response body was already read", async () => {
+    let response = new Response("Encoded Flight");
+    // `text()` leaves the body locked, so read it and release the lock instead
+    let reader = response.body!.getReader();
+    await reader.read();
+    reader.releaseLock();
+    await expect(handle({ generateResponse: () => response })).rejects.toThrow(
+      "generateResponse returned a used response body",
+    );
     expect(jest.getTimerCount()).toBe(0);
   });
 
