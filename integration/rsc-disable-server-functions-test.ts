@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
+import getPort from "get-port";
 import { test, expect } from "@playwright/test";
 
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
@@ -9,7 +10,13 @@ import {
   js,
 } from "./helpers/create-fixture.js";
 import type { AppFixture, Fixture } from "./helpers/create-fixture.js";
-import { build, createProject, reactRouterConfig } from "./helpers/vite.js";
+import {
+  build,
+  createProject,
+  dev,
+  reactRouterConfig,
+  viteConfig,
+} from "./helpers/vite.js";
 
 test.describe("RSC Framework unstable_serverFunctions", () => {
   test.describe("unstable_serverFunctions: false (runtime behavior)", () => {
@@ -392,6 +399,85 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
     });
   });
 
+  test("fails the build on a module-level 'use server' directive in a route module", async () => {
+    let cwd = await createProject(
+      {
+        "react-router.config.ts": reactRouterConfig({
+          unstable_serverFunctions: false,
+        }),
+        "app/routes/_index.tsx": js`
+          "use server";
+          export async function loader() {
+            return null;
+          }
+          export async function ServerComponent() {
+            return <h1>Index</h1>;
+          }
+        `,
+      },
+      "rsc-vite-framework",
+    );
+
+    let result = build({ cwd });
+    expect(result.status).not.toBe(0);
+    expect(`${result.stdout}\n${result.stderr}`).toContain(
+      '"use server" directive is not allowed in app/routes/_index.tsx',
+    );
+  });
+
+  test("errors in dev when a 'use server' module is loaded", async () => {
+    let port = await getPort();
+    let cwd = await createProject(
+      {
+        "vite.config.ts": await viteConfig.basic({
+          port,
+          templateName: "rsc-vite-framework",
+        }),
+        "react-router.config.ts": reactRouterConfig({
+          unstable_serverFunctions: false,
+        }),
+        "app/actions.ts": js`
+          "use server";
+          export async function doSomething() {}
+        `,
+        "app/routes/ok.tsx": js`
+          export function ServerComponent() {
+            return <h1>Dev works</h1>;
+          }
+          export async function action() {
+            return null;
+          }
+        `,
+        "app/routes/bad.tsx": js`
+          import { doSomething } from "../actions";
+          export function ServerComponent() {
+            return <form action={doSomething} />;
+          }
+        `,
+      },
+      "rsc-vite-framework",
+    );
+    let stop = await dev({ cwd, port });
+    try {
+      let ok = await fetch(`http://localhost:${port}/ok`);
+      expect(ok.status).toBe(200);
+      expect(await ok.text()).toContain("Dev works");
+
+      let call = await fetch(`http://localhost:${port}/ok`, {
+        method: "POST",
+        headers: { "rsc-action-id": "/app/actions.ts#doSomething" },
+        body: "[]",
+      });
+      expect(call.status).toBe(400);
+
+      let bad = await fetch(`http://localhost:${port}/bad`);
+      expect(bad.status).toBe(500);
+      expect(await bad.text()).toContain("app/actions.ts");
+    } finally {
+      stop();
+    }
+  });
+
   // External dependencies aren't transformed, so the build doesn't check them,
   // but that also means their functions never become Server Functions
   test("does not expose 'use server' functions from external dependencies", async () => {
@@ -447,7 +533,7 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
     ).toBe(true);
 
     let id = "node_modules/external-server-fn-pkg/index.js#depAction";
-    let enhanced = await fixture.requestDocument("/external.rsc", {
+    let enhanced = await fixture.requestDocument("/external", {
       method: "POST",
       headers: { "rsc-action-id": id },
       body: "[]",

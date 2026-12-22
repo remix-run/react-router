@@ -1,94 +1,7 @@
-import {
-  disableServerFunctionsPlugin,
-  findUseServerDirective,
-} from "../vite/rsc/disable-server-functions";
+import { disableServerFunctionsPlugin } from "../vite/rsc/disable-server-functions";
+import { preloadVite } from "../vite/vite";
 
-describe("findUseServerDirective", () => {
-  test("detects module-level 'use server' directives", () => {
-    expect(
-      findUseServerDirective(
-        `"use server";\nexport async function act() {}`,
-        "/app/actions.ts",
-      ),
-    ).toEqual({ line: 1, column: 0 });
-
-    expect(
-      findUseServerDirective(
-        `"use strict";\n'use server';\nexport async function act() {}`,
-        "/app/actions.js",
-      ),
-    ).toEqual({ line: 2, column: 0 });
-
-    expect(
-      findUseServerDirective(
-        `// leading comment\n"use client";\n"use server";\nexport default function A() { return <div />; }`,
-        "/app/route.tsx",
-      ),
-    ).toEqual({ line: 3, column: 0 });
-  });
-
-  test("detects inline 'use server' directives in functions", () => {
-    expect(
-      findUseServerDirective(
-        `export function Page() {\n  async function save(data: FormData) {\n    "use server";\n  }\n  return <form action={save} />;\n}`,
-        "/app/routes/home.tsx",
-      ),
-    ).toEqual({ line: 3, column: 4 });
-
-    expect(
-      findUseServerDirective(
-        `export const fn = async (x: string) => {\n  'use server';\n  return x;\n};`,
-        "/app/utils.ts",
-      ),
-    ).toEqual({ line: 2, column: 2 });
-
-    expect(
-      findUseServerDirective(
-        `export const obj = {\n  async run() {\n    "use server";\n  }\n};`,
-        "/app/obj.ts",
-      ),
-    ).toEqual({ line: 3, column: 4 });
-
-    expect(
-      findUseServerDirective(
-        `export class Service {\n  static async run() {\n    "use server";\n  }\n}`,
-        "/app/service.ts",
-      ),
-    ).toEqual({ line: 3, column: 4 });
-  });
-
-  test("ignores non-directive occurrences of 'use server'", () => {
-    expect(
-      findUseServerDirective(
-        `// "use server"\n/* 'use server' */\nexport const label = "use server";\nconsole.log('use server');`,
-        "/app/constants.ts",
-      ),
-    ).toBeNull();
-
-    // After a non-directive statement, a bare string is not a directive prologue
-    expect(
-      findUseServerDirective(
-        `const x = 1;\n"use server";\nexport { x };`,
-        "/app/not-prologue.ts",
-      ),
-    ).toBeNull();
-
-    // Non-function BlockStatement should not match
-    expect(
-      findUseServerDirective(
-        `export function test() {\n  if (true) {\n    "use server";\n  }\n}`,
-        "/app/block.ts",
-      ),
-    ).toBeNull();
-
-    expect(
-      findUseServerDirective(
-        `"use client";\nexport function Counter() { return <button />; }`,
-        "/app/counter.tsx",
-      ),
-    ).toBeNull();
-  });
-});
+beforeAll(() => preloadVite());
 
 describe("disableServerFunctionsPlugin", () => {
   function createPlugin(disabled: boolean, serverRefKeys: string[] = []) {
@@ -150,28 +63,53 @@ describe("disableServerFunctionsPlugin", () => {
     ).toBeUndefined();
   });
 
-  test("errors in transform for app and node_modules files containing 'use server'", () => {
-    let plugin = createPlugin(true);
-    let transform = plugin.transform as Function;
-    let error = jest.fn((msg: string) => {
-      throw new Error(msg);
+  describe("transform", () => {
+    function transform(code: string, id = "/project/app/actions.ts") {
+      return (createPlugin(true).transform as Function).call(
+        {
+          error(message: string) {
+            throw new Error(message);
+          },
+        },
+        code,
+        id,
+      );
+    }
+
+    test.each([
+      ["module", `"use server";\nexport async function act() {}`],
+      ["after another directive", `"use strict";\n'use server';\nexport {};`],
+      ["function", `async function save() { "use server"; }`],
+      ["arrow function", `const save = async () => { "use server"; };`],
+      ["object method", `const o = { async save() { "use server"; } };`],
+      ["static method", `class A { static async save() { "use server"; } }`],
+      [
+        "alongside standard decorators",
+        `@dec class A {}\nasync function save() { "use server"; }`,
+      ],
+    ])("errors on a directive: %s", async (_, code) => {
+      await expect(transform(code)).rejects.toThrow(
+        /"use server" directive is not allowed in app\/actions\.ts/,
+      );
     });
 
-    expect(() =>
-      transform.call(
-        { error },
-        `"use server";\nexport async function act() {}`,
-        "/project/app/actions.ts",
-      ),
-    ).toThrow(/app\/actions\.ts:1:1/);
+    test.each([
+      "/project/node_modules/some-pkg/actions.js",
+      "/project/app/route.tsx?server-route-module=",
+      "\0virtual:generated-actions",
+    ])("checks %j", async (id) => {
+      await expect(
+        transform(`"use server";\nexport async function act() {}`, id),
+      ).rejects.toThrow(/"use server" directive is not allowed/);
+    });
 
-    expect(() =>
-      transform.call(
-        { error },
-        `"use server";\nexport async function act() {}`,
-        "/project/node_modules/some-pkg/actions.js",
-      ),
-    ).toThrow(/node_modules\/some-pkg\/actions\.js:1:1/);
+    test.each([
+      `// "use server"\nexport const label = "use server";`,
+      `const x = 1;\n"use server";`,
+      `function f() { if (true) { "use server"; } }`,
+    ])("ignores text that isn't a directive: %j", async (code) => {
+      await expect(transform(code)).resolves.toBeUndefined();
+    });
   });
 
   test("errors in buildEnd if any server reference was registered by another plugin", () => {
@@ -189,7 +127,7 @@ describe("disableServerFunctionsPlugin", () => {
     ).toThrow(/app\/custom-ref\.ts/);
   });
 
-  test("is a no-op when enabled", () => {
+  test("is a no-op when enabled", async () => {
     let plugin = createPlugin(false, ["/project/app/actions.ts"]);
     let resolveId = plugin.resolveId as Function;
     let load = plugin.load as Function;
@@ -209,13 +147,13 @@ describe("disableServerFunctionsPlugin", () => {
         "\0virtual:vite-rsc/reference-validation?type=server&id=foo",
       ),
     ).toBeUndefined();
-    expect(
+    await expect(
       transform.call(
         { error },
         `"use server";\nexport async function act() {}`,
         "/project/app/actions.ts",
       ),
-    ).toBeUndefined();
+    ).resolves.toBeUndefined();
     expect(
       buildEnd.call({
         environment: { mode: "build", name: "rsc" },

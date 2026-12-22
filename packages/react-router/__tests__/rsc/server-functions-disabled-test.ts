@@ -80,6 +80,34 @@ describe("matchRSCServerRequest serverFunctions option", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  test("refuses rsc-action-id requests to resource routes before running app code", async () => {
+    let middleware = jest.fn(async (_args: unknown, next: Function) => next());
+    let action = jest.fn(async () => new Response("ran"));
+
+    let response = await matchRSCServerRequest({
+      createTemporaryReferenceSet: () => ({}),
+      serverFunctions: false,
+      request: createTestRequest("/resource", {
+        method: "POST",
+        headers: { "rsc-action-id": "mod#fn" },
+        body: "[]",
+      }),
+      routes: [
+        {
+          id: "resource",
+          path: "/resource",
+          middleware: [middleware as any],
+          action,
+        },
+      ],
+      generateResponse: () => new Response(),
+    });
+
+    expect(response.status).toBe(400);
+    expect(middleware).not.toHaveBeenCalled();
+    expect(action).not.toHaveBeenCalled();
+  });
+
   test("ignores rsc-action-id header on GET and HEAD requests when serverFunctions is false", async () => {
     let routes: RSCRouteConfigEntry[] = [
       {

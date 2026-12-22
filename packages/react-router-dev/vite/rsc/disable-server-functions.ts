@@ -1,82 +1,12 @@
 import type * as Vite from "vite";
 import path from "pathe";
 
-import * as babel from "../babel";
+import { getVite } from "../vite";
 
-const NON_JS_RE =
-  /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss|json)(\?|$)/i;
-const TS_ONLY_RE = /\.[cm]?ts$/i;
 const SERVER_REFERENCES_VIRTUAL_ID = "virtual:vite-rsc/server-references";
 const RESOLVED_SERVER_REFERENCES_VIRTUAL_ID =
   "\0" + SERVER_REFERENCES_VIRTUAL_ID;
 const REFERENCE_VALIDATION_PREFIX = "\0virtual:vite-rsc/reference-validation?";
-
-export type UseServerDirectiveLocation = {
-  line: number;
-  column: number;
-};
-
-export function findUseServerDirective(
-  code: string,
-  filename: string,
-): UseServerDirectiveLocation | null {
-  if (!code.includes("use server")) {
-    return null;
-  }
-
-  let plugins: Array<"typescript" | "jsx"> = TS_ONLY_RE.test(filename)
-    ? ["typescript"]
-    : ["typescript", "jsx"];
-
-  let ast: babel.ParseResult<babel.Babel.File>;
-  try {
-    ast = babel.parse(code, {
-      sourceType: "unambiguous",
-      plugins,
-    });
-  } catch {
-    return null;
-  }
-
-  for (let directive of ast.program.directives) {
-    if (directive.value.value === "use server") {
-      return directive.loc
-        ? {
-            line: directive.loc.start.line,
-            column: directive.loc.start.column,
-          }
-        : { line: 1, column: 0 };
-    }
-  }
-
-  let found: UseServerDirectiveLocation | null = null;
-  babel.traverse(ast, {
-    Function(nodePath) {
-      if (found) {
-        nodePath.stop();
-        return;
-      }
-      let body = nodePath.node.body;
-      if (!babel.t.isBlockStatement(body)) {
-        return;
-      }
-      for (let directive of body.directives) {
-        if (directive.value.value === "use server") {
-          found = directive.loc
-            ? {
-                line: directive.loc.start.line,
-                column: directive.loc.start.column,
-              }
-            : { line: 1, column: 0 };
-          nodePath.stop();
-          return;
-        }
-      }
-    },
-  });
-
-  return found;
-}
 
 export function disableServerFunctionsPlugin({
   isDisabled,
@@ -112,21 +42,24 @@ export function disableServerFunctionsPlugin({
         }
       }
     },
-    transform(code, id) {
+    async transform(code, id) {
       if (!isDisabled()) return;
-      if (id.startsWith("\0") || NON_JS_RE.test(id)) return;
       if (!code.includes("use server")) return;
 
-      let [filename] = id.split("?");
-      let directive = findUseServerDirective(code, filename);
+      // Use the same parser and directive check as `@vitejs/plugin-rsc`, which
+      // runs after this plugin, so we catch everything it would register
+      let { findDirectives } = await import("@vitejs/plugin-rsc/transforms");
+      let ast = await getVite().parseAstAsync(code);
+      let [directive] = findDirectives(ast, "use server");
       if (!directive) return;
 
-      let displayPath = path.relative(getRootDirectory(), filename);
-      let message =
-        `"use server" directive is not allowed when \`unstable_serverFunctions\` is \`false\` ` +
-        `(${displayPath}:${directive.line}:${directive.column + 1}). ` +
-        `Remove the "use server" directive or re-enable \`unstable_serverFunctions\`.`;
-      this.error(message, directive);
+      let file = path.relative(getRootDirectory(), id.split("?")[0]);
+      this.error(
+        `"use server" directive is not allowed in ${file} when ` +
+          "`unstable_serverFunctions` is `false`. Remove the directive or " +
+          "re-enable `unstable_serverFunctions`.",
+        (directive as { start?: number }).start,
+      );
     },
     buildEnd() {
       if (!isDisabled()) return;

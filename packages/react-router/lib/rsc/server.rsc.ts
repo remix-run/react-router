@@ -711,6 +711,20 @@ export async function matchRSCServerRequest({
     return response;
   };
 
+  if (
+    !serverFunctions &&
+    isMutationMethod(request.method) &&
+    request.headers.has("rsc-action-id")
+  ) {
+    // Refuse Server Function calls before running any application code, and pass
+    // the rejection through SSR
+    let response = tagResourceResponse(
+      new Response("Bad Request", { status: 400 }),
+    );
+    response.headers.set("X-Remix-Response", "yes");
+    return response;
+  }
+
   let url = new URL(request.url);
 
   onError ??= (error: unknown) => {
@@ -1209,11 +1223,6 @@ async function generateRenderResponse(
   serverFunctions: boolean,
 ): Promise<Response> {
   if (isMutationMethod(request.method)) {
-    if (!serverFunctions && request.headers.has("rsc-action-id")) {
-      // Refuse JS-initiated Server Function requests before middleware or
-      // decoding, and pass the rejection through SSR without rendering app code.
-      return tagResourceResponse(new Response("Bad Request", { status: 400 }));
-    }
     try {
       throwIfPotentialCSRFAttack(request, allowedActionOrigins);
     } catch (error) {
