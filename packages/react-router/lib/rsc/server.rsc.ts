@@ -1974,7 +1974,9 @@ function isManifestRequest(
   basename: string | undefined,
 ) {
   return manifestPath
-    ? url.pathname === getManifestPath(manifestPath, basename)
+    ? // Encode the path the way the client does when it builds the request URL
+      url.pathname ===
+        new URL(getManifestPath(manifestPath, basename), url).pathname
     : url.pathname.endsWith(".manifest");
 }
 

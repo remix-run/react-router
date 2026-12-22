@@ -59,6 +59,7 @@ for (let [server, manifestPath] of [
     let origin = `http://localhost:${port}`;
 
     let manifestRequests: string[] = [];
+    let versions: (string | null)[] = [];
     let suffixRequests: string[] = [];
     let documentRequests: string[] = [];
     page.on("request", (request) => {
@@ -66,7 +67,7 @@ for (let [server, manifestPath] of [
       if (request.resourceType() === "document") {
         documentRequests.push(url.pathname);
       } else if (url.pathname === `/base${manifestPath}`) {
-        expect(url.searchParams.get("version")).toBeTruthy();
+        versions.push(url.searchParams.get("version"));
         manifestRequests.push(url.searchParams.get("paths")!);
       } else if (url.pathname.endsWith(".manifest")) {
         suffixRequests.push(url.pathname);
@@ -88,6 +89,7 @@ for (let [server, manifestPath] of [
     expect(manifestRequests).toContain(
       "/base,/base/files,/base/files/report.manifest",
     );
+    expect(versions).not.toContain(null);
     expect(suffixRequests).toEqual([]);
     expect(documentRequests).toEqual(["/base/"]);
 

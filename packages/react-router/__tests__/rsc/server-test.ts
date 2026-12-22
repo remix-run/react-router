@@ -504,6 +504,7 @@ describe("RSC server", () => {
 
     test.each([
       ["/_.manifest", undefined],
+      ["/.manifest", undefined],
       ["/base/_.manifest", "/base"],
     ])("returns root route patches for %s", async (path, basename) => {
       let { match } = await matchManifestRequest(
@@ -561,6 +562,16 @@ describe("RSC server", () => {
           expect(patches.map((patch) => patch.id)).toEqual(["a", "b"]);
         },
       );
+
+      test("matches a path that is encoded in the URL", async () => {
+        let { match } = await matchManifestRequest(
+          new Request("https://remix.run/café-manifest?paths=/a"),
+          routes,
+          undefined,
+          { routeDiscovery: { mode: "lazy", manifestPath: "/café-manifest" } },
+        );
+        expect(match?.payload.type).toBe("manifest");
+      });
 
       test("returns no patches without paths", async () => {
         let { payload } = await getPayload("/custom-manifest?version=current");
