@@ -239,6 +239,7 @@ test.describe("Vite / presets", async () => {
         "serverModuleFormat",
         "ssr",
         "unstable_apiServerOrigin",
+        "unstable_serverFunctions",
         "splitRouteModules",
         "subResourceIntegrity",
         "allowedActionOrigins",
