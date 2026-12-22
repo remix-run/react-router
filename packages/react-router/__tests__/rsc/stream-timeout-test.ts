@@ -142,6 +142,19 @@ describe("matchRSCServerRequest streamTimeout", () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  test("throws when the response body is locked", async () => {
+    await expect(
+      handle({
+        generateResponse() {
+          let response = new Response("Encoded Flight");
+          response.body!.getReader();
+          return response;
+        },
+      }),
+    ).rejects.toThrow("generateResponse returned a locked response body");
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   test("aborts the render signal right away when the request already aborted", async () => {
     // An aborted request doesn't reach the render, but it still gets a manifest
     let { options } = await handle({

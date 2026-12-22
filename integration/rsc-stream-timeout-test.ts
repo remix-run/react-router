@@ -200,5 +200,12 @@ test.describe("RSC Framework: streamTimeout", () => {
       "SERVER_AWAIT_TIMED_OUT",
     );
     await expect(page.locator("#server-await-error")).toHaveCount(0);
+
+    // Documents show the same UI once hydrated
+    await app.goto("/server-await");
+    await expect(page.locator("#server-await-boundary")).toHaveText(
+      "SERVER_AWAIT_TIMED_OUT",
+    );
+    await expect(page.locator("#server-await-error")).toHaveCount(0);
   });
 });

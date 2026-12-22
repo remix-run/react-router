@@ -917,6 +917,10 @@ function cleanupOnStreamEnd(response: Response, cleanup: () => void) {
     cleanup();
     return response;
   }
+  // Piping a locked body would leave the new response pending forever
+  if (response.body.locked) {
+    throw new TypeError("generateResponse returned a locked response body");
+  }
   let { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   response.body.pipeTo(writable).then(cleanup, cleanup);
   return new Response(readable, response);
