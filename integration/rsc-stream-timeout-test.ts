@@ -72,8 +72,34 @@ test.describe("RSC Framework: streamTimeout", () => {
               <>
                 <Link to="/timeout">Timeout</Link>
                 <Link to="/async-server-component">Async Server Component</Link>
+                <Link to="/server-await">Server Await</Link>
               </>
             );
+          }
+        `,
+        "app/routes/server-await.tsx": js`
+          import { Suspense } from "react";
+          import { Await } from "react-router";
+
+          export function loader() {
+            return { never: new Promise(() => {}) };
+          }
+
+          export function ServerComponent({ loaderData }) {
+            return (
+              <Suspense fallback={<p id="server-await-fallback">loading</p>}>
+                <Await
+                  resolve={loaderData.never}
+                  errorElement={<p id="server-await-error">TIMED_OUT</p>}
+                >
+                  {() => <p>RESOLVED</p>}
+                </Await>
+              </Suspense>
+            );
+          }
+
+          export function ErrorBoundary() {
+            return <p id="server-await-boundary">SERVER_AWAIT_TIMED_OUT</p>;
           }
         `,
         "app/routes/async-server-component.tsx": js`
@@ -161,5 +187,18 @@ test.describe("RSC Framework: streamTimeout", () => {
 
     expect(html).toContain('<p id="async-sc-error">ASYNC_SC_TIMED_OUT</p>');
     expect(errors).toEqual([]);
+  });
+
+  test("renders the ErrorBoundary for a pending <Await> in a Server Component after the timeout", async ({
+    page,
+  }) => {
+    let app = new PlaywrightFixture(appFixture, page);
+    await app.goto("/");
+    await app.clickLink("/server-await");
+    // Flight aborts the <Await> render itself, so it can't render errorElement
+    await expect(page.locator("#server-await-boundary")).toHaveText(
+      "SERVER_AWAIT_TIMED_OUT",
+    );
+    await expect(page.locator("#server-await-error")).toHaveCount(0);
   });
 });

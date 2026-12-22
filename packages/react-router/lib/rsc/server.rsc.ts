@@ -665,9 +665,11 @@ export type RouteDiscovery =
  * once `generateResponse` is called. This covers the entire RSC render —
  * including async Server Components and any other pending promises in the
  * render, not only promises returned from a `loader` or `action`. When it
- * elapses, the `signal` passed to `generateResponse` aborts, pending work
- * rejects with a `"Server Timeout"` error, and the timeout is not reported to
- * `onError`. Defaults to `4950`.
+ * elapses, the `signal` passed to `generateResponse` aborts and pending work
+ * rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
+ * renders its `errorElement`, while a pending Server Component, including an
+ * `<Await>` rendered in one, throws to the nearest error boundary. The timeout
+ * is not reported to `onError`. Defaults to `4950`.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.
@@ -727,22 +729,27 @@ export async function matchRSCServerRequest({
       request.signal,
       streamTimeout,
     );
-    let response = encodeResponse(match, {
-      ...options,
-      signal,
-      onError(error) {
-        // The renderer reports the abort reason when the signal aborts, which
-        // isn't an error in the app. Framework Mode doesn't report its stream
-        // timeout either.
-        if (signal.aborted && error === signal.reason) {
-          return undefined;
-        }
-        return options.onError(error);
-      },
-    });
-    // Preserve the payload type when middleware caches or clones this response.
-    response.headers.set("Content-Type", "text/x-component");
-    return cleanupOnStreamEnd(response, cleanup);
+    try {
+      let response = encodeResponse(match, {
+        ...options,
+        signal,
+        onError(error) {
+          // The renderer reports the abort reason when the signal aborts, which
+          // isn't an error in the app. Framework Mode doesn't report its stream
+          // timeout either.
+          if (signal.aborted && error === signal.reason) {
+            return undefined;
+          }
+          return options.onError(error);
+        },
+      });
+      // Preserve the payload type when middleware caches or clones this response.
+      response.headers.set("Content-Type", "text/x-component");
+      return cleanupOnStreamEnd(response, cleanup);
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   };
 
   let url = new URL(request.url);
@@ -904,16 +911,15 @@ function createStreamTimeoutSignal(
   return { signal: controller.signal, cleanup };
 }
 
-// Clear the stream timeout once the response body has been fully read
+// Clear the stream timeout once the response body closes, errors, or is cancelled
 function cleanupOnStreamEnd(response: Response, cleanup: () => void) {
   if (!response.body) {
     cleanup();
     return response;
   }
-  return new Response(
-    response.body.pipeThrough(new TransformStream({ flush: cleanup })),
-    response,
-  );
+  let { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  response.body.pipeTo(writable).then(cleanup, cleanup);
+  return new Response(readable, response);
 }
 
 function normalizeResourceResponse(
