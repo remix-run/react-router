@@ -9,6 +9,7 @@ import { createBrowserHistory, createPath, invariant } from "../router/history";
 import type { Router as DataRouter, RouterInit } from "../router/router";
 import {
   createRouter,
+  findNearestBoundary,
   hasInvalidProtocol,
   isMutationMethod,
 } from "../router/router";
@@ -22,10 +23,10 @@ import type {
   DataRouteObject,
   DataStrategyFunction,
   DataStrategyFunctionArgs,
-  RouterContextProvider,
 } from "../router/utils";
 import { ErrorResponseImpl, createContext, resolvePath } from "../router/utils";
 import { PROTOCOL_RELATIVE_URL_REGEX } from "../router/url";
+import { validateNavigationTarget } from "../router/navigation";
 import type {
   DecodedSingleFetchResults,
   FetchAndDecodeFunction,
@@ -46,6 +47,7 @@ import type { RouteModules } from "../dom/ssr/routeModules";
 import { populateRSCRouteModules } from "./route-modules";
 import {
   URL_LIMIT,
+  getManifestPathsParam,
   getPathsWithAncestors,
   handleClientVersionMismatch,
 } from "../dom/ssr/fog-of-war";
@@ -69,6 +71,7 @@ export type EncodeReplyFunction = (
 type WindowWithRouterGlobals = Window &
   typeof globalThis & {
     __reactRouterDataRouter: DataRouter;
+    __reactRouterClientVersion?: string;
     __routerInitialized: boolean;
     __routerActionID: number;
   };
@@ -151,6 +154,12 @@ export function createCallServer({
         .then(async (payload) => {
           if (payload.type === "redirect") {
             let location = normalizeRedirectLocation(payload.location);
+            validateNavigationTarget(
+              payload.location,
+              location,
+              new URL(window.location.href),
+              "allow-explicit",
+            );
             if (payload.reload || isExternalLocation(location)) {
               if (hasInvalidProtocol(location)) {
                 throw new Error("Invalid redirect location");
@@ -172,6 +181,34 @@ export function createCallServer({
           }
 
           const rerender = await payload.rerender;
+          const clientVersion = globalVar.__reactRouterClientVersion;
+          // Even a superseded action can report a version mismatch.
+          if (rerender?.type === "render" && clientVersion !== undefined) {
+            const navigation =
+              globalVar.__reactRouterDataRouter.state.navigation;
+            try {
+              if (
+                await handleClientVersionMismatch(
+                  rerender.clientVersion !== clientVersion,
+                  clientVersion,
+                  navigation.location
+                    ? createPath(navigation.location)
+                    : window.location.href,
+                )
+              ) {
+                return;
+              }
+            } catch (error) {
+              // The reload failed, so show the mismatch instead of stale data.
+              const router = globalVar.__reactRouterDataRouter;
+              router._internalSetStateDoNotUseOrYouWillBreakYourApp({
+                errors: {
+                  [findNearestBoundary(router.state.matches).route.id]: error,
+                },
+              });
+              return;
+            }
+          }
           if (
             rerender &&
             landedActionId < actionId &&
@@ -179,6 +216,12 @@ export function createCallServer({
           ) {
             if (rerender.type === "redirect") {
               let location = normalizeRedirectLocation(rerender.location);
+              validateNavigationTarget(
+                rerender.location,
+                location,
+                new URL(window.location.href),
+                "allow-explicit",
+              );
               if (rerender.reload || isExternalLocation(location)) {
                 if (hasInvalidProtocol(location)) {
                   throw new Error("Invalid redirect location");
@@ -196,7 +239,7 @@ export function createCallServer({
 
             React.startTransition(() => {
               let lastMatch: RSCRouteManifest | undefined;
-              for (const match of rerender.matches) {
+              for (let match of rerender.matches) {
                 globalVar.__reactRouterDataRouter.patchRoutes(
                   lastMatch?.id ?? null,
                   [createRouteFromServerManifest(match)],
@@ -205,15 +248,24 @@ export function createCallServer({
                 lastMatch = match;
               }
 
+              let loaderData = Object.assign(
+                {},
+                globalVar.__reactRouterDataRouter.state.loaderData,
+                rerender.loaderData,
+              );
+              // Keep the `loaderData` of a route whose server Component was
+              // skipped missing so it fetches the element on a later navigation
+              for (let match of rerender.matches) {
+                if (match._elementSkipped) {
+                  delete loaderData[match.id];
+                }
+              }
+
               (
                 window as WindowWithRouterGlobals
               ).__reactRouterDataRouter._internalSetStateDoNotUseOrYouWillBreakYourApp(
                 {
-                  loaderData: Object.assign(
-                    {},
-                    globalVar.__reactRouterDataRouter.state.loaderData,
-                    rerender.loaderData,
-                  ),
+                  loaderData,
                   errors: rerender.errors
                     ? Object.assign(
                         {},
@@ -264,6 +316,7 @@ function createRouterFromPayload({
   if (payload.type !== "render") throw new Error("Invalid payload type");
 
   let { clientVersion } = payload;
+  globalVar.__reactRouterClientVersion = clientVersion;
 
   globalVar.__reactRouterRouteModules =
     globalVar.__reactRouterRouteModules ?? {};
@@ -301,12 +354,17 @@ function createRouterFromPayload({
         invariant(match, "Route not found in payload");
         return {
           clientLoader: match.clientLoader,
-          hasLoader: match.hasLoader,
+          clientMiddleware: match.clientMiddleware,
+          // Treat a route whose server Component was skipped as having a
+          // loader so hydration doesn't fill in `null` `loaderData` for it,
+          // and it fetches the element on a later navigation
+          hasLoader: match.hasLoader || match._elementSkipped === true,
           hasHydrateFallback: match.hydrateFallbackElement != null,
         };
       },
       location: payload.location,
       basename: payload.basename,
+      future: {},
       isSpaMode: false,
     }),
     async patchRoutesOnNavigation({ path, signal, fetcherKey }) {
@@ -334,10 +392,11 @@ function createRouterFromPayload({
         return;
       }
 
-      if (discoveredPaths.has(path)) {
+      if (allRoutesDiscovered || discoveredPaths.has(path)) {
         return;
       }
       let { state } = globalVar.__reactRouterDataRouter;
+      let isFetcher = Boolean(fetcherKey);
       await fetchAndApplyManifestPatches(
         [path],
         createFromReadableStream,
@@ -345,10 +404,11 @@ function createRouterFromPayload({
         clientVersion,
         // If we're patching for a fetcher call, reload the current location.
         // Otherwise prefer any ongoing navigation location.
-        fetcherKey
+        isFetcher
           ? window.location.href
           : createPath(state.navigation.location || state.location),
         signal,
+        isFetcher,
       );
     },
     // FIXME: Pass `build.ssr` into this function
@@ -386,11 +446,14 @@ function createRouterFromPayload({
         hasAction: boolean;
         hasComponent: boolean;
         hasLoader: boolean;
+        hasClientMiddleware: boolean;
       }
     >,
   ) => {
-    const oldRoutes = (window as WindowWithRouterGlobals)
-      .__reactRouterDataRouter.routes;
+    const router = (window as WindowWithRouterGlobals).__reactRouterDataRouter;
+    // `routes` stays on the committed routes until a navigation or revalidation
+    // commits earlier HMR updates, while the manifest holds the routes in use
+    const oldRoutes = router.routes.map((route) => router.manifest[route.id]);
     const newRoutes: DataRouteObjectWithManifestInfo[] = [];
 
     function walkRoutes(
@@ -401,11 +464,20 @@ function createRouterFromPayload({
         const routeUpdate = routeUpdateByRouteId.get(route.id);
 
         if (routeUpdate) {
-          const { routeModule, hasAction, hasComponent, hasLoader } =
-            routeUpdate;
+          const {
+            routeModule,
+            hasAction,
+            hasComponent,
+            hasLoader,
+            hasClientMiddleware,
+          } = routeUpdate;
           const newRoute = createRouteFromServerManifest({
             clientAction: routeModule.clientAction,
             clientLoader: routeModule.clientLoader,
+            // A component chunk doesn't include separately chunked middleware.
+            clientMiddleware: hasClientMiddleware
+              ? (routeModule.clientMiddleware ?? route.middleware)
+              : undefined,
             element: route.element as React.ReactElement,
             errorElement: route.errorElement as React.ReactElement,
             handle: route.handle,
@@ -440,9 +512,7 @@ function createRouterFromPayload({
       ...walkRoutes(oldRoutes as DataRouteObjectWithManifestInfo[], undefined),
     );
 
-    (
-      window as WindowWithRouterGlobals
-    ).__reactRouterDataRouter._internalSetRoutes(newRoutes);
+    router._internalSetRoutes(newRoutes);
   };
 
   return {
@@ -597,18 +667,19 @@ function getFetchAndDecodeViaRSC(
         throw new Error("Unexpected payload type");
       }
 
-      if (
-        clientVersion !== undefined &&
-        (await handleClientVersionMismatch(
-          payload.clientVersion !== clientVersion,
-          clientVersion,
-          createPath(
-            getRouter().state.navigation.location || getRouter().state.location,
-          ),
-        ))
-      ) {
-        // The page is about to be reloaded so we can keep this promise pending.
-        return new Promise(() => {});
+      if (clientVersion !== undefined) {
+        let { navigation, location } = getRouter().state;
+        if (
+          await handleClientVersionMismatch(
+            payload.clientVersion !== clientVersion,
+            clientVersion,
+            createPath(navigation.location || location),
+            !navigation.location,
+          )
+        ) {
+          // The page is about to be reloaded so we can keep this promise pending.
+          return new Promise(() => {});
+        }
       }
 
       // Track routes rendered per-single-fetch call so we can gather them up
@@ -762,6 +833,29 @@ export function RSCHydratedRouter({
     [router.subscribe, routes, router],
   );
 
+  React.useLayoutEffect(() => {
+    if (state.initialized) return;
+
+    // Initial hydration can be delayed while clientLoaders run. Keep the
+    // wrapper's state in sync when that first initialization completes so
+    // RouterProvider doesn't recover back to the pre-initialized snapshot.
+    let unsubscribe = () => {};
+    unsubscribe = router.subscribe((newState) => {
+      if (newState.initialized) {
+        unsubscribe();
+        React.startTransition(() => {
+          setState((current) =>
+            current.state.initialized
+              ? current
+              : { ...current, state: newState },
+          );
+        });
+      }
+    });
+
+    return unsubscribe;
+  }, [router.subscribe, router, state.initialized]);
+
   const transitionEnabledRouter = React.useMemo(
     () =>
       ({
@@ -802,6 +896,9 @@ export function RSCHydratedRouter({
 
     // Register and fetch patches for all initially-rendered links/forms
     async function fetchPatches() {
+      if (allRoutesDiscovered) {
+        return;
+      }
       // re-check/update registered links
       document
         .querySelectorAll("a[data-discover], form[data-discover]")
@@ -897,8 +994,6 @@ function createRouteFromServerManifest(
 ): DataRouteObjectWithManifestInfo {
   let hasInitialData = payload && match.id in payload.loaderData;
   let initialData = payload?.loaderData[match.id];
-  let hasInitialError = payload?.errors && match.id in payload.errors;
-  let initialError = payload?.errors?.[match.id];
   let isHydrationRequest =
     match.clientLoader?.hydrate === true ||
     !match.hasLoader ||
@@ -932,14 +1027,11 @@ function createRouteFromServerManifest(
                 match.id,
                 match.hasLoader,
               );
-              // On the first call, resolve with the server result
-              if (_isHydrationRequest) {
-                if (hasInitialData) {
-                  return initialData;
-                }
-                if (hasInitialError) {
-                  throw initialError;
-                }
+              // On the first call, resolve with the server data.  A route that
+              // errored on the server doesn't load on hydration, so it calls the
+              // server instead of replaying the initial error on a later load
+              if (_isHydrationRequest && hasInitialData) {
+                return initialData;
               }
               return callSingleFetch(singleFetch);
             },
@@ -968,6 +1060,7 @@ function createRouteFromServerManifest(
             throw noActionDefinedError("action", match.id);
           },
     path: match.path,
+    middleware: match.clientMiddleware,
     shouldRevalidate: match.shouldRevalidate,
     // We always have a "loader" in this RSC world since even if we don't
     // have a `loader` we may need to get the `element` implementation
@@ -1018,6 +1111,9 @@ const nextPaths = new Set<string>();
 const discoveredPathsMaxSize = 1000;
 const discoveredPaths = new Set<string>();
 
+// Set once the server has sent every route; further discovery is unnecessary
+let allRoutesDiscovered = false;
+
 function getManifestUrl(
   paths: string[],
   clientVersion: string | undefined,
@@ -1036,7 +1132,7 @@ function getManifestUrl(
       "",
     );
     url = new URL(`${basename}/.manifest`, window.location.origin);
-    url.searchParams.set("paths", paths.sort().join(","));
+    url.searchParams.set("paths", getManifestPathsParam(paths));
   }
 
   if (clientVersion !== undefined) {
@@ -1053,6 +1149,7 @@ async function fetchAndApplyManifestPatches(
   clientVersion: string | undefined,
   errorReloadPath: string | null,
   signal?: AbortSignal,
+  preserveCurrentHash = false,
 ) {
   paths = getPathsWithAncestors(paths);
 
@@ -1075,7 +1172,12 @@ async function fetchAndApplyManifestPatches(
     response.status === 204 &&
     response.headers.has("X-Remix-Reload-Document")
   ) {
-    await handleClientVersionMismatch(true, clientVersion, errorReloadPath);
+    await handleClientVersionMismatch(
+      true,
+      clientVersion,
+      errorReloadPath,
+      preserveCurrentHash,
+    );
     return;
   }
 
@@ -1090,9 +1192,6 @@ async function fetchAndApplyManifestPatches(
     throw new Error("Failed to patch routes");
   }
 
-  // Track discovered paths so we don't have to fetch them again
-  paths.forEach((p) => addToFifoQueue(p, discoveredPaths));
-
   let patches = await payload.patches;
 
   // Without the `allowElementMutations` flag, this will no-op if the route
@@ -1105,6 +1204,12 @@ async function fetchAndApplyManifestPatches(
       );
     });
   });
+
+  // Navigation can only skip discovery once the streamed routes are installed.
+  if (payload.routeDiscovery?.mode === "initial") {
+    allRoutesDiscovered = true;
+  }
+  paths.forEach((p) => addToFifoQueue(p, discoveredPaths));
 }
 
 function addToFifoQueue(path: string, queue: Set<string>) {

@@ -6,83 +6,6 @@ function execGit(args: string[]): string {
     .trim();
 }
 
-function parseVersionFromPackageJson(content: string): string | null {
-  try {
-    let parsed = JSON.parse(content) as Record<string, unknown>;
-    return typeof parsed.version === "string" ? parsed.version : null;
-  } catch {
-    return null;
-  }
-}
-
-function getPackageVersionAtRef(
-  ref: string,
-  packageJsonPath: string,
-): string | null {
-  try {
-    let content = execGit(["show", `${ref}:${packageJsonPath}`]);
-    return parseVersionFromPackageJson(content);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Finds the commit that introduced a specific version in a package.json file.
- * Returns null when the version can't be found in the available git history.
- */
-export function findVersionIntroductionCommit(
-  packageJsonPath: string,
-  version: string,
-): string | null {
-  let normalizedPath = packageJsonPath.replaceAll("\\", "/");
-
-  let output: string;
-  try {
-    output = execGit(["log", "--format=%H", "--", normalizedPath]);
-  } catch {
-    return null;
-  }
-
-  if (output.length === 0) {
-    return null;
-  }
-
-  let commits = output.split("\n").filter((line) => line.length > 0);
-
-  for (let commit of commits) {
-    let commitVersion = getPackageVersionAtRef(commit, normalizedPath);
-    if (commitVersion !== version) {
-      continue;
-    }
-
-    let parentLine = execGit(["rev-list", "--parents", "-n", "1", commit]);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    let [_commit, ...parents] = parentLine
-      .split(" ")
-      .filter((line) => line.length > 0);
-
-    if (parents.length === 0) {
-      return commit;
-    }
-
-    let introducedInCommit = false;
-    for (let parent of parents) {
-      let parentVersion = getPackageVersionAtRef(parent, normalizedPath);
-      if (parentVersion !== version) {
-        introducedInCommit = true;
-        break;
-      }
-    }
-
-    if (introducedInCommit) {
-      return commit;
-    }
-  }
-
-  return null;
-}
-
 /**
  * Gets the local commit target for a tag.
  * Returns null when the tag does not exist locally.
@@ -134,6 +57,8 @@ export function tagExists(tag: string): boolean {
 /**
  * Gets the git SHA of the commit that introduced a file (the add commit),
  * so subsequent edits don't steal credit from the PR that introduced it.
+ * Follows renames (i.e. `patch.foo.md` -> `unstable.foo.md`) so a rename
+ * doesn't steal credit either.
  * Falls back to HEAD if the file has no git history (e.g., untracked or newly staged).
  */
 export function getFileSha(filePath: string): string {
@@ -142,6 +67,7 @@ export function getFileSha(filePath: string): string {
     let sha = execGit([
       "log",
       "-1",
+      "--follow",
       "--diff-filter=A",
       "--format=%H",
       "--",

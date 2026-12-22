@@ -3,6 +3,7 @@
 /// <reference lib="DOM.Iterable" />
 
 import type * as express from "express";
+import type { TLSSocket } from "node:tls";
 import type { ServerBuild, RouterContextProvider } from "react-router";
 import { createRequestHandler as createRemixRequestHandler } from "react-router";
 import {
@@ -89,24 +90,28 @@ export function createRemixRequest(
   req: express.Request,
   res: express.Response,
 ): Request {
-  // req.hostname doesn't include port information so grab that from
-  // `X-Forwarded-Host` or `Host`
-  let [, hostnamePortStr] = req.app?.enabled("trust proxy")
-    ? (req.get("X-Forwarded-Host")?.split(":") ?? [])
-    : [];
-  let [, hostPortStr] = req.get("host")?.split(":") ?? [];
-  let hostnamePort = Number.parseInt(hostnamePortStr, 10);
-  let hostPort = Number.parseInt(hostPortStr, 10);
-  let port = Number.isSafeInteger(hostnamePort)
-    ? hostnamePort
-    : Number.isSafeInteger(hostPort)
-      ? hostPort
-      : "";
-  // Use req.hostname here as it respects the "trust proxy" setting
-  let hostname = req.hostname.split(/[\\/?#@]/)[0] || "localhost";
-  let resolvedHost = `${hostname}${port ? `:${port}` : ""}`;
+  // Express resolves req.hostname without a port. Apply its per-connection
+  // trust check to select the header we read the port from.
+  let trustProxy = req.app?.get("trust proxy fn");
+  let forwardedHost = req.get("X-Forwarded-Host");
+  let host =
+    forwardedHost && trustProxy?.(req.socket?.remoteAddress, 0)
+      ? forwardedHost.split(",")[0].trimEnd()
+      : req.get("Host") || "";
+
+  // Skip any bracketed IPv6 address when looking for the port separator.
+  let offset = host.startsWith("[") ? host.indexOf("]") + 1 : 0;
+  let portIndex = host.indexOf(":", offset);
+  let port = Number.parseInt(
+    portIndex === -1 ? "" : host.slice(portIndex + 1),
+    10,
+  );
+  let hostname = req.hostname?.split(/[\\/?#@]/)[0] || "localhost";
+  let resolvedHost = `${hostname}${port && Number.isSafeInteger(port) ? `:${port}` : ""}`;
   // Use `req.originalUrl` so Remix is aware of the full path
-  let url = new URL(`${req.protocol}://${resolvedHost}${req.originalUrl}`);
+  let url = new URL(
+    `${getRequestProtocol(req)}://${resolvedHost}${req.originalUrl}`,
+  );
 
   // Abort action/loaders once we can no longer write a response
   let controller: AbortController | null = new AbortController();
@@ -129,6 +134,18 @@ export function createRemixRequest(
   }
 
   return new Request(url.href, init);
+}
+
+// With `trust proxy`, Express sets `req.protocol` to the first `X-Forwarded-Proto`
+// value without checking it, so only accept `http` or `https`. Otherwise use
+// the connection's protocol, which Express computes the same way in 4 and 5.
+function getRequestProtocol(req: express.Request): "http" | "https" {
+  let protocol = req.protocol.trim().toLowerCase().replace(/:$/, "");
+  if (protocol === "http" || protocol === "https") {
+    return protocol;
+  }
+  let socket = req.socket as TLSSocket | undefined;
+  return socket?.encrypted ? "https" : "http";
 }
 
 export async function sendRemixResponse(

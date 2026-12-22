@@ -1,5 +1,62 @@
 # `@react-router/fs-routes`
 
+## v8.5.5
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.5.5`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.5)
+
+## v8.5.4
+
+### Patch Changes
+
+- Keep ordinary filenames that end in `_index`, such as `search_index.tsx`, from being treated as index routes ([#15879](https://github.com/remix-run/react-router/pull/15879))
+- Updated dependencies:
+  - [`@react-router/dev@8.5.4`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.4)
+
+## v8.5.3
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.5.3`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.3)
+
+## v8.5.2
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.5.2`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.2)
+
+## v8.5.1
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.5.1`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.1)
+
+## v8.5.0
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.5.0`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.5.0)
+
+## v8.4.0
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.4.0`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.4.0)
+
+## v8.3.1
+
+### Patch Changes
+
+- Updated dependencies:
+  - [`@react-router/dev@8.3.1`](https://github.com/remix-run/react-router/releases/tag/@react-router/dev@8.3.1)
+
 ## v8.3.0
 
 ### Patch Changes

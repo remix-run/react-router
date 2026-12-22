@@ -2,6 +2,30 @@ import { href } from "../lib/href";
 import { matchPath } from "../lib/router/utils";
 
 describe("href", () => {
+  it.each([
+    ["/*", { "*": "/example.com/a//b" }, "/example.com/a//b"],
+    ["/:lang?/*", { "*": "//example.com/path" }, "/example.com/path"],
+    ["/:org/:repo", { org: "", repo: "example.com" }, "/example.com"],
+  ])("normalizes leading separators for %s", (pattern, params, expected) => {
+    let result = href(pattern, params);
+    expect(result).toBe(expected);
+    expect(new URL(result, "https://app.example/").origin).toBe(
+      "https://app.example",
+    );
+  });
+
+  it.each(["/de//example.com/path", "/de/%2Fexample.com/path"])(
+    "interpolates splats matched from %s",
+    (pathname) => {
+      let match = matchPath("/:lang/*", pathname);
+      let result = href("/:lang?/*", { "*": match!.params["*"] });
+      expect(result).toBe("/example.com/path");
+      expect(new URL(result, "https://app.example/").origin).toBe(
+        "https://app.example",
+      );
+    },
+  );
+
   it("works with param-less paths", () => {
     expect(href("/a/b/c")).toBe("/a/b/c");
   });
@@ -24,6 +48,7 @@ describe("href", () => {
   it("works with splats", () => {
     expect(href("/a/*", { "*": "b/c" })).toBe("/a/b/c");
     expect(href("/a/*", {})).toBe("/a");
+    expect(href("/a/*", { "*": null as any })).toBe("/a");
   });
 
   it("works with malformed splats", () => {
@@ -34,6 +59,9 @@ describe("href", () => {
 
   it("throws when required params are missing", () => {
     expect(() => href("/a/:b")).toThrow(
+      `Path '/a/:b' requires param 'b' but it was not provided`,
+    );
+    expect(() => href("/a/:b", { b: null as any })).toThrow(
       `Path '/a/:b' requires param 'b' but it was not provided`,
     );
   });
@@ -95,6 +123,67 @@ describe("href", () => {
       expect(match).not.toBeNull();
       expect(decodeURIComponent(match!.params.id!)).toBe(id);
     }
+  });
+
+  it.each([
+    ["/users/:id/edit", { id: ".." }],
+    ["/files/:name.", { name: "." }],
+    ["/files/:name./download", { name: "." }],
+    ["/:lang?/about", { lang: ".." }],
+    // the omitted optional param leaves its "." suffix on the previous segment
+    ["/users/:id/:ext?./edit", { id: "." }],
+  ])("throws when a param in %s produces a .. segment", (path, params) => {
+    // URLs resolve these (and their %2E forms) by removing the preceding segment
+    expect(() => href(path, params)).toThrow(
+      /cannot produce a "\.\." path segment/,
+    );
+  });
+
+  it("allows dots that don't form a .. segment", () => {
+    expect(href("/users/:id", { id: "..." })).toBe("/users/...");
+    // a single dot only drops its own segment, like an empty value
+    expect(href("/users/:id/edit", { id: "." })).toBe("/users/./edit");
+    expect(href("/files/:name.txt", { name: "." })).toBe("/files/..txt");
+    expect(href("/files/:name", { name: "%2E%2E" })).toBe("/files/%252E%252E");
+    // the omitted optional param leaves its ".txt" suffix on the ".." segment
+    expect(href("/files/:name/:ext?.txt", { name: ".." })).toBe(
+      "/files/...txt",
+    );
+  });
+
+  it.each(["a/../b", "a/..", "a//../..", "./a"])(
+    "allows splat dot segments that stay within the splat: %s",
+    (splat) => {
+      let result = href("/files/*", { "*": splat });
+      expect(result).toBe(`/files/${splat}`);
+      expect(
+        new URL(result, "https://app.example/").pathname.startsWith("/files/"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["..", "../admin", "a/../../admin", "./.."])(
+    "throws when a splat climbs above the splat: %s",
+    (splat) => {
+      expect(() => href("/files/*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+      expect(() => href("*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+    },
+  );
+
+  it("checks named params before a splat and starts splat depth at the splat", () => {
+    expect(() => href("/files/:name/*", { name: "..", "*": "a" })).toThrow(
+      /cannot produce a "\.\." path segment/,
+    );
+    expect(href("/files/:name/*", { name: "x", "*": "a/.." })).toBe(
+      "/files/x/a/..",
+    );
+    expect(() => href("/files/:name/*", { name: "x", "*": "../y" })).toThrow(
+      /cannot navigate above the splat/,
+    );
   });
 
   it("coerces values to strings", () => {

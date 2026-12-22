@@ -1,5 +1,5 @@
 import * as React from "react";
-import { RSCRouterContext } from "../context";
+import { RSCErrorAlreadyReportedContext, RSCRouterContext } from "../context";
 import { FrameworkContext } from "../dom/ssr/components";
 import type { FrameworkContextObject } from "../dom/ssr/entry";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
@@ -10,17 +10,29 @@ import { shouldHydrateRouteLoader } from "../dom/ssr/routes";
 import type { RSCPayload } from "./server.rsc";
 import { createRSCRouteModules } from "./route-modules";
 import { isRouteErrorResponse, type DataRouteObject } from "../router/utils";
-import { hasInvalidProtocol } from "../router/router";
+import {
+  createDataRouteMatcher,
+  hasInvalidProtocol,
+  isMutationMethod,
+  isRedirectResponse,
+  type StaticHandlerContext,
+} from "../router/router";
+import { validateDocumentNavigationTarget } from "../router/navigation";
 import {
   decodeRedirectErrorDigest,
   decodeRouteErrorResponseDigest,
 } from "../errors";
-import { escapeHtml } from "../dom/ssr/markup";
+import { escapeAttribute } from "../dom/ssr/markup";
+import {
+  toMetaRefreshUrl,
+  validateRedirectLocation,
+} from "../server-runtime/urls";
 
 const defaultManifestPath = "/__manifest";
 
 type DecodedPayload = Promise<RSCPayload> & {
   _deepestRenderedBoundaryId?: string | null;
+  _isErrorRender?: boolean;
   formState: Promise<any>;
 };
 
@@ -110,7 +122,9 @@ export async function routeRSCServerRequest({
   const respondWithRSCPayload =
     isDataRequest ||
     isManifestRequest(url) ||
-    request.headers.has("rsc-action-id");
+    // Server Function calls are submissions. Ignore the header on GET and HEAD
+    // requests so a document URL always responds with HTML.
+    (isMutationMethod(request.method) && request.headers.has("rsc-action-id"));
 
   if (
     respondWithRSCPayload ||
@@ -200,9 +214,7 @@ export async function routeRSCServerRequest({
       serverResponse.status === SINGLE_FETCH_REDIRECT_STATUS &&
       payload.type === "redirect"
     ) {
-      if (hasInvalidProtocol(payload.location)) {
-        throw new Error("Invalid redirect location");
-      }
+      validateRedirectLocation(payload.location, new URL(request.url));
 
       const headers = new Headers(serverResponse.headers);
       headers.delete("Content-Encoding");
@@ -258,10 +270,13 @@ export async function routeRSCServerRequest({
     headers.set("Content-Type", "text/html; charset=utf-8");
 
     if (renderRedirect) {
-      if (hasInvalidProtocol(renderRedirect.location)) {
-        throw new Error("Invalid redirect location");
+      try {
+        validateRedirectLocation(renderRedirect.location, new URL(request.url));
+      } catch (error) {
+        // Nothing reads the rendered stream once the redirect is rejected
+        void html.cancel().catch(() => {});
+        throw error;
       }
-
       headers.set("Location", renderRedirect.location);
       return new Response(html, {
         status: renderRedirect.status,
@@ -272,13 +287,18 @@ export async function routeRSCServerRequest({
     const redirectTransform = new TransformStream({
       flush(controller) {
         if (renderRedirect) {
-          if (hasInvalidProtocol(renderRedirect.location)) {
+          try {
+            validateRedirectLocation(
+              renderRedirect.location,
+              new URL(request.url),
+            );
+          } catch {
             return;
           }
 
           controller.enqueue(
             new TextEncoder().encode(
-              `<meta http-equiv="refresh" content="0;url=${escapeHtml(renderRedirect.location)}"/>`,
+              `<meta http-equiv="refresh" content="0;url=${escapeAttribute(toMetaRefreshUrl(renderRedirect.location))}"/>`,
             ),
           );
         }
@@ -307,13 +327,25 @@ export async function routeRSCServerRequest({
     });
   } catch (error) {
     if (error instanceof Response) {
+      // A renderer can throw a redirect directly instead of reporting it
+      // through `onError`, so it gets the same check
+      if (isRedirectResponse(error)) {
+        try {
+          validateRedirectLocation(
+            error.headers.get("Location")!,
+            new URL(request.url),
+          );
+        } catch (validationError) {
+          // Nothing reads the rejected response's body
+          void error.body?.cancel().catch(() => {});
+          throw validationError;
+        }
+      }
       return error;
     }
 
     if (renderRedirect) {
-      if (hasInvalidProtocol(renderRedirect.location)) {
-        throw new Error("Invalid redirect location");
-      }
+      validateRedirectLocation(renderRedirect.location, new URL(request.url));
 
       return new Response(`Redirect: ${renderRedirect.location}`, {
         status: renderRedirect.status,
@@ -349,6 +381,7 @@ export async function routeRSCServerRequest({
           );
 
           return Object.defineProperties(payloadPromise, {
+            _isErrorRender: { value: true },
             _deepestRenderedBoundaryId: {
               get() {
                 return deepestRenderedBoundaryId;
@@ -404,10 +437,16 @@ export async function routeRSCServerRequest({
       headers.set("Content-Type", "text/html; charset=utf-8");
 
       if (retryRedirect) {
-        if (hasInvalidProtocol(retryRedirect.location)) {
-          throw new Error("Invalid redirect location");
+        try {
+          validateRedirectLocation(
+            retryRedirect.location,
+            new URL(request.url),
+          );
+        } catch (error) {
+          // Nothing reads the rendered stream once the redirect is rejected
+          void html.cancel().catch(() => {});
+          throw error;
         }
-
         headers.set("Location", retryRedirect.location);
         return new Response(html, {
           status: retryRedirect.status,
@@ -418,13 +457,18 @@ export async function routeRSCServerRequest({
       const retryRedirectTransform = new TransformStream({
         flush(controller) {
           if (retryRedirect) {
-            if (hasInvalidProtocol(retryRedirect.location)) {
+            try {
+              validateRedirectLocation(
+                retryRedirect.location,
+                new URL(request.url),
+              );
+            } catch {
               return;
             }
 
             controller.enqueue(
               new TextEncoder().encode(
-                `<meta http-equiv="refresh" content="0;url=${escapeHtml(retryRedirect.location)}"/>`,
+                `<meta http-equiv="refresh" content="0;url=${escapeAttribute(toMetaRefreshUrl(retryRedirect.location))}"/>`,
               ),
             );
           }
@@ -527,6 +571,10 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
   const payload = React.use(decoded);
 
   if (payload.type === "redirect") {
+    // No request URL is available here, so apply the origin-independent check
+    // that redirect() uses. The Location header is written as given, because
+    // the browser reads it with the same URL parser that the check models.
+    validateDocumentNavigationTarget(payload.location);
     if (hasInvalidProtocol(payload.location)) {
       throw new Error("Invalid redirect location");
     }
@@ -560,7 +608,28 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     }
   }
 
-  const context = {
+  const routes = payload.matches.reduceRight((previous, match) => {
+    const route: DataRouteObject = {
+      id: match.id,
+      action: match.hasAction || !!match.clientAction,
+      element: match.element,
+      errorElement: match.errorElement,
+      handle: match.handle,
+      hydrateFallbackElement: match.hydrateFallbackElement,
+      index: match.index,
+      loader: match.hasLoader || !!match.clientLoader,
+      path: match.path,
+      shouldRevalidate: match.shouldRevalidate,
+    };
+    if (previous.length > 0) {
+      route.children = previous;
+    }
+    return [route];
+  }, [] as DataRouteObject[]);
+  const dataRouteMatcher = createDataRouteMatcher({}, payload.basename || "/");
+  dataRouteMatcher.update(routes);
+
+  const context: StaticHandlerContext = {
     get _deepestRenderedBoundaryId() {
       return decoded._deepestRenderedBoundaryId ?? null;
     },
@@ -575,6 +644,7 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     loaderHeaders: {},
     location: payload.location,
     statusCode: 200,
+    _match: (locationArg) => dataRouteMatcher.match(locationArg),
     matches: payload.matches.map((match) => ({
       params: match.params,
       pathname: match.pathname,
@@ -591,27 +661,7 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     })),
   };
 
-  const router = createStaticRouter(
-    payload.matches.reduceRight((previous, match) => {
-      const route: DataRouteObject = {
-        id: match.id,
-        action: match.hasAction || !!match.clientAction,
-        element: match.element,
-        errorElement: match.errorElement,
-        handle: match.handle,
-        hydrateFallbackElement: match.hydrateFallbackElement,
-        index: match.index,
-        loader: match.hasLoader || !!match.clientLoader,
-        path: match.path,
-        shouldRevalidate: match.shouldRevalidate,
-      };
-      if (previous.length > 0) {
-        route.children = previous;
-      }
-      return [route];
-    }, [] as DataRouteObject[]),
-    context,
-  );
+  const router = createStaticRouter(routes, context);
 
   const frameworkContext: FrameworkContextObject = {
     future: {},
@@ -643,11 +693,16 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
     <RSCRouterContext.Provider value={true}>
       <RSCRouterGlobalErrorBoundary location={payload.location}>
         <FrameworkContext.Provider value={frameworkContext}>
-          <StaticRouterProvider
-            context={context}
-            router={router}
-            hydrate={false}
-          />
+          {/* Initial route errors are handled by matchRSCServerRequest. */}
+          <RSCErrorAlreadyReportedContext.Provider
+            value={payload.errors != null && !decoded._isErrorRender}
+          >
+            <StaticRouterProvider
+              context={context}
+              router={router}
+              hydrate={false}
+            />
+          </RSCErrorAlreadyReportedContext.Provider>
         </FrameworkContext.Provider>
       </RSCRouterGlobalErrorBoundary>
     </RSCRouterContext.Provider>

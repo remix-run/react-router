@@ -28,6 +28,10 @@ instead of a [`history.pushState`](https://developer.mozilla.org/en-US/docs/Web/
 for client-side navigation redirects. Sets the status code and the [`Location`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Location)
 header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
 
+This utility accepts absolute URLs and can navigate to external domains, so
+the application should validate any user-supplied inputs rather than relying
+on React Router's internal navigation checks.
+
 ```tsx
 import { replace } from "react-router";
 

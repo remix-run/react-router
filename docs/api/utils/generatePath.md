@@ -24,13 +24,19 @@ https://github.com/remix-run/react-router/blob/main/packages/react-router/lib/ro
 
 Returns a path with params interpolated.
 
-Param values are percent-encoded for use in a path segment: characters that
-would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
+Named param values are percent-encoded for use in a path segment: characters
+that would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
 are escaped, while characters that RFC 3986 allows literally in a path
 segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
 encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
-delimiters and must be escaped. Splat (`*`) values are encoded per segment,
-preserving `/` separators.
+delimiters and must be escaped. Splat (`*`) values are pathnames and are
+encoded per segment the same way, preserving `/` separators, so pass decoded
+values (such as those from `useParams()`). URLs resolve `..` segments (even
+when percent-encoded), so this throws if a named param value would produce
+one, or if `..` segments in a splat value would climb above the splat.
+Leading URL separators and schemes are handled as best-effort hardening, so
+applications should still validate any user-supplied inputs (especially
+splat values).
 
 See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
 
@@ -40,6 +46,7 @@ import { generatePath } from "react-router";
 generatePath("/users/:id", { id: "123" }); // "/users/123"
 generatePath("/files/:name", { name: "a b" }); // "/files/a%20b"
 generatePath("/releases/:v", { v: "1.0.0+1" }); // "/releases/1.0.0+1"
+generatePath("/files/*", { "*": "a b/c?d" }); // "/files/a%20b/c%3Fd"
 ```
 
 ## Signature

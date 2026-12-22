@@ -61,6 +61,43 @@ templates.forEach((template) => {
       await workflow({ isRsc, page, edit, url });
     });
 
+    test("loads a component created through a cyclic import", async ({
+      page,
+      edit,
+      $,
+    }) => {
+      await edit({
+        "app/cyclic-counter.tsx": tsx`
+          import { useState } from "react";
+          export { Counter } from "./create-counter";
+
+          export function createCounter() {
+            return function Counter() {
+              const [count] = useState(0);
+              return <button>Count: {count}</button>;
+            };
+          }
+        `,
+        "app/create-counter.ts": tsx`
+          import { createCounter } from "./cyclic-counter";
+          export const Counter = createCounter();
+        `,
+      });
+
+      const port = await getPort();
+      const url = `http://localhost:${port}`;
+      const dev = $(`pnpm dev --port ${port}`);
+      await Stream.match(dev.stdout, url);
+      await page.goto(url);
+
+      const type = await page.evaluate(async (moduleUrl) => {
+        const { Counter } = await import(moduleUrl);
+        return typeof Counter;
+      }, "/app/cyclic-counter.tsx");
+      expect(type).toBe("function");
+      expect(page.errors).toEqual([]);
+    });
+
     test("express", async ({ page, edit, $ }) => {
       await edit({
         "server.mjs": isRsc ? Express.rsc() : Express.server(),
@@ -360,3 +397,108 @@ async function workflow({
 
   expect(page.errors).toEqual([]);
 }
+
+templates.forEach((template) => {
+  test.describe(`${template.displayName} - HDR with shouldRevalidate`, () => {
+    test.use({
+      template: template.name,
+      files: {
+        "app/routes/parent.tsx": tsx`
+          import { Outlet, useLoaderData } from "react-router";
+
+          // Counted on globalThis so the count survives module re-evaluation
+          export function loader() {
+            globalThis.parentCount = (globalThis.parentCount ?? 0) + 1;
+            return globalThis.parentCount;
+          }
+
+          export default function Parent() {
+            return (
+              <>
+                <p data-parent-count>{useLoaderData<typeof loader>()}</p>
+                <Outlet />
+              </>
+            );
+          }
+        `,
+        "app/routes/parent.child.tsx": tsx`
+          import { Form, useLoaderData } from "react-router";
+
+          export function loader() {
+            globalThis.childCount = (globalThis.childCount ?? 0) + 1;
+            return { revision: "HDR: 0", childCount: globalThis.childCount };
+          }
+
+          export function action() {
+            return null;
+          }
+
+          export function shouldRevalidate() {
+            return false;
+          }
+
+          export default function Child() {
+            const { revision, childCount } = useLoaderData<typeof loader>();
+            return (
+              <div id="child">
+                <p data-revision>{revision}</p>
+                <p data-child-count>{childCount}</p>
+                <input />
+                <Form method="post">
+                  <button type="submit">Submit</button>
+                </Form>
+              </div>
+            );
+          }
+        `,
+      },
+    });
+
+    test("refreshes an edited loader whose shouldRevalidate returns false", async ({
+      page,
+      edit,
+      $,
+    }) => {
+      const port = await getPort();
+      const url = `http://localhost:${port}`;
+
+      const dev = $(`pnpm dev --port ${port}`);
+      await Stream.match(dev.stdout, url);
+
+      await page.goto(`${url}/parent/child`, { waitUntil: "networkidle" });
+      const revision = page.locator("#child [data-revision]");
+      const childCount = page.locator("#child [data-child-count]");
+      const parentCount = page.locator("[data-parent-count]");
+      const input = page.locator("#child input");
+      await expect(revision).toHaveText("HDR: 0");
+      await input.fill("stateful");
+
+      await edit({
+        "app/routes/parent.child.tsx": (contents) =>
+          contents.replace("HDR: 0", "HDR: 1"),
+      });
+      await page.waitForLoadState("networkidle");
+      await expect(revision).toHaveText("HDR: 1");
+      await expect(input).toHaveValue("stateful");
+
+      // A second edit refreshes again
+      await edit({
+        "app/routes/parent.child.tsx": (contents) =>
+          contents.replace("HDR: 1", "HDR: 2"),
+      });
+      await page.waitForLoadState("networkidle");
+      await expect(revision).toHaveText("HDR: 2");
+      await expect(input).toHaveValue("stateful");
+
+      // Afterwards, ordinary revalidation respects shouldRevalidate again
+      const parentCountBefore = Number(await parentCount.textContent());
+      const childCountBefore = await childCount.textContent();
+      await page.getByRole("button", { name: "Submit" }).click();
+      await expect(parentCount).toHaveText(String(parentCountBefore + 1));
+      await expect(childCount).toHaveText(childCountBefore!);
+      await expect(revision).toHaveText("HDR: 2");
+      await expect(input).toHaveValue("stateful");
+      expect(page.errors).toEqual([]);
+    });
+  });
+});

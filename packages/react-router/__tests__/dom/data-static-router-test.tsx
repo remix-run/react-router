@@ -8,14 +8,18 @@ import type { StaticHandlerContext } from "../../index";
 import {
   Form,
   Link,
+  NavLink,
   Outlet,
   useLoaderData,
   useLocation,
   useMatches,
+  useBlocker,
+  useRouteError,
   createStaticHandler,
   createStaticRouter,
   StaticRouterProvider,
 } from "../../index";
+import { getStaticContextFromError } from "../../lib/router/router";
 
 beforeEach(() => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -23,6 +27,79 @@ beforeEach(() => {
 });
 
 describe("A <StaticRouterProvider>", () => {
+  it("renders an unblocked blocker without registering it on the server", async () => {
+    let shouldBlock = jest.fn(() => true);
+    let routes = [
+      {
+        path: "/",
+        Component() {
+          let blocker = useBlocker(shouldBlock);
+          return <p>{blocker.state}</p>;
+        },
+      },
+    ];
+    let { query } = createStaticHandler(routes);
+    let context = (await query(
+      new Request("http://localhost/"),
+    )) as StaticHandlerContext;
+    let router = createStaticRouter(routes, context);
+
+    let html = ReactDOMServer.renderToString(
+      <StaticRouterProvider
+        router={router}
+        context={context}
+        hydrate={false}
+      />,
+    );
+
+    expect(html).toBe("<p>unblocked</p>");
+    expect(shouldBlock).not.toHaveBeenCalled();
+    expect(router.state.blockers.size).toBe(0);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("reuses the static handler route matcher", async () => {
+    let { query } = createStaticHandler([
+      {
+        id: "parent",
+        path: "parent",
+        children: [
+          { id: "child", path: "child" },
+          { id: "other", path: "other" },
+        ],
+      },
+    ]);
+    let context = (await query(
+      new Request("http://localhost/parent/child"),
+    )) as StaticHandlerContext;
+    expect(typeof context._match).toBe("function");
+    let otherElement = <h1>Other</h1>;
+
+    // This route tree is intentionally invalid so compiling a new matcher for
+    // it would throw instead of reusing the static handler matcher.
+    let router = createStaticRouter(
+      [
+        {
+          id: "parent",
+          path: "parent",
+          children: [
+            { id: "child", path: "/absolute" },
+            { id: "other", path: "other", element: otherElement },
+          ],
+        },
+      ],
+      context,
+    );
+
+    let matches = router.match("/parent/other");
+    expect(matches?.map((match) => match.route.id)).toEqual([
+      "parent",
+      "other",
+    ]);
+    expect(matches?.[1].route.element).toBe(otherElement);
+  });
+
   it("renders an initialized router", async () => {
     let hooksData1: {
       location: ReturnType<typeof useLocation>;
@@ -1258,6 +1335,77 @@ describe("A <StaticRouterProvider>", () => {
     );
   });
 
+  it("is defensive against leading double slashes in request URLs", async () => {
+    let routes = [
+      {
+        path: "*",
+        element: (
+          <>
+            <NavLink to="?tab=1">Query link</NavLink>
+            <NavLink to="#section">Hash link</NavLink>
+          </>
+        ),
+      },
+    ];
+    let { query } = createStaticHandler(routes);
+
+    for (let pathname of ["//", "//about"]) {
+      let context = (await query(
+        new Request(`http://localhost${pathname}`),
+      )) as StaticHandlerContext;
+      let router = createStaticRouter(routes, context);
+
+      let html = ReactDOMServer.renderToStaticMarkup(
+        <React.StrictMode>
+          <StaticRouterProvider
+            router={router}
+            context={context}
+            hydrate={false}
+          />
+        </React.StrictMode>,
+      );
+
+      expect(html).toBe(
+        `<a aria-current="page" class="active" href="${pathname}?tab=1" data-discover="true">Query link</a>` +
+          `<a aria-current="page" class="active" href="${pathname}#section" data-discover="true">Hash link</a>`,
+      );
+      expect(router.encodeLocation(pathname)).toEqual({
+        pathname,
+        search: "",
+        hash: "",
+      });
+    }
+  });
+
+  it("encodes mixed leading separators in router.encodeLocation", async () => {
+    let routes = [{ path: "/", element: <h1>Home</h1> }];
+    let context = (await createStaticHandler(routes).query(
+      new Request("http://localhost/"),
+    )) as StaticHandlerContext;
+    let router = createStaticRouter(routes, context);
+
+    expect(router.encodeLocation("//about?tab=1#top")).toEqual({
+      pathname: "//about",
+      search: "?tab=1",
+      hash: "#top",
+    });
+    expect(router.encodeLocation("\\\\about")).toEqual({
+      pathname: "//about",
+      search: "",
+      hash: "",
+    });
+    expect(router.encodeLocation("/\\about")).toEqual({
+      pathname: "//about",
+      search: "",
+      hash: "",
+    });
+    expect(router.encodeLocation("\\/about")).toEqual({
+      pathname: "//about",
+      search: "",
+      hash: "",
+    });
+  });
+
   describe("boundary tracking", () => {
     it("tracks the deepest boundary during render", async () => {
       let routes = [
@@ -1403,6 +1551,74 @@ describe("A <StaticRouterProvider>", () => {
       );
       expect(html).toMatchInlineSnapshot(`"<h1>👋</h1>"`);
       expect(context._deepestRenderedBoundaryId).toBe("0");
+    });
+
+    it("does not overwrite _deepestRenderedBoundaryId with a boundary already rendering a data error", async () => {
+      function ChildErrorBoundary(): React.ReactElement {
+        throw new Error("Child boundary crashed!");
+      }
+
+      function RootErrorBoundary() {
+        let error = useRouteError() as Error;
+        return <p>Root caught: {error.message}</p>;
+      }
+
+      let routes = [
+        {
+          id: "root",
+          path: "/",
+          element: <Outlet />,
+          errorElement: <RootErrorBoundary />,
+          children: [
+            {
+              id: "child",
+              path: "child",
+              loader() {
+                throw new Error("Child loader failed!");
+              },
+              element: <h1>Child</h1>,
+              errorElement: <ChildErrorBoundary />,
+            },
+          ],
+        },
+      ];
+
+      let { query, dataRoutes } = createStaticHandler(routes);
+      let context = (await query(
+        new Request("http://localhost/child", {
+          signal: new AbortController().signal,
+        }),
+      )) as StaticHandlerContext;
+
+      let caughtError: unknown;
+      try {
+        ReactDOMServer.renderToStaticMarkup(
+          <StaticRouterProvider
+            router={createStaticRouter(dataRoutes, context)}
+            context={context}
+            hydrate={false}
+          />,
+        );
+      } catch (e) {
+        caughtError = e;
+      }
+
+      expect((caughtError as Error).message).toBe("Child boundary crashed!");
+      expect(context._deepestRenderedBoundaryId).toBe("root");
+
+      let secondContext = getStaticContextFromError(
+        dataRoutes,
+        context,
+        caughtError,
+      );
+      let html = ReactDOMServer.renderToStaticMarkup(
+        <StaticRouterProvider
+          router={createStaticRouter(dataRoutes, secondContext)}
+          context={secondContext}
+          hydrate={false}
+        />,
+      );
+      expect(html).toBe("<p>Root caught: Child boundary crashed!</p>");
     });
   });
 });

@@ -52,6 +52,7 @@ type ViteConfigBuildArgs = {
   assetsInlineLimit?: number;
   assetsDir?: string;
   cssCodeSplit?: boolean;
+  sourcemap?: boolean | "inline" | "hidden";
 };
 
 type ViteConfigBaseArgs = {
@@ -87,14 +88,17 @@ export const viteConfig = {
     assetsInlineLimit,
     assetsDir,
     cssCodeSplit,
+    sourcemap,
   }: ViteConfigBuildArgs = {}) => {
     return dedent`
       build: {
+        reportCompressedSize: false,
         assetsInlineLimit: ${assetsInlineLimit ?? "undefined"},
         assetsDir: ${assetsDir ? `"${assetsDir}"` : "undefined"},
         cssCodeSplit: ${
           cssCodeSplit !== undefined ? cssCodeSplit : "undefined"
         },
+        sourcemap: ${JSON.stringify(sourcemap)},
       },
     `;
   },
@@ -310,6 +314,26 @@ export const build = ({
   });
 };
 
+export const viteBuild = ({
+  cwd,
+  timeout = 20_000,
+}: {
+  cwd: string;
+  timeout?: number;
+}) => {
+  let nodeBin = process.argv[0];
+  let viteBin = "node_modules/vite/bin/vite.js";
+
+  return spawnSync(nodeBin, [viteBin, "build"], {
+    cwd,
+    timeout,
+    env: {
+      ...process.env,
+      ...colorEnv,
+    },
+  });
+};
+
 export const reactRouterServe = async ({
   cwd,
   port,
@@ -373,7 +397,12 @@ type ServerArgs = {
 export const createDev =
   (nodeArgs: string[]) =>
   async ({ cwd, port, env, basename }: ServerArgs): Promise<() => unknown> => {
-    let proc = node(nodeArgs, { cwd, env });
+    // Reused workers can inherit production mode from earlier fixtures. Dev
+    // servers need a predictable default, while production runners opt in.
+    let proc = node(nodeArgs, {
+      cwd,
+      env: { NODE_ENV: "development", ...env },
+    });
     await waitForServer(proc, { port, basename });
     return () => proc.kill();
   };
@@ -556,6 +585,7 @@ async function waitForServer(
         args.basename ?? "/favicon.ico"
       }`,
     ],
+    interval: 50,
     timeout: platform() === "win32" ? 20000 : 10000,
   }).catch((err) => {
     let stdout = devStdout();

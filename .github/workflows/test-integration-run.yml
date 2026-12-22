@@ -16,30 +16,48 @@ on:
         required: false
         type: number
         default: 30
+      react_version:
+        description: "Test against this React version instead of the catalog's"
+        required: false
+        type: string
+        default: ""
+      shards:
+        description: "Number of duration-balanced shards to split tests across"
+        required: false
+        type: number
+        default: 1
+      browser_only:
+        description: "Skip server/build/typegen-only test files that never open a browser"
+        required: false
+        type: boolean
+        default: false
 
 env:
   CI: true
+  # Disable build caching for now: we've seen cache hits with missing build outputs.
+  WIREIT_CACHE: none
 
 jobs:
   integration:
-    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}"
+    name: "${{ inputs.os }} / node@${{ inputs.node_version }} / ${{ inputs.browser }}${{ inputs.react_version && format(' / react@{0}', inputs.react_version) || '' }}${{ inputs.shards > 1 && format(' ({0}/{1})', matrix.shard, inputs.shards) || '' }}"
 
     runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards == 8 && '[1,2,3,4,5,6,7,8]' || inputs.shards == 6 && '[1,2,3,4,5,6]' || inputs.shards == 4 && '[1,2,3,4]' || inputs.shards == 3 && '[1,2,3]' || inputs.shards == 2 && '[1,2]' || '[1]') }}
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6.0.9
+        uses: pnpm/action-setup@v6.1.1
 
       - name: Setup node ${{ inputs.node_version }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node_version }}
           cache: "pnpm"
-
-      - name: Setup wireit cache
-        uses: google/wireit@setup-github-actions-caching/v2.0.4
 
       - name: Disable GitHub Actions Annotations
         run: |
@@ -48,11 +66,63 @@ jobs:
           echo "::remove-matcher owner=eslint-stylish::"
 
       - name: Install deps
+        if: inputs.react_version == ''
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright
-        run: npx playwright install --with-deps ${{ inputs.browser }}
+      - name: Install deps with React ${{ inputs.react_version }}
+        if: inputs.react_version != ''
+        env:
+          REACT_VERSION: ${{ inputs.react_version }}
+        run: scripts/use-react-version.sh "$REACT_VERSION"
+
+      - name: Get Playwright version
+        id: playwright
+        shell: bash
+        run: |
+          version=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        if: inputs.browser != 'msedge'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~/AppData/Local/ms-playwright
+          key: playwright-v2-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Playwright (${{ inputs.browser }})
+        if: inputs.browser != 'msedge' && steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install ${{ inputs.browser }}
+
+      - name: Ensure Microsoft Edge is installed
+        if: inputs.browser == 'msedge'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")) {
+            pnpm exec playwright install --with-deps msedge
+          } else {
+            Write-Host "Using preinstalled Microsoft Edge"
+          }
+
+      - name: Build packages
+        if: inputs.shards > 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+        run: pnpm build
+
+      - name: Run Integration Tests ${{ inputs.browser }} (shard ${{ matrix.shard }}/${{ inputs.shards }})
+        if: inputs.shards > 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+        run: "node integration/helpers/shard.mjs --shard=${{ matrix.shard }}/${{ inputs.shards }} ${{ inputs.browser_only && '--browser-only' || '' }} --project=${{ inputs.browser }}"
+        timeout-minutes: ${{inputs.timeout}}
 
       - name: Run Integration Tests ${{ inputs.browser }}
+        if: inputs.shards == 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: "pnpm test:integration --project=${{ inputs.browser }}"
         timeout-minutes: ${{inputs.timeout}}

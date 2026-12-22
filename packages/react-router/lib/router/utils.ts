@@ -1,7 +1,8 @@
 import * as React from "react";
 import type { Equal, Expect } from "../types/utils";
-import type { Location, Path, To } from "./history";
+import type { Action as NavigationType, Location, Path, To } from "./history";
 import { invariant, parsePath, warning } from "./history";
+import { validateDocumentNavigationTarget } from "./navigation";
 import {
   ABSOLUTE_URL_REGEX,
   normalizeProtocolRelativeUrl,
@@ -283,6 +284,13 @@ interface DataFunctionArgs<Context> {
    * In Framework mode, this is a normalized URL with React-Router-specific
    * implementation details removed (`.data` suffixes, `index`/`_routes` search
    * params). For the raw incoming URL, use `request.url`.
+   *
+   * This normalization preserves standard URL pathname encoding and casing.
+   * For example, a request to `/%61dmin.data` produces a `url.pathname` of
+   * `/%61dmin`. This is not a canonical representation of the matched route.
+   * For authorization, attach {@link https://reactrouter.com/how-to/middleware#authentication server middleware}
+   * to the protected route or a common ancestor instead of relying on literal
+   * pathname-prefix comparisons.
    */
   url: URL;
   /**
@@ -514,6 +522,17 @@ export interface DataStrategyMatch extends RouteMatch<string, DataRouteObject> {
   ) => Promise<DataStrategyResult>;
 }
 
+/**
+ * The operation that initiated a data strategy execution. Static handler
+ * executions use `"static"`.
+ */
+export type DataStrategyInitiator =
+  | "initialization"
+  | "navigation"
+  | "fetcher"
+  | "revalidation"
+  | "static";
+
 export interface DataStrategyFunctionArgs<
   Context = DefaultContext,
 > extends DataFunctionArgs<Context> {
@@ -525,8 +544,23 @@ export interface DataStrategyFunctionArgs<
     cb: DataStrategyFunction<Context>,
   ) => Promise<Record<string, DataStrategyResult>>;
   /**
-   * The key of the fetcher we are calling `dataStrategy` for, otherwise `null`
-   * for navigational executions
+   * The operation that initiated this data strategy execution
+   *
+   * This field is experimental and subject to breaking changes.
+   */
+  unstable_initiator: DataStrategyInitiator;
+  /**
+   * The history action (`"PUSH"`, `"REPLACE"`, or `"POP"`) for a navigation-
+   * initiated execution, including fetchers reloaded by that navigation.
+   * `null` for initialization, fetcher, revalidation, and static executions.
+   *
+   * This field is experimental and subject to breaking changes.
+   */
+  unstable_navigationType: NavigationType | null;
+  /**
+   * The key of the fetcher targeted by this data strategy execution, otherwise
+   * `null`. Fetchers reloaded during a navigation or revalidation retain that
+   * `unstable_initiator` while providing their key here.
    */
   fetcherKey: string | null;
 }
@@ -544,6 +578,9 @@ export interface DataStrategyFunction<Context = DefaultContext> {
     args: DataStrategyFunctionArgs<Context>,
   ): Promise<Record<string, DataStrategyResult>>;
 }
+
+// Internal control flow for application-owned Framework discovery recovery.
+export class DiscoveryCancelledError extends Error {}
 
 export type PatchRoutesOnNavigationFunctionArgs = {
   signal: AbortSignal;
@@ -575,7 +612,8 @@ type UnsupportedLazyRouteObjectKey =
   | "path"
   | "id"
   | "index"
-  | "children";
+  | "children"
+  | "unstable_validateParams";
 const unsupportedLazyRouteObjectKeys = new Set<UnsupportedLazyRouteObjectKey>([
   "lazy",
   "caseSensitive",
@@ -583,6 +621,7 @@ const unsupportedLazyRouteObjectKeys = new Set<UnsupportedLazyRouteObjectKey>([
   "id",
   "index",
   "children",
+  "unstable_validateParams",
 ]);
 export function isUnsupportedLazyRouteObjectKey(
   key: string,
@@ -609,6 +648,7 @@ const unsupportedLazyRouteFunctionKeys =
     "index",
     "middleware",
     "children",
+    "unstable_validateParams",
   ]);
 export function isUnsupportedLazyRouteFunctionKey(
   key: string,
@@ -678,9 +718,14 @@ export type BaseRouteObject = {
   action?: ActionFunction | boolean;
   /**
    * The route shouldRevalidate function.
-   * See [`shouldRevalidate`](../../start/data/route-object#shouldRevalidate).
+   * See [`shouldRevalidate`](../../start/data/route-object#shouldrevalidate).
    */
   shouldRevalidate?: ShouldRevalidateFunction;
+  /**
+   * A map of route param names to regular expressions used to validate params
+   * after a route-pattern match.
+   */
+  unstable_validateParams?: Record<string, RegExp>;
   /**
    * The route handle.
    */
@@ -1145,7 +1190,7 @@ export function convertRouteMatchToUiMatch(
   };
 }
 
-interface RouteMeta<RouteObjectType extends RouteObject = RouteObject> {
+export interface RouteMeta<RouteObjectType extends RouteObject = RouteObject> {
   relativePath: string;
   caseSensitive: boolean;
   childrenIndex: number;
@@ -1199,10 +1244,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     };
 
     if (meta.relativePath.startsWith("/")) {
-      if (
-        !meta.relativePath.startsWith(parentPath) &&
-        hasParentOptionalSegments
-      ) {
+      let isValid = isAbsoluteChildPath(meta.relativePath, parentPath);
+      if (!isValid && hasParentOptionalSegments) {
         // If we're inside of a parent route that has optional segments, we don't
         // want to throw a hard error here because due to the route exploding
         // approach, some of the routes won't match by design and we can just
@@ -1211,7 +1254,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
         return;
       }
       invariant(
-        meta.relativePath.startsWith(parentPath),
+        isValid,
         `Absolute route path "${meta.relativePath}" nested under path ` +
           `"${parentPath}" is not valid. An absolute child route path ` +
           `must start with the combined path of all its parent routes.`,
@@ -1268,17 +1311,41 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   };
 
   routes.forEach((route, index) => {
+    assertOptionalSegmentLimit(route, parentsMeta);
+
     // coarse-grain check for optional params
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
     } else {
-      for (let exploded of explodeOptionalSegments(route.path)) {
-        flattenRoute(route, index, true, exploded);
+      let paths = explodeOptionalSegments(route.path);
+      // Invalid absolute variants are discarded. When the parent routes have no
+      // optional segments and no variant fits the parent path, the first one
+      // throws instead.
+      let discardInvalid =
+        _hasParentOptionalSegments ||
+        !route.path.startsWith("/") ||
+        paths.some((path) => isAbsoluteChildPath(path, parentPath));
+      for (let exploded of paths) {
+        flattenRoute(route, index, discardInvalid, exploded);
       }
     }
   });
 
   return branches;
+}
+
+// An absolute child path must start with its parent path at a segment
+// boundary, so `/users` is not a child of `/user`. `/files*` is the legacy
+// form of `/files/*`.
+function isAbsoluteChildPath(path: string, parentPath: string) {
+  let rest = path.slice(parentPath.length);
+  return (
+    path.startsWith(parentPath) &&
+    (parentPath.endsWith("/") ||
+      rest === "" ||
+      rest === "*" ||
+      rest.startsWith("/"))
+  );
 }
 
 /*
@@ -1295,7 +1362,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
  * - `/one/three/:four/:five`
  * - `/one/:two/three/:four/:five`
  */
-function explodeOptionalSegments(path: string): string[] {
+export function explodeOptionalSegments(path: string): string[] {
   let segments = path.split("/");
   if (segments.length === 0) return [];
 
@@ -1528,15 +1595,49 @@ export function encodePathParam(value: string): string {
 }
 
 /**
+ * Encodes a splat value one segment at a time, preserving `/` separators.
+ * `.` and `..` segments are left for the URL to resolve like any pathname, but
+ * throws if a `..` would climb above the splat itself.
+ *
+ * @param value The splat value to encode.
+ * @returns The encoded splat value.
+ */
+export function encodeSplatParam(value: string): string {
+  let depth = 0;
+  return value
+    .split("/")
+    .map((segment) => {
+      if (segment === "..") {
+        invariant(
+          depth > 0,
+          `Splat param "${value}" cannot navigate above the splat with ".." segments`,
+        );
+        depth--;
+      } else if (segment !== ".") {
+        // Empty segments count too, matching how URL parsers resolve `..`
+        depth++;
+      }
+      return encodePathParam(segment);
+    })
+    .join("/");
+}
+
+/**
  * Returns a path with params interpolated.
  *
- * Param values are percent-encoded for use in a path segment: characters that
- * would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
+ * Named param values are percent-encoded for use in a path segment: characters
+ * that would change the URL structure (`/`, `?`, `#`, `%`, whitespace, non-ASCII)
  * are escaped, while characters that RFC 3986 allows literally in a path
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
- * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators.
+ * delimiters and must be escaped. Splat (`*`) values are pathnames and are
+ * encoded per segment the same way, preserving `/` separators, so pass decoded
+ * values (such as those from `useParams()`). URLs resolve `..` segments (even
+ * when percent-encoded), so this throws if a named param value would produce
+ * one, or if `..` segments in a splat value would climb above the splat.
+ * Leading URL separators and schemes are handled as best-effort hardening, so
+ * applications should still validate any user-supplied inputs (especially
+ * splat values).
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -1546,6 +1647,7 @@ export function encodePathParam(value: string): string {
  * generatePath("/users/:id", { id: "123" }); // "/users/123"
  * generatePath("/files/:name", { name: "a b" }); // "/files/a%20b"
  * generatePath("/releases/:v", { v: "1.0.0+1" }); // "/releases/1.0.0+1"
+ * generatePath("/files/*", { "*": "a b/c?d" }); // "/files/a%20b/c%3Fd"
  *
  * @public
  * @category Utils
@@ -1582,8 +1684,8 @@ export function generatePath<Path extends string>(
 
       // only apply the splat if it's the last segment
       if (isLastSegment && segment === "*") {
-        // Apply the splat
-        return stringify(params["*" as keyof typeof params]);
+        // Apply the splat, encoding each segment while preserving separators
+        return encodeSplatParam(stringify(params["*" as keyof typeof params]));
       }
 
       const keyMatch = segment.match(/^:([\w-]+)(\??)(.*)/);
@@ -1591,7 +1693,14 @@ export function generatePath<Path extends string>(
         const [, key, optional, suffix] = keyMatch;
         let param = params[key as keyof typeof params];
         invariant(optional === "?" || param != null, `Missing ":${key}" param`);
-        return encodePathParam(stringify(param)) + suffix;
+        let result = encodePathParam(stringify(param)) + suffix;
+        // URLs resolve `..` (even as `%2E%2E`) by removing the preceding
+        // segment, so no encoding can preserve it as a literal param value
+        invariant(
+          result !== "..",
+          `Param ":${key}" cannot produce a ".." path segment`,
+        );
+        return result;
       }
 
       // Remove any optional markers from optional static segments
@@ -1600,7 +1709,14 @@ export function generatePath<Path extends string>(
     // Remove empty segments
     .filter((segment) => !!segment);
 
-  return prefix + segments.join("/");
+  // Leading separators must not produce a protocol-relative URL.
+  let result = (prefix + segments.join("/")).replace(/^[\\/]{2,}/, "/");
+  if (!prefix && (path.startsWith(":") || path === "*")) {
+    // Escape a leading URL scheme introduced by a relative pattern's params.
+    result = result.replace(/^([a-z][a-z0-9+.-]*):/i, "$1%3A");
+  }
+  validateDocumentNavigationTarget(result);
+  return result;
 }
 
 /**
@@ -1646,13 +1762,38 @@ export interface PathMatch<ParamKey extends string = string> {
   pattern: PathPattern;
 }
 
-type Mutable<T> = {
+export type Mutable<T> = {
   -readonly [P in keyof T]: T[P];
 };
+
+const MAX_OPTIONAL_PATH_SEGMENTS = 12;
+
+// Each optional segment doubles the branches generated for a route, and child
+// routes are expanded once per variant of their parents, so the limit counts
+// the optional segments of a route path together with those of its parents.
+export function assertOptionalSegmentLimit<
+  RouteObjectType extends RouteObject = RouteObject,
+>(route: RouteObjectType, parentsMeta: RouteMeta<RouteObjectType>[]): void {
+  let optionalSegments = countOptionalSegments(route.path);
+  for (let meta of parentsMeta) {
+    optionalSegments += countOptionalSegments(meta.route.path);
+  }
+  invariant(
+    optionalSegments <= MAX_OPTIONAL_PATH_SEGMENTS,
+    `Route path ${JSON.stringify(route.path)} exceeds the limit of ` +
+      `${MAX_OPTIONAL_PATH_SEGMENTS} optional segments, counting its parent routes.`,
+  );
+}
+
+function countOptionalSegments(path: string | undefined): number {
+  return path ? path.split("?").length - 1 : 0;
+}
 
 /**
  * Performs pattern matching on a URL pathname and returns information about
  * the match.
+ *
+ * Throws if the pattern contains more than 12 optional (`?`) markers.
  *
  * @public
  * @category Utils
@@ -1672,8 +1813,15 @@ export function matchPath<Path extends string>(
     pattern = { path: pattern, caseSensitive: false, end: true };
   }
 
+  let { path } = pattern;
+  if (countOptionalSegments(path) > MAX_OPTIONAL_PATH_SEGMENTS) {
+    throw new Error(
+      `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
+    );
+  }
+
   let [matcher, compiledParams] = compilePath(
-    pattern.path,
+    path,
     pattern.caseSensitive,
     pattern.end,
   );
@@ -1691,7 +1839,7 @@ function matchPathImpl<Path extends string>(
   if (!match) return null;
 
   let matchedPathname = match[0];
-  let pathnameBase = matchedPathname.replace(/(.)\/+$/, "$1");
+  let pathnameBase = removeTrailingSlash(matchedPathname, 1);
   let captureGroups = match.slice(1);
   let params: Params = compiledParams.reduce<Mutable<Params>>(
     (memo, { paramName, isOptional }, index) => {
@@ -1699,9 +1847,10 @@ function matchPathImpl<Path extends string>(
       // instead of using params["*"] later because it will be decoded then
       if (paramName === "*") {
         let splatValue = captureGroups[index] || "";
-        pathnameBase = matchedPathname
-          .slice(0, matchedPathname.length - splatValue.length)
-          .replace(/(.)\/+$/, "$1");
+        pathnameBase = removeTrailingSlash(
+          matchedPathname.slice(0, matchedPathname.length - splatValue.length),
+          1,
+        );
       }
 
       const value = captureGroups[index];
@@ -1768,7 +1917,7 @@ export function compilePath(
           return "/([^\\/]+)";
         },
       ) // Dynamic segment
-      .replace(/\/([\w-]+)\?(?=\/|$|\()/g, "(?:/$1)?"); // Optional static segment (non-capturing)
+      .replace(/\/((?:[^/?()[\]*^\\]|\\.)+)\?(?=\/|$|\()/g, "(?:/$1)?"); // Optional static segment (non-capturing)
 
   if (path.endsWith("*")) {
     params.push({ paramName: "*" });
@@ -1854,6 +2003,48 @@ export function prependBasename({
 
 export const isAbsoluteUrl = (url: string) => ABSOLUTE_URL_REGEX.test(url);
 
+// Resolve a mask the way `<Link mask>` renders its href and `navigate()` writes
+// it to history, so both produce the same URL.  A relative mask pathname
+// resolves from the root; only a mask without a pathname (search or hash only)
+// keeps the current mask's pathname (without the basename).  The current mask's
+// search and hash are never inherited.  The basename is then prepended.
+export function resolveMask(
+  mask: To,
+  currentMaskPathname: string | undefined,
+  basename: string,
+): Path {
+  let path = resolveTo(
+    trimAbsoluteMask(mask, basename) ?? mask,
+    [],
+    currentMaskPathname ?? "/",
+    true,
+  );
+  if (basename !== "/") {
+    path.pathname = prependBasename({ basename, pathname: path.pathname });
+  }
+  return path;
+}
+
+// Trim an explicit http(s) mask URL to its path, search and hash so it resolves
+// like a path mask, stripping the basename when it already has it so it isn't
+// prepended twice.  Anything else returns `null` and resolves as a path.
+function trimAbsoluteMask(mask: To, basename: string): Path | null {
+  if (typeof mask !== "string" || !/^https?:\/\//i.test(mask)) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(mask);
+  } catch {
+    return null;
+  }
+  return {
+    pathname: stripBasename(url.pathname, basename) ?? url.pathname,
+    search: url.search,
+    hash: url.hash,
+  };
+}
+
 /**
  * Returns a resolved {@link Path} object relative to the given pathname.
  *
@@ -1874,7 +2065,7 @@ export function resolvePath(to: To, fromPathname = "/"): Path {
   let pathname: string;
   if (toPathname) {
     toPathname = removeDoubleSlashes(toPathname);
-    if (toPathname.startsWith("/")) {
+    if (toPathname.startsWith("/") || toPathname.startsWith("\\")) {
       pathname = resolvePathname(toPathname.substring(1), "/");
     } else {
       pathname = resolvePathname(toPathname, fromPathname);
@@ -2051,8 +2242,14 @@ export const removeDoubleSlashes = (path: string): string =>
 export const joinPaths = (paths: string[]): string =>
   removeDoubleSlashes(paths.join("/"));
 
-export const removeTrailingSlash = (path: string): string =>
-  path.replace(/\/+$/, "");
+// Scan from the end to avoid repeated RegExp work on long paths.
+export function removeTrailingSlash(path: string, minLength = 0): string {
+  let end = path.length;
+  while (end > minLength && path.charCodeAt(end - 1) === 47) {
+    end--;
+  }
+  return end === path.length ? path : path.slice(0, end);
+}
 
 export const normalizePathname = (pathname: string): string =>
   removeTrailingSlash(pathname).replace(/^\/*/, "/");
@@ -2136,7 +2333,8 @@ export type RedirectFunction = (
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { redirect } from "react-router";
@@ -2161,15 +2359,18 @@ export type RedirectFunction = (
  * header.
  */
 export const redirect: RedirectFunction = (url, init = 302) => {
+  validateDocumentNavigationTarget(url);
   let responseInit = init;
   if (typeof responseInit === "number") {
     responseInit = { status: responseInit };
-  } else if (typeof responseInit.status === "undefined") {
-    responseInit.status = 302;
   }
 
   let headers = new Headers(responseInit.headers);
   headers.set("Location", url);
+
+  if (typeof responseInit.status === "undefined") {
+    responseInit = { ...responseInit, status: 302 };
+  }
 
   return new Response(null, { ...responseInit, headers });
 };
@@ -2181,7 +2382,8 @@ export const redirect: RedirectFunction = (url, init = 302) => {
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * ```tsx filename=routes/logout.tsx
  * import { redirectDocument } from "react-router";
@@ -2219,6 +2421,10 @@ export const redirectDocument: RedirectFunction = (url, init) => {
  * instead of a [`history.pushState`](https://developer.mozilla.org/en-US/docs/Web/API/History/pushState)
  * for client-side navigation redirects. Sets the status code and the [`Location`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Location)
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
+ *
+ * This utility accepts absolute URLs and can navigate to external domains, so
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { replace } from "react-router";
