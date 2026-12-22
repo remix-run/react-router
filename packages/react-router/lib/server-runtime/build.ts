@@ -23,8 +23,9 @@ export interface ServerBuild {
   };
   routes: ServerRouteManifest;
   assets: AssetsManifest;
-  // `| undefined` is required to ensure compatibility with TypeScript's
-  // `exactOptionalPropertyTypes` option
+  // Optional properties include `| undefined` so the generated
+  // `virtual:react-router/server-build` module type, which declares every key,
+  // is assignable to `ServerBuild` under `exactOptionalPropertyTypes`
   basename?: string | undefined;
   publicPath: string;
   assetsBuildDirectory: string;
@@ -37,19 +38,17 @@ export interface ServerBuild {
    * The origin to use for server requests in API-only mode.
    * @internal
    */
-  unstable_apiServerOrigin?: string;
+  unstable_apiServerOrigin?: string | undefined;
   /**
    * Whether production document rendering is disabled while data and route
    * discovery requests remain supported.
    * @internal
    */
-  unstable_apiOnly?: boolean;
+  unstable_apiOnly?: boolean | undefined;
   unstable_getCriticalCss?:
     | ((args: {
         pathname: string;
       }) => OptionalCriticalCss | Promise<OptionalCriticalCss>)
-    // `| undefined` is required to ensure compatibility with TypeScript's
-    // `exactOptionalPropertyTypes` option
     | undefined;
   /**
    * @deprecated This is now done via a custom header during prerendering
@@ -60,7 +59,7 @@ export interface ServerBuild {
     mode: "lazy" | "initial";
     manifestPath: string;
   };
-  allowedActionOrigins?: string[] | false;
+  allowedActionOrigins?: string[] | false | undefined;
 }
 
 export interface HandleDocumentRequestFunction {

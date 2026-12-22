@@ -794,7 +794,10 @@ test.describe("typegen", () => {
         "app/handler.ts": tsx`
           import { createRequestHandler } from "react-router";
           import * as serverBuild from "virtual:react-router/server-build";
-          export default createRequestHandler(serverBuild);
+          export const staticHandler = createRequestHandler(serverBuild);
+          export const dynamicHandler = createRequestHandler(
+            () => import("virtual:react-router/server-build")
+          );
         `,
         "tsconfig.json": (contents) => {
           const tsconfig = JSON.parse(contents);
