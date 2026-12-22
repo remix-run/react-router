@@ -47,6 +47,7 @@ import type { RouteModules } from "../dom/ssr/routeModules";
 import { populateRSCRouteModules } from "./route-modules";
 import {
   URL_LIMIT,
+  getManifestPath,
   getManifestPathsParam,
   getPathsWithAncestors,
   handleClientVersionMismatch,
@@ -401,6 +402,7 @@ function createRouterFromPayload({
         [path],
         createFromReadableStream,
         fetchImplementation,
+        payload.routeDiscovery.manifestPath,
         clientVersion,
         // If we're patching for a fetcher call, reload the current location.
         // Otherwise prefer any ongoing navigation location.
@@ -890,6 +892,8 @@ export function RSCHydratedRouter({
       return;
     }
 
+    let { manifestPath } = routeDiscovery;
+
     // Register a link href for patching
     function registerElement(el: Element) {
       let path =
@@ -936,6 +940,7 @@ export function RSCHydratedRouter({
           paths,
           createFromReadableStream,
           fetchImplementation,
+          manifestPath,
           clientVersion,
           null,
         );
@@ -1133,6 +1138,7 @@ let allRoutesDiscovered = false;
 
 function getManifestUrl(
   paths: string[],
+  manifestPath: string | undefined,
   clientVersion: string | undefined,
 ): URL | null {
   if (paths.length === 0) {
@@ -1140,15 +1146,25 @@ function getManifestUrl(
   }
 
   let url: URL;
-  if (paths.length === 1) {
-    url = new URL(`${paths[0]}.manifest`, window.location.origin);
+  if (manifestPath) {
+    let { basename } = (window as WindowWithRouterGlobals)
+      .__reactRouterDataRouter;
+    url = new URL(
+      getManifestPath(manifestPath, basename),
+      window.location.origin,
+    );
+    url.searchParams.set("paths", getManifestPathsParam(paths));
+  } else if (paths.length === 1) {
+    // Use `/_.manifest` for the root path, like `/_.rsc` data requests
+    let path = paths[0].endsWith("/") ? `${paths[0]}_` : paths[0];
+    url = new URL(`${path}.manifest`, window.location.origin);
   } else {
     const globalVar = window as WindowWithRouterGlobals;
     let basename = (globalVar.__reactRouterDataRouter.basename ?? "").replace(
       /^\/|\/$/g,
       "",
     );
-    url = new URL(`${basename}/.manifest`, window.location.origin);
+    url = new URL(`${basename}/_.manifest`, window.location.origin);
     url.searchParams.set("paths", getManifestPathsParam(paths));
   }
 
@@ -1163,6 +1179,7 @@ async function fetchAndApplyManifestPatches(
   paths: string[],
   createFromReadableStream: BrowserCreateFromReadableStreamFunction,
   fetchImplementation: (request: Request) => Promise<Response>,
+  manifestPath: string | undefined,
   clientVersion: string | undefined,
   errorReloadPath: string | null,
   signal?: AbortSignal,
@@ -1170,7 +1187,7 @@ async function fetchAndApplyManifestPatches(
 ) {
   paths = getPathsWithAncestors(paths);
 
-  let url = getManifestUrl(paths, clientVersion);
+  let url = getManifestUrl(paths, manifestPath, clientVersion);
   if (url == null) {
     return;
   }

@@ -166,6 +166,7 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
           rootDirectory,
           mode,
           watch,
+          rsc: true,
           validateConfig: (userConfig) => {
             let errors: string[] = [];
             if (userConfig.buildEnd) errors.push("buildEnd");

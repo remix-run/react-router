@@ -211,7 +211,7 @@ for (let implementation of implementations) {
     try {
       let manifestResponse = page.waitForResponse((response) => {
         let url = new URL(response.url());
-        return url.pathname === "/.manifest" && url.searchParams.has("paths");
+        return url.pathname === "/_.manifest" && url.searchParams.has("paths");
       });
       await page.goto(origin);
       await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();

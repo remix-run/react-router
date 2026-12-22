@@ -48,6 +48,7 @@ import {
   URL_LIMIT,
   MANIFEST_MATCH_COST_LIMIT,
   MANIFEST_PATH_THRESHOLD,
+  getManifestPath,
   getPathsWithAncestors,
   shouldUseInitialRouteDiscovery,
 } from "../dom/ssr/fog-of-war";
@@ -659,7 +660,12 @@ export type RouteDiscovery =
  * @param opts.requestContext An instance of {@link RouterContextProvider}
  * that should be created per request, to be passed to [`action`](../../start/data/route-object#action)s,
  * [`loader`](../../start/data/route-object#loader)s and [middleware](../../how-to/middleware).
- * @param opts.routeDiscovery The route discovery configuration, used to determine how the router should discover new routes during navigations.
+ * @param opts.routeDiscovery The route discovery configuration, used to determine
+ * how the router should discover new routes during navigations. Defaults to
+ * `{ mode: "lazy" }`, which requests route manifests from URLs ending in
+ * `.manifest`. Set `manifestPath` to a root-relative pathname (i.e.,
+ * `"/__manifest"`) to request them from that path, prefixed with the `basename`,
+ * instead. URLs ending in `.manifest` then match your routes like any other URL.
  * @param opts.routes Your {@link unstable_RSCRouteConfigEntry | route definitions}.
  * @param opts.streamTimeout The number of milliseconds to wait for the
  * [RSC](https://react.dev/reference/rsc/server-components) stream to finish
@@ -793,7 +799,9 @@ export async function matchRSCServerRequest({
   const temporaryReferences = createTemporaryReferenceSet();
 
   const requestUrl = new URL(request.url);
-  if (isManifestRequest(requestUrl)) {
+  let manifestPath =
+    routeDiscovery?.mode === "lazy" ? routeDiscovery.manifestPath : undefined;
+  if (isManifestRequest(requestUrl, manifestPath, basename)) {
     let response = await generateManifestResponse(
       routes,
       basename,
@@ -803,7 +811,8 @@ export async function matchRSCServerRequest({
       routeDiscovery,
       clientVersion,
     );
-    return response;
+    // Pass the manifest through SSR without rendering it to HTML
+    return tagResourceResponse(response);
   }
 
   let isDataRequest = isReactServerRequest(requestUrl);
@@ -1016,7 +1025,13 @@ async function generateManifestResponse(
             .map((path) => (path.startsWith("/") ? path : `/${path}`)),
         ),
       )
-    : [url.pathname.replace(/\.manifest$/, "")];
+    : routeDiscovery?.manifestPath
+      ? []
+      : [
+          url.pathname
+            .replace(/\/_\.manifest$/, "/")
+            .replace(/\.manifest$/, ""),
+        ];
   // Only use the core router for matching; getManifestRoute loads RSC lazy modules.
   let staticHandler =
     routes.length > 0
@@ -2033,7 +2048,7 @@ async function getAdditionalRoutePatches(
 }
 
 // The `.rsc` suffix is stripped from the request URL before it reaches here
-// and `.manifest` requests are handled separately. Any other suffix, such as
+// and manifest requests are handled separately. Any other suffix, such as
 // `.data`, is part of the path and only matches a route with that path.
 function getRSCNormalizedPath(request: Request) {
   return getNormalizedPath(request, { stripDataSuffix: false });
@@ -2043,8 +2058,16 @@ export function isReactServerRequest(url: URL) {
   return url.pathname.endsWith(".rsc");
 }
 
-export function isManifestRequest(url: URL) {
-  return url.pathname.endsWith(".manifest");
+function isManifestRequest(
+  url: URL,
+  manifestPath: string | undefined,
+  basename: string | undefined,
+) {
+  return manifestPath
+    ? // Encode the path the way the client does when it builds the request URL
+      url.pathname ===
+        new URL(getManifestPath(manifestPath, basename), url).pathname
+    : url.pathname.endsWith(".manifest");
 }
 
 function defaultOnError(error: unknown) {

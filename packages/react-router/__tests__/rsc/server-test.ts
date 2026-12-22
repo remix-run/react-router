@@ -476,6 +476,130 @@ describe("RSC server", () => {
       expect(match?.payload.type).toBe("manifest");
     });
 
+    test.each([
+      ["a manifest", "/path.manifest?version=current", 200],
+      ["a version mismatch", "/path.manifest?version=old", 204],
+      ["a URL over the limit", `/${"a".repeat(URL_LIMIT)}.manifest`, 400],
+    ])("passes %s through SSR", async (_, path, status) => {
+      let request = new Request(`https://remix.run${path}`);
+      let { response: serverResponse } = await matchManifestRequest(
+        request,
+        [],
+        "current",
+      );
+      let response = await routeRSCServerRequest({
+        request,
+        serverResponse,
+        createFromReadableStream() {
+          throw new Error("Should not decode as Flight");
+        },
+        renderHTML() {
+          throw new Error("Should not render HTML");
+        },
+      });
+
+      expect(response).toBe(serverResponse);
+      expect(response.status).toBe(status);
+    });
+
+    test.each([
+      ["/_.manifest", undefined],
+      ["/.manifest", undefined],
+      ["/base/_.manifest", "/base"],
+    ])("returns root route patches for %s", async (path, basename) => {
+      let { match } = await matchManifestRequest(
+        new Request(`https://remix.run${path}`),
+        [
+          { id: "index", index: true, Component: () => null },
+          { id: "splat", path: "*", Component: () => null },
+        ],
+        undefined,
+        { basename },
+      );
+      if (match?.payload.type !== "manifest") {
+        throw new Error("Expected a manifest payload");
+      }
+      let patches = await match.payload.patches;
+      expect(patches.map((patch) => patch.id)).toEqual(["index"]);
+    });
+
+    describe("with a custom manifestPath", () => {
+      let routes: RSCRouteConfigEntry[] = [
+        { id: "a", path: "a", Component: () => null },
+        { id: "b", path: "b", Component: () => null },
+        { id: "file", path: "files/:name", Component: () => null },
+        { id: "splat", path: "*", Component: () => null },
+      ];
+
+      async function getPayload(path: string, basename?: string) {
+        let { response, match } = await matchManifestRequest(
+          new Request(`https://remix.run${path}`),
+          routes,
+          "current",
+          {
+            basename,
+            routeDiscovery: { mode: "lazy", manifestPath: "/custom-manifest" },
+          },
+        );
+        return { response, payload: match?.payload };
+      }
+
+      test.each([
+        ["", undefined],
+        ["/base", "/base"],
+        ["/base", "/base/"],
+      ])(
+        "serves patches from the path below %j (basename: %j)",
+        async (prefix, basename) => {
+          let { payload } = await getPayload(
+            `${prefix}/custom-manifest?paths=${prefix}/a,${prefix}/b&version=current`,
+            basename,
+          );
+          if (payload?.type !== "manifest") {
+            throw new Error("Expected a manifest payload");
+          }
+          let patches = await payload.patches;
+          expect(patches.map((patch) => patch.id)).toEqual(["a", "b"]);
+        },
+      );
+
+      test("matches a path that is encoded in the URL", async () => {
+        let { match } = await matchManifestRequest(
+          new Request("https://remix.run/café-manifest?paths=/a"),
+          routes,
+          undefined,
+          { routeDiscovery: { mode: "lazy", manifestPath: "/café-manifest" } },
+        );
+        expect(match?.payload.type).toBe("manifest");
+      });
+
+      test("returns no patches without paths", async () => {
+        let { payload } = await getPayload("/custom-manifest?version=current");
+        if (payload?.type !== "manifest") {
+          throw new Error("Expected a manifest payload");
+        }
+        expect(await payload.patches).toEqual([]);
+      });
+
+      test("checks the client version", async () => {
+        let { response } = await getPayload(
+          "/custom-manifest?paths=/a&version=old",
+        );
+        expect(response.status).toBe(204);
+        expect(response.headers.get("X-Remix-Reload-Document")).toBe("true");
+      });
+
+      test("matches routes for `.manifest` URLs", async () => {
+        let { payload } = await getPayload("/files/report.manifest");
+        if (payload?.type !== "render") {
+          throw new Error("Expected a render payload");
+        }
+        expect(
+          payload.matches.map((match) => [match.id, match.params]),
+        ).toEqual([["file", { name: "report.manifest" }]]);
+      });
+    });
+
     describe("large route trees", () => {
       let routes: RSCRouteConfigEntry[] = [
         {
@@ -491,7 +615,7 @@ describe("RSC server", () => {
 
       async function getManifestMatch(paths: string[]) {
         let { response, match } = await matchManifestRequest(
-          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          new Request(`https://remix.run/_.manifest?paths=${paths.join(",")}`),
           routes,
         );
         expect(response.status).toBe(200);
@@ -543,7 +667,7 @@ describe("RSC server", () => {
 
       async function getPatchIds(paths: string[]) {
         let { response, match } = await matchManifestRequest(
-          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          new Request(`https://remix.run/_.manifest?paths=${paths.join(",")}`),
           routes,
         );
         expect(response.status).toBe(200);
@@ -676,7 +800,7 @@ describe("RSC server", () => {
       ["manifest", "/protected/server-layout/client.manifest", undefined],
       [
         "initial discovery manifest",
-        "/.manifest",
+        "/_.manifest",
         { mode: "initial" as const },
       ],
     ])(
@@ -2003,9 +2127,14 @@ async function matchManifestRequest(
   request: Request,
   routes: RSCRouteConfigEntry[],
   clientVersion?: string,
+  options?: Pick<
+    Parameters<typeof matchRSCServerRequest>[0],
+    "basename" | "routeDiscovery"
+  >,
 ) {
   let match: RSCMatch | undefined;
   let response = await matchRSCServerRequest({
+    ...options,
     clientVersion,
     createTemporaryReferenceSet: () => ({}),
     request,
