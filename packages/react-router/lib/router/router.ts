@@ -6300,7 +6300,10 @@ const loadLazyRouteProperty = ({
       let value = await lazyFn();
       if (value != null) {
         Object.assign(routeToUpdate, { [key]: value });
-        Object.assign(routeToUpdate, mapRouteProperties(routeToUpdate));
+        // The instrumented `lazy` object only holds the instrumented keys, and
+        // its functions are already wrapped
+        let { lazy: _lazy, ...updates } = mapRouteProperties(routeToUpdate);
+        Object.assign(routeToUpdate, updates);
       }
     }
 
