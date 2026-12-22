@@ -58,9 +58,9 @@ matchRSCServerRequest({
   loadServerAction,
   request,
   routes: routes(),
-  generateResponse(match) {
+  generateResponse(match, options) {
     return new Response(
-      renderToReadableStream(match.payload),
+      renderToReadableStream(match.payload, options),
       {
         status: match.statusCode,
         headers: match.headers,
@@ -87,6 +87,7 @@ async function matchRSCServerRequest({
   onError,
   request,
   routes,
+  streamTimeout = DEFAULT_STREAM_TIMEOUT,
   generateResponse: encodeResponse,
 }: {
   allowedActionOrigins?: string[];
@@ -102,13 +103,16 @@ async function matchRSCServerRequest({
   request: Request;
   routes: RSCRouteConfigEntry[];
   routeDiscovery?: RouteDiscovery;
+  streamTimeout?: number;
   generateResponse: (
     match: RSCMatch,
     {
       onError,
+      signal,
       temporaryReferences,
     }: {
       onError(error: unknown): string | undefined;
+      signal: AbortSignal;
       temporaryReferences: unknown;
     },
   ) => Response;
@@ -147,7 +151,9 @@ implementation for invocation by the router.
 ### opts.generateResponse
 
 A function responsible for using your `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
-encoding the [`unstable_RSCPayload`](https://api.reactrouter.com/v8/types/react-router.unstable_RSCPayload.html).
+encoding the [`unstable_RSCPayload`](https://api.reactrouter.com/v8/types/react-router.unstable_RSCPayload.html). Pass its `options` (`onError`,
+`signal`, and `temporaryReferences`) through to `renderToReadableStream` so
+`streamTimeout` and request aborts take effect.
 
 ### opts.loadServerAction
 
@@ -178,6 +184,18 @@ The route discovery configuration, used to determine how the router should disco
 ### opts.routes
 
 Your [route definitions](https://api.reactrouter.com/v8/types/react-router.unstable_RSCRouteConfigEntry.html).
+
+### opts.streamTimeout
+
+The number of milliseconds to wait for the [RSC](https://react.dev/reference/rsc/server-components) stream to finish
+once `generateResponse` is called. This covers the entire RSC render —
+including async Server Components and any other pending promises in the
+render, not only promises returned from a `loader` or `action`. When it
+elapses, the `signal` passed to `generateResponse` aborts and pending work
+rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
+renders its `errorElement`, while a pending Server Component, including an
+`<Await>` rendered in one, throws to the nearest error boundary. The timeout
+is not reported to `onError`. Defaults to `5000`.
 
 ## Returns
 
