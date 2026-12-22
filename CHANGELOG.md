@@ -16,6 +16,7 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   <summary>Table of Contents</summary>
 
 - [React Router Releases](#react-router-releases)
+  - [v8.5.6](#v856)
   - [v8.5.5](#v855)
   - [v8.5.4](#v854)
     - [Setting Response Headers and Status in RSC (unstable)](#setting-response-headers-and-status-in-rsc-unstable)
@@ -126,6 +127,68 @@ We manage release notes in this file instead of the paginated Github Releases Pa
   - [v7.0.0](#v700)
 
 </details>
+
+## v8.5.6
+
+Date: 2026-12-22
+
+### Patch Changes
+
+- `react-router` - Encode splat (`*`) values per segment in `generatePath`, matching named params and `href()` ([#15415](https://github.com/remix-run/react-router/pull/15415))
+  - Splat values are pathnames, so `?`, `#`, `%`, whitespace, backslashes, and non-ASCII characters are now percent-encoded instead of changing the URL structure
+  - You should pass unencoded splat values to `generatePath`
+  - ⚠️ This may be a breaking bug fix if you were relying on this behavior and pre-encoding your splat params before passing them to `generatePath`
+- `react-router` - Keep ancestor layouts (including the Framework Mode root `Layout`) mounted when a data error surfaces to or clears from an error boundary ([#15309](https://github.com/remix-run/react-router/pull/15309))
+  - `useRouteError()` now returns `undefined` instead of `null` when called outside of an error state (e.g. inside a root `Layout` on the happy path)
+- `react-router` - Fix Hot Data Revalidation not refreshing loader data for routes whose `shouldRevalidate` returns `false` ([#15990](https://github.com/remix-run/react-router/pull/15990))
+- `react-router` - Throw in `generatePath` and `href` when a param value would produce a `..` path segment ([#15988](https://github.com/remix-run/react-router/pull/15988))
+  - URLs resolve `..` segments (even when percent-encoded as `%2E%2E`), so `generatePath("/users/:id/edit", { id: ".." })` would point at `/edit` instead of `/users/:id/edit`
+  - Splat (`*`) values may still contain `..` segments that stay within the splat (e.g. `"a/../b"`), but throw if a `..` would climb above the splat (e.g. `generatePath("/files/*", { "*": "../admin" })`)
+- `react-router` - Fix type errors when passing `virtual:react-router/server-build` to `createRequestHandler` with TypeScript's `exactOptionalPropertyTypes` enabled ([#16001](https://github.com/remix-run/react-router/pull/16001))
+- `react-router` - Check every redirect the static handler returns or throws for external navigation ([#15969](https://github.com/remix-run/react-router/pull/15969))
+  - A redirect `Response` that middleware builds without `redirect()` is now checked, as is one from an error render or from lazily loaded middleware. Raw redirect `Response`s from loaders and actions get the same stricter check, so an implicit external location that names the request's own host is now rejected there too.
+  - Explicit external locations such as `https://example.com/path` or `//example.com/path` still redirect.
+  - Locations that only become external once the browser parses them, such as `///example.com/path` or `/\example.com/path`, are rejected with `External navigation is not allowed`, even when they name the request's own host. A `Location` that cannot be parsed as a URL is rejected with the URL parse error.
+  - In Framework mode the request responds with a 500 and the error is reported to `handleError`. When calling `staticHandler.query()` or `queryRoute()` directly, they reject with the error. In RSC modes, a rejected redirect on a render request makes `matchRSCServerRequest` reject.
+- `@react-router/dev` - Fix Hot Data Revalidation not refreshing loader data for routes whose `shouldRevalidate` returns `false` ([#15990](https://github.com/remix-run/react-router/pull/15990))
+- `@react-router/dev` - Keep a leading quote from being stripped in prerendered redirect pages ([#15968](https://github.com/remix-run/react-router/pull/15968))
+  - A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
+  - Prerendering a redirect to a location that only becomes external once the browser parses it, such as `///example.com/path`, now throws `external navigation is not allowed`. Explicit external locations are unchanged.
+
+### Unstable Changes
+
+⚠️  _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- `react-router` - Keep a leading quote from being stripped in the RSC redirect meta refresh fallback, and check redirect locations the same way everywhere ([#15968](https://github.com/remix-run/react-router/pull/15968))
+  - A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of stripping the quote and following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
+  - Locations that only become external once the browser parses them, such as `///example.com/path` or `/\example.com/path`, are rejected with `External navigation is not allowed`. This applies to RSC `Location` headers, to redirects thrown by the HTML renderer, to `RSCStaticRouter`, and to redirects caught by route error boundaries, both on the server and in the browser. The meta refresh fallback leaves its tag out for them. Explicit external locations such as `https://example.com/path` or `//example.com/path` are unchanged.
+- `react-router` - Allow `serverAction()` in a `clientAction` on routes that have an `action` but no `loader` in RSC modes ([#15994](https://github.com/remix-run/react-router/pull/15994))
+- `react-router` - Run loaders after a route `action` handles a document submission in RSC modes, so pages submitted without JavaScript render with their loader data ([#15994](https://github.com/remix-run/react-router/pull/15994))
+- `react-router` - Fix RSC Framework Mode dropping a route's `clientLoader` or `clientAction` after an HMR update when it's split into its own chunk ([#15994](https://github.com/remix-run/react-router/pull/15994))
+- `react-router` - Support `routeDiscovery.manifestPath` in `matchRSCServerRequest` ([#16004](https://github.com/remix-run/react-router/pull/16004))
+  - The option was accepted but ignored. When it's set, lazy route discovery now requests `<basename><manifestPath>?paths=...`, and URLs ending in `.manifest` match your routes like any other URL.
+  - When it's not set, route manifests are still requested from URLs ending in `.manifest`
+  - Those default requests now use `/_.manifest` instead of `/.manifest` for the root route and for multiple paths, matching `/_.rsc` and `/_.data` requests
+- `react-router` - Report errors thrown while rendering server components to the `onError` option of `matchRSCServerRequest`, which logs them with `console.error` by default ([#15994](https://github.com/remix-run/react-router/pull/15994))
+  - Previously these errors reached the route's error boundary but were never logged on the server
+  - Promises in the RSC payload that reject, such as streamed loader data rendered with `<Await>`, are reported too
+  - Errors from Server Functions and loaders are still reported once
+- `react-router` - Keep the updated UI from a Server Function call when fetcher or navigation state changes while the call is pending in RSC modes ([#15994](https://github.com/remix-run/react-router/pull/15994))
+  - Only new loader data now supersedes the call's revalidated UI
+- `react-router` - Abort pending RSC stream work after a timeout in RSC modes ([#16003](https://github.com/remix-run/react-router/pull/16003))
+  - `unstable_matchRSCServerRequest` accepts a `streamTimeout` option (in milliseconds), defaulting to `5000`
+  - The timer starts when `generateResponse` is called and covers the entire RSC stream render, including async Server Components and any other pending promises — not only promises returned from loaders or actions
+  - When it elapses, the `signal` passed to `generateResponse` aborts. Pass `generateResponse`'s `options` through to `renderToReadableStream` (as the default RSC Framework Mode `entry.rsc` does) for the timeout to apply
+  - An `<Await>` in a Client Component renders its `errorElement` on timeout. A pending Server Component, including an `<Await>` rendered in one, throws to the nearest error boundary
+  - In RSC Framework Mode, customize `streamTimeout` by revealing `entry.rsc` (`react-router reveal entry.rsc`) and passing it to `unstable_matchRSCServerRequest`
+  - Timeouts are not reported to `onError`
+- `@react-router/dev` - Apply the `allowedActionOrigins` config in RSC Framework Mode ([#15994](https://github.com/remix-run/react-router/pull/15994))
+  - The config was ignored, so submissions from other origins were always rejected. The default `entry.rsc` now passes it to `matchRSCServerRequest`.
+  - Custom `entry.rsc` files can import it from `virtual:react-router/unstable_rsc/allowed-action-origins` and pass it as the `allowedActionOrigins` option
+- `@react-router/dev` - Apply the `routeDiscovery.manifestPath` config in RSC Framework Mode ([#16004](https://github.com/remix-run/react-router/pull/16004))
+  - The config was accepted but ignored. When it's not set, route manifests are still requested from URLs ending in `.manifest`.
+
+**Full Changelog**: [`v8.5.5...v8.5.6`](https://github.com/remix-run/react-router/compare/react-router@8.5.5...react-router@8.5.6)
 
 ## v8.5.5
 
