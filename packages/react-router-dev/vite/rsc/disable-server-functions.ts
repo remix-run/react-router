@@ -21,13 +21,32 @@ export function disableServerFunctionsPlugin({
   getRSCEntry: () => string;
   serverFunctionsModule: { id: string; resolvedId: string };
 }): Vite.Plugin {
-  // A custom entry that never loads the config value still decodes requests.
-  // The default entry always loads it, so entries that wrap it pass.
-  let getEntryError = () =>
-    `${path.relative(getRootDirectory(), getRSCEntry())} must opt out of ` +
-    "Server Functions when `unstable_serverFunctions` is `false`. Add " +
-    `\`import serverFunctions from "${serverFunctionsModule.id}"\` and pass ` +
-    "`serverFunctions` to `matchRSCServerRequest`.";
+  // A custom entry that doesn't import the config value still decodes requests.
+  // Only static imports count, since the entry also leads to every route module
+  // through dynamic imports. The default entry imports it, so entries that wrap
+  // it pass.
+  async function validateEntry(
+    entryId: string,
+    getStaticImports: (id: string) => Promise<readonly string[]>,
+  ) {
+    let queue = [entryId];
+    let seen = new Set(queue);
+    for (let id of queue) {
+      if (id === serverFunctionsModule.resolvedId) return;
+      for (let importedId of await getStaticImports(id)) {
+        if (!seen.has(importedId)) {
+          seen.add(importedId);
+          queue.push(importedId);
+        }
+      }
+    }
+    throw new Error(
+      `${path.relative(getRootDirectory(), getRSCEntry())} must opt out of ` +
+        "Server Functions when `unstable_serverFunctions` is `false`. Add " +
+        `\`import serverFunctions from "${serverFunctionsModule.id}"\` and pass ` +
+        "`serverFunctions` to `matchRSCServerRequest`.",
+    );
+  }
 
   return {
     name: "react-router/rsc/disable-server-functions",
@@ -38,11 +57,22 @@ export function disableServerFunctionsPlugin({
             let vite = getVite();
             let rsc = server.environments.rsc;
             if (isDisabled() && vite.isRunnableDevEnvironment(rsc)) {
-              await rsc.runner.import(getRSCEntry());
-              let mod = rsc.moduleGraph.getModuleById(
-                serverFunctionsModule.resolvedId,
-              );
-              if (!mod?.importers.size) throw new Error(getEntryError());
+              let entry = await rsc.pluginContainer.resolveId(getRSCEntry());
+              let entryId = entry?.id ?? getRSCEntry();
+              await rsc.runner.import(entryId);
+              await validateEntry(entryId, async (id) => {
+                let deps =
+                  rsc.moduleGraph.getModuleById(id)?.transformResult?.deps ??
+                  [];
+                let modules = await Promise.all(
+                  deps.map((url) =>
+                    rsc.moduleGraph.getModuleByUrl(
+                      url.replace(/^\/@id\//, "").replace("__x00__", "\0"),
+                    ),
+                  ),
+                );
+                return modules.flatMap((mod) => mod?.id ?? []);
+              });
             }
             next();
           } catch (error) {
@@ -93,17 +123,13 @@ export function disableServerFunctionsPlugin({
         (directive as { start?: number }).start,
       );
     },
-    buildEnd(error) {
+    async buildEnd(error) {
       if (error || !isDisabled()) return;
       if (
         this.environment.mode !== "build" ||
         this.environment.name !== "rsc"
       ) {
         return;
-      }
-
-      if (!this.getModuleInfo(serverFunctionsModule.resolvedId)) {
-        this.error(getEntryError());
       }
 
       let viteConfig = getViteConfig();
@@ -123,8 +149,17 @@ export function disableServerFunctionsPlugin({
         | undefined;
 
       let manager = viteRscPlugin?.api?.manager;
+      // The scan build turns dynamic imports into static ones
+      if (manager?.isScanBuild) return;
+
+      let entry = await this.resolve(getRSCEntry());
+      await validateEntry(
+        entry?.id ?? getRSCEntry(),
+        async (id) => this.getModuleInfo(id)?.importedIds ?? [],
+      );
+
       let metaMap = manager?.serverReferences?.metaMap;
-      if (manager && !manager.isScanBuild && metaMap && metaMap.size > 0) {
+      if (metaMap && metaMap.size > 0) {
         let files: string[] = [];
         for (let id of metaMap.keys()) {
           files.push(path.relative(getRootDirectory(), id.split("?")[0]));

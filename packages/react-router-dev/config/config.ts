@@ -526,13 +526,6 @@ async function resolveConfig({
       }
 
       reactRouterUserConfig = configModule.default;
-
-      if (validateConfig) {
-        const error = validateConfig(reactRouterUserConfig);
-        if (error) {
-          return err(error);
-        }
-      }
     } catch (error) {
       return err(`Error loading ${reactRouterConfigFile}: ${error}`);
     }
@@ -578,6 +571,11 @@ async function resolveConfig({
     ...presets,
     reactRouterUserConfig,
   );
+
+  let validationError = validateConfig?.(userAndPresetConfigs);
+  if (validationError) {
+    return err(validationError);
+  }
 
   let {
     appDirectory: userAppDirectory,

@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import getPort from "get-port";
 import { test, expect } from "@playwright/test";
@@ -432,10 +433,17 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
         "vite.config.ts": await viteConfig.basic({
           port,
           templateName: "rsc-vite-framework",
+          base: "/base/",
         }),
         "react-router.config.ts": reactRouterConfig({
           unstable_serverFunctions: false,
+          basename: "/base/",
         }),
+        // Wrapping the default entry passes the entry check
+        "app/entry.rsc.tsx": js`
+          import entry from "@react-router/dev/config/default-rsc-entries/entry.rsc";
+          export default { fetch: (request) => entry.fetch(request) };
+        `,
         "app/actions.ts": js`
           "use server";
           export async function doSomething() {}
@@ -457,20 +465,39 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
       },
       "rsc-vite-framework",
     );
-    let stop = await dev({ cwd, port });
+    let stop = await dev({ cwd, port, basename: "/base/" });
     try {
-      let ok = await fetch(`http://localhost:${port}/ok`);
+      let ok = await fetch(`http://localhost:${port}/base/ok`);
       expect(ok.status).toBe(200);
       expect(await ok.text()).toContain("Dev works");
 
-      let call = await fetch(`http://localhost:${port}/ok`, {
+      // Changing the config invalidates modules that the entry check walks
+      await writeFile(
+        path.join(cwd, "react-router.config.ts"),
+        reactRouterConfig({
+          unstable_serverFunctions: false,
+          basename: "/base/",
+          routeDiscovery: { mode: "initial" },
+        }),
+      );
+      await expect
+        .poll(async () => {
+          let response = await fetch(`http://localhost:${port}/base/ok`);
+          return [
+            response.status,
+            /routeDiscovery[^}]*initial/.test(await response.text()),
+          ];
+        })
+        .toEqual([200, true]);
+
+      let call = await fetch(`http://localhost:${port}/base/ok`, {
         method: "POST",
         headers: { "rsc-action-id": "/app/actions.ts#doSomething" },
         body: "[]",
       });
       expect(call.status).toBe(400);
 
-      let bad = await fetch(`http://localhost:${port}/bad`);
+      let bad = await fetch(`http://localhost:${port}/base/bad`);
       expect(bad.status).toBe(500);
       expect(await bad.text()).toContain("app/actions.ts");
     } finally {
@@ -521,6 +548,13 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
         return <h1>Index</h1>;
       }
     `;
+    // Importing the value in a route doesn't mean the entry uses it
+    let flagRoute = js`
+      import serverFunctions from "virtual:react-router/unstable_rsc/server-functions";
+      export function ServerComponent() {
+        return <h1>{String(serverFunctions)}</h1>;
+      }
+    `;
     let message = "app/entry.rsc.tsx must opt out of Server Functions";
 
     test("fails the build when it doesn't load the config value", async () => {
@@ -529,6 +563,7 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
           "react-router.config.ts": config,
           "app/entry.rsc.tsx": entry("", ""),
           "app/routes/_index.tsx": index,
+          "app/routes/flag.tsx": flagRoute,
         },
         "rsc-vite-framework",
       );
@@ -548,6 +583,7 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
           "react-router.config.ts": config,
           "app/entry.rsc.tsx": entry("", ""),
           "app/routes/_index.tsx": index,
+          "app/routes/flag.tsx": flagRoute,
         },
         "rsc-vite-framework",
       );
@@ -588,12 +624,14 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
         });
         let page = await fixture.requestDocument("/");
         expect(await page.text()).toContain("<h1>Index</h1>");
-        let call = await fixture.requestDocument("/", {
-          method: "POST",
-          headers: { "rsc-action-id": "a#b" },
-          body: "[]",
-        });
-        expect(call.status).toBe(400);
+        for (let url of ["/", "/_.rsc"]) {
+          let call = await fixture.requestDocument(url, {
+            method: "POST",
+            headers: { "rsc-action-id": "a#b" },
+            body: "[]",
+          });
+          expect(call.status).toBe(400);
+        }
       });
     }
   });
@@ -670,23 +708,31 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
     expect(await response.json()).toEqual({ calls: 0, registered: false });
   });
 
-  test("rejects unstable_serverFunctions when not using the RSC plugin", async () => {
-    let cwd = await createProject(
-      {
-        "react-router.config.ts": reactRouterConfig({
-          unstable_serverFunctions: false,
-        }),
-      },
-      "vite-8-template",
-    );
+  for (let [source, config] of [
+    ["config", "{ unstable_serverFunctions: false }"],
+    [
+      "preset",
+      `{
+        presets: [{
+          name: "preset",
+          reactRouterConfig: () => ({ unstable_serverFunctions: false }),
+        }],
+      }`,
+    ],
+  ]) {
+    test(`rejects unstable_serverFunctions from a ${source} without the RSC plugin`, async () => {
+      let cwd = await createProject(
+        { "react-router.config.ts": `export default ${config};` },
+        "vite-8-template",
+      );
 
-    let result = build({ cwd });
-    expect(result.status).not.toBe(0);
-    let output = `${result.stdout.toString()}\n${result.stderr.toString()}`;
-    expect(output).toContain(
-      "The `unstable_serverFunctions` config is only supported in RSC Framework Mode.",
-    );
-  });
+      let result = build({ cwd });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stdout}\n${result.stderr}`).toContain(
+        "The `unstable_serverFunctions` config is only supported in RSC Framework Mode.",
+      );
+    });
+  }
 
   test.describe("default (server functions enabled)", () => {
     let fixture: Fixture;

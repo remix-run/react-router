@@ -114,20 +114,41 @@ describe("disableServerFunctionsPlugin", () => {
     });
   });
 
-  test("errors in buildEnd if any server reference was registered by another plugin", () => {
-    let plugin = createPlugin(true, ["/project/app/custom-ref.ts"]);
-    let buildEnd = plugin.buildEnd as Function;
-    let error = jest.fn((msg: string) => {
-      throw new Error(msg);
+  describe("buildEnd", () => {
+    let entry = "/project/app/entry.rsc.tsx";
+
+    function buildEnd(
+      graph: Record<string, string[]>,
+      serverRefKeys: string[] = [],
+    ) {
+      return (createPlugin(true, serverRefKeys).buildEnd as Function).call({
+        environment: { mode: "build", name: "rsc" },
+        resolve: async (id: string) => ({ id }),
+        getModuleInfo: (id: string) =>
+          graph[id] ? { importedIds: graph[id] } : null,
+        error(message: string) {
+          throw new Error(message);
+        },
+      });
+    }
+
+    test("errors if another plugin registered a server reference", async () => {
+      await expect(
+        buildEnd({ [entry]: ["\0flag"] }, ["/project/app/custom-ref.ts"]),
+      ).rejects.toThrow(/app\/custom-ref\.ts/);
     });
 
-    expect(() =>
-      buildEnd.call({
-        environment: { mode: "build", name: "rsc" },
-        getModuleInfo: () => ({}),
-        error,
-      }),
-    ).toThrow(/app\/custom-ref\.ts/);
+    test("accepts an entry that imports the config value transitively", async () => {
+      await expect(
+        buildEnd({ [entry]: ["wrapper"], wrapper: [entry, "\0flag"] }),
+      ).resolves.toBeUndefined();
+    });
+
+    test("errors if only an unrelated module imports the config value", async () => {
+      await expect(
+        buildEnd({ [entry]: ["routes"], routes: [], route: ["\0flag"] }),
+      ).rejects.toThrow(/app\/entry\.rsc\.tsx must opt out/);
+    });
   });
 
   test("is a no-op when enabled", async () => {
@@ -157,13 +178,13 @@ describe("disableServerFunctionsPlugin", () => {
         "/project/app/actions.ts",
       ),
     ).resolves.toBeUndefined();
-    expect(
+    await expect(
       buildEnd.call({
         environment: { mode: "build", name: "rsc" },
         getModuleInfo: () => ({}),
         error,
       }),
-    ).toBeUndefined();
+    ).resolves.toBeUndefined();
     expect(error).not.toHaveBeenCalled();
   });
 });
