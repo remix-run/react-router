@@ -937,7 +937,11 @@ async function generateManifestResponse(
       )
     : routeDiscovery?.manifestPath
       ? []
-      : [url.pathname.replace(/\.manifest$/, "")];
+      : [
+          url.pathname
+            .replace(/\/_\.manifest$/, "/")
+            .replace(/\.manifest$/, ""),
+        ];
   // Only use the core router for matching; getManifestRoute loads RSC lazy modules.
   let staticHandler =
     routes.length > 0

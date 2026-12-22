@@ -1155,14 +1155,16 @@ function getManifestUrl(
     );
     url.searchParams.set("paths", getManifestPathsParam(paths));
   } else if (paths.length === 1) {
-    url = new URL(`${paths[0]}.manifest`, window.location.origin);
+    // Use `/_.manifest` for the root path, like `/_.rsc` data requests
+    let path = paths[0].endsWith("/") ? `${paths[0]}_` : paths[0];
+    url = new URL(`${path}.manifest`, window.location.origin);
   } else {
     const globalVar = window as WindowWithRouterGlobals;
     let basename = (globalVar.__reactRouterDataRouter.basename ?? "").replace(
       /^\/|\/$/g,
       "",
     );
-    url = new URL(`${basename}/.manifest`, window.location.origin);
+    url = new URL(`${basename}/_.manifest`, window.location.origin);
     url.searchParams.set("paths", getManifestPathsParam(paths));
   }
 

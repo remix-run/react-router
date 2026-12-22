@@ -502,6 +502,26 @@ describe("RSC server", () => {
       expect(response.status).toBe(status);
     });
 
+    test.each([
+      ["/_.manifest", undefined],
+      ["/base/_.manifest", "/base"],
+    ])("returns root route patches for %s", async (path, basename) => {
+      let { match } = await matchManifestRequest(
+        new Request(`https://remix.run${path}`),
+        [
+          { id: "index", index: true, Component: () => null },
+          { id: "splat", path: "*", Component: () => null },
+        ],
+        undefined,
+        { basename },
+      );
+      if (match?.payload.type !== "manifest") {
+        throw new Error("Expected a manifest payload");
+      }
+      let patches = await match.payload.patches;
+      expect(patches.map((patch) => patch.id)).toEqual(["index"]);
+    });
+
     describe("with a custom manifestPath", () => {
       let routes: RSCRouteConfigEntry[] = [
         { id: "a", path: "a", Component: () => null },
@@ -584,7 +604,7 @@ describe("RSC server", () => {
 
       async function getManifestMatch(paths: string[]) {
         let { response, match } = await matchManifestRequest(
-          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          new Request(`https://remix.run/_.manifest?paths=${paths.join(",")}`),
           routes,
         );
         expect(response.status).toBe(200);
@@ -636,7 +656,7 @@ describe("RSC server", () => {
 
       async function getPatchIds(paths: string[]) {
         let { response, match } = await matchManifestRequest(
-          new Request(`https://remix.run/.manifest?paths=${paths.join(",")}`),
+          new Request(`https://remix.run/_.manifest?paths=${paths.join(",")}`),
           routes,
         );
         expect(response.status).toBe(200);
@@ -769,7 +789,7 @@ describe("RSC server", () => {
       ["manifest", "/protected/server-layout/client.manifest", undefined],
       [
         "initial discovery manifest",
-        "/.manifest",
+        "/_.manifest",
         { mode: "initial" as const },
       ],
     ])(

@@ -98,3 +98,36 @@ for (let [server, manifestPath] of [
     ).toBeVisible();
   });
 }
+
+test("RSC Framework Mode discovers the root route from /_.manifest by default", async ({
+  page,
+  dev,
+}) => {
+  let files: Files = async ({ port }) => ({
+    "vite.config.ts": await viteConfig.basic({ port, templateName }),
+    "app/routes/_index.tsx": js`
+      export default function Index() {
+        return <h1>Home</h1>;
+      }
+    `,
+    "app/routes/other.tsx": js`
+      import { Link } from "react-router";
+
+      export default function Other() {
+        return <Link to="/">Home</Link>;
+      }
+    `,
+  });
+  let { port } = await dev(files, templateName);
+
+  let manifestResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith(".manifest"),
+  );
+  await page.goto(`http://localhost:${port}/other`);
+  let response = await manifestResponse;
+  expect(new URL(response.url()).pathname).toBe("/_.manifest");
+  expect(response.status()).toBe(200);
+
+  await page.getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+});
