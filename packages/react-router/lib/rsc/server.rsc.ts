@@ -644,7 +644,8 @@ export type RouteDiscovery =
  * @param opts.generateResponse A function responsible for using your
  * `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * encoding the {@link unstable_RSCPayload}. Pass its `options` (`onError`,
- * `signal`, and `temporaryReferences`) through to `renderToReadableStream`.
+ * `signal`, and `temporaryReferences`) through to `renderToReadableStream` so
+ * `streamTimeout` and request aborts take effect.
  * @param opts.loadServerAction Your `react-server-dom-xyz/server`'s
  * `loadServerAction` function, used to load a server action by ID.
  * @param opts.clientVersion A version derived from the client build output used
@@ -659,11 +660,14 @@ export type RouteDiscovery =
  * [`loader`](../../start/data/route-object#loader)s and [middleware](../../how-to/middleware).
  * @param opts.routeDiscovery The route discovery configuration, used to determine how the router should discover new routes during navigations.
  * @param opts.routes Your {@link unstable_RSCRouteConfigEntry | route definitions}.
- * @param opts.streamTimeout The number of milliseconds to wait for promises
- * streamed in the [RSC](https://react.dev/reference/rsc/server-components)
- * payload (such as promises returned from a `loader`) to settle. When it
- * elapses, the `signal` passed to `generateResponse` aborts, and promises that
- * are still pending reject with a `"Server Timeout"` error. Defaults to `4950`.
+ * @param opts.streamTimeout The number of milliseconds to wait for the
+ * [RSC](https://react.dev/reference/rsc/server-components) stream to finish
+ * once `generateResponse` is called. This covers the entire RSC render —
+ * including async Server Components and any other pending promises in the
+ * render, not only promises returned from a `loader` or `action`. When it
+ * elapses, the `signal` passed to `generateResponse` aborts, pending work
+ * rejects with a `"Server Timeout"` error, and the timeout is not reported to
+ * `onError`. Defaults to `4950`.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.

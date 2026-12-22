@@ -68,7 +68,22 @@ test.describe("RSC Framework: streamTimeout", () => {
           import { Link } from "react-router";
 
           export default function Index() {
-            return <Link to="/timeout">Timeout</Link>;
+            return (
+              <>
+                <Link to="/timeout">Timeout</Link>
+                <Link to="/async-server-component">Async Server Component</Link>
+              </>
+            );
+          }
+        `,
+        "app/routes/async-server-component.tsx": js`
+          export async function ServerComponent() {
+            await new Promise(() => {});
+            return <p id="async-sc">RESOLVED</p>;
+          }
+
+          export function ErrorBoundary() {
+            return <p id="async-sc-error">ASYNC_SC_TIMED_OUT</p>;
           }
         `,
         "app/routes/timeout.tsx": js`
@@ -135,5 +150,16 @@ test.describe("RSC Framework: streamTimeout", () => {
     await expect(page.locator("h1")).toHaveText("TIMEOUT_ROUTE");
     await expect(page.locator("#fast")).toHaveText("FAST_VALUE");
     await expect(page.locator("#never-error")).toHaveText("TIMED_OUT");
+  });
+
+  test("aborts pending async Server Components after the timeout", async () => {
+    let errors: unknown[] = [];
+    (globalThis as any).__streamTimeoutErrors = errors;
+
+    let response = await fixture.requestDocument("/async-server-component");
+    let html = await response.text();
+
+    expect(html).toContain('<p id="async-sc-error">ASYNC_SC_TIMED_OUT</p>');
+    expect(errors).toEqual([]);
   });
 });

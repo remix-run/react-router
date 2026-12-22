@@ -108,6 +108,8 @@ By default, loaders and actions reject any outstanding promises after 4950ms. Yo
 export const streamTimeout = 10_000;
 ```
 
+In RSC modes, [`unstable_matchRSCServerRequest`](../api/rsc/matchRSCServerRequest) accepts a `streamTimeout` option with the same `4950`ms default (in RSC Framework Mode, run `react-router reveal entry.rsc` to customize it). Because the timeout aborts the React Flight render signal once `generateResponse` is called, it covers the entire RSC stream render—including async Server Components and any other pending promises, not only promises returned from loaders and actions. Make sure any custom `generateResponse` forwards its `options` to `renderToReadableStream` so the abort signal takes effect.
+
 ## Handling early rejections (Node)
 
 React Router waits for all loaders to settle (via `Promise.all`) before it begins streaming the response. Once streaming has started, React Router catches subsequent rejections of your streamed promises and surfaces them to your `<Await>` (or `React.use`) error UI.
