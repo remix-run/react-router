@@ -1,5 +1,7 @@
 # React Router Project Instructions
 
+@AGENTS.md
+
 ## Session Start
 
 **REQUIRED**: Read [./AGENTS.md](./AGENTS.md) at the start of every session. It contains:
