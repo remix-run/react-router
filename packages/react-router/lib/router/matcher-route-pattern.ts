@@ -16,7 +16,7 @@ import {
   decodePath,
   explodeOptionalSegments,
   joinPaths,
-  matchPath,
+  matchDecodedPath,
   normalizePathname,
   stripBasename,
 } from "./utils";
@@ -374,12 +374,12 @@ function convertRoutePatternMatchToRouteMatches<
   RouteObjectType extends RouteObject = RouteObject,
 >(
   match: Match<string, RouteBranch<RouteObjectType>>,
-  pathname: string,
+  decoded: ReturnType<typeof decodePath>,
   allowPartial: boolean,
 ): RouteMatch<string, RouteObjectType>[] | null {
   let result = matchRoutePatternBranch(
     match.data,
-    pathname,
+    decoded,
     allowPartial,
     0,
     "/",
@@ -401,7 +401,7 @@ function matchRoutePatternBranch<
   RouteObjectType extends RouteObject = RouteObject,
 >(
   branch: RouteBranch<RouteObjectType>,
-  pathname: string,
+  decoded: ReturnType<typeof decodePath>,
   allowPartial: boolean,
   metaIndex: number,
   matchedPathname: string,
@@ -412,10 +412,7 @@ function matchRoutePatternBranch<
 } | null {
   let meta = branch.routesMeta[metaIndex];
   let end = metaIndex === branch.routesMeta.length - 1;
-  let remainingPathname =
-    matchedPathname === "/"
-      ? pathname
-      : pathname.slice(matchedPathname.length) || "/";
+  let offset = matchedPathname === "/" ? 0 : matchedPathname.length;
 
   for (let relativePath of explodeOptionalSegments(meta.relativePath)) {
     let pattern = {
@@ -423,10 +420,10 @@ function matchRoutePatternBranch<
       caseSensitive: false,
       end,
     };
-    let pathMatch = matchPath(pattern, remainingPathname);
+    let pathMatch = matchDecodedPath(pattern, decoded, offset);
 
     if (!pathMatch && end && allowPartial && !meta.route.index) {
-      pathMatch = matchPath({ ...pattern, end: false }, remainingPathname);
+      pathMatch = matchDecodedPath({ ...pattern, end: false }, decoded, offset);
     }
 
     if (!pathMatch) {
@@ -453,7 +450,7 @@ function matchRoutePatternBranch<
 
     let childResult = matchRoutePatternBranch(
       branch,
-      pathname,
+      decoded,
       allowPartial,
       metaIndex + 1,
       nextMatchedPathname,
