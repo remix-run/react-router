@@ -17,6 +17,7 @@ import {
   NO_BODY_STATUS_CODES,
   SINGLE_FETCH_REDIRECT_STATUS,
   SingleFetchRedirectSymbol,
+  decodeRoutesParam,
 } from "../dom/ssr/single-fetch";
 import { sanitizeError, sanitizeErrors } from "./errors";
 import { ServerMode } from "./mode";
@@ -133,7 +134,9 @@ export async function singleFetchLoaders(
   handleError: (err: unknown) => void,
 ): Promise<Response> {
   let routesParam = new URL(request.url).searchParams.get("_routes");
-  let loadRouteIds = routesParam ? new Set(routesParam.split(",")) : null;
+  let loadRouteIds = routesParam
+    ? new Set(decodeRoutesParam(routesParam))
+    : null;
 
   try {
     let result = await staticHandler.query(request, {

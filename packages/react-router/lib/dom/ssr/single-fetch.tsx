@@ -635,6 +635,21 @@ export function singleFetchUrl(
   return url;
 }
 
+// Route ids are comma-delimited in the `_routes` search param, so any literal
+// commas within an id must be encoded. `%` is encoded as well so that an id
+// containing `%2C` is still the same id after decoding.
+export function encodeRoutesParam(routeIds: string[]): string {
+  return routeIds
+    .map((id) => id.replace(/%/g, "%25").replace(/,/g, "%2C"))
+    .join(",");
+}
+
+export function decodeRoutesParam(routesParam: string): string[] {
+  return routesParam
+    .split(",")
+    .map((id) => id.replace(/%2C/g, ",").replace(/%25/g, "%"));
+}
+
 function fetchAndDecodeViaTurboStream(
   fetchImplementation: RouterFetch,
   serverOrigin?: string,
@@ -648,7 +663,7 @@ function fetchAndDecodeViaTurboStream(
     if (request.method === "GET") {
       url = stripIndexParam(url);
       if (targetRoutes) {
-        url.searchParams.set("_routes", targetRoutes.join(","));
+        url.searchParams.set("_routes", encodeRoutesParam(targetRoutes));
       }
     }
     let req = new Request(url, await createRequestInit(request));

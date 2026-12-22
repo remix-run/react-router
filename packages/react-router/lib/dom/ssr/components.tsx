@@ -25,7 +25,7 @@ import type {
   MetaMatch,
   MetaMatches,
 } from "./routeModules";
-import { singleFetchUrl } from "./single-fetch";
+import { encodeRoutesParam, singleFetchUrl } from "./single-fetch";
 import { useIsRSCRouterContext } from "../../context";
 import { warnOnce } from "../../server-runtime/warnings";
 import {
@@ -434,7 +434,7 @@ function RSCPrefetchPageLinksImpl({
     }
 
     if (hasSomeRoutesWithShouldRevalidate && targetRoutes.length > 0) {
-      url.searchParams.set("_routes", targetRoutes.join(","));
+      url.searchParams.set("_routes", encodeRoutesParam(targetRoutes));
     }
 
     return [
@@ -531,10 +531,11 @@ function PrefetchPageLinksImpl({
     if (foundOptOutRoute && routesParams.size > 0) {
       url.searchParams.set(
         "_routes",
-        nextMatches
-          .filter((m) => routesParams.has(m.route.id))
-          .map((m) => m.route.id)
-          .join(","),
+        encodeRoutesParam(
+          nextMatches
+            .filter((m) => routesParams.has(m.route.id))
+            .map((m) => m.route.id),
+        ),
       );
     }
 

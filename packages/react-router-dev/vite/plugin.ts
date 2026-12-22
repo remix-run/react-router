@@ -21,6 +21,7 @@ import {
   unstable_setDevServerHooks as setDevServerHooks,
   createRequestHandler,
   matchRoutes,
+  UNSAFE_encodeRoutesParam as encodeRoutesParam,
 } from "react-router";
 import type {
   RequestHandler,
@@ -4014,7 +4015,7 @@ function createDataRequest(
     `${reactRouterConfig.basename}${dataRequestPath}`.replace(/\/\/+/g, "/");
   let url = new URL(`http://localhost${normalizedPath}`);
   if (onlyRoutes?.length) {
-    url.searchParams.set("_routes", onlyRoutes.join(","));
+    url.searchParams.set("_routes", encodeRoutesParam(onlyRoutes));
   }
 
   return {
