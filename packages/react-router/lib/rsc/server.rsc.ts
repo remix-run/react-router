@@ -102,6 +102,10 @@ const RESERVED_RESPONSE_HEADERS = new Set([
   "transfer-encoding",
 ]);
 
+// Framework Mode falls back to 4950ms so it fires before the 5000ms render abort
+// in older `entry.server` files. RSC entries have no render abort to stay ahead of.
+const DEFAULT_STREAM_TIMEOUT = 5000;
+
 type HeaderOperation =
   | { type: "set" | "append"; name: string; value: string }
   | { type: "delete"; name: string };
@@ -609,9 +613,9 @@ export type RouteDiscovery =
  *   loadServerAction,
  *   request,
  *   routes: routes(),
- *   generateResponse(match) {
+ *   generateResponse(match, options) {
  *     return new Response(
- *       renderToReadableStream(match.payload),
+ *       renderToReadableStream(match.payload, options),
  *       {
  *         status: match.statusCode,
  *         headers: match.headers,
@@ -640,7 +644,9 @@ export type RouteDiscovery =
  * implementation for invocation by the router.
  * @param opts.generateResponse A function responsible for using your
  * `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
- * encoding the {@link unstable_RSCPayload}.
+ * encoding the {@link unstable_RSCPayload}. Pass its `options` (`onError`,
+ * `signal`, and `temporaryReferences`) through to `renderToReadableStream` so
+ * `streamTimeout` and request aborts take effect.
  * @param opts.loadServerAction Your `react-server-dom-xyz/server`'s
  * `loadServerAction` function, used to load a server action by ID.
  * @param opts.clientVersion A version derived from the client build output used
@@ -655,6 +661,16 @@ export type RouteDiscovery =
  * [`loader`](../../start/data/route-object#loader)s and [middleware](../../how-to/middleware).
  * @param opts.routeDiscovery The route discovery configuration, used to determine how the router should discover new routes during navigations.
  * @param opts.routes Your {@link unstable_RSCRouteConfigEntry | route definitions}.
+ * @param opts.streamTimeout The number of milliseconds to wait for the
+ * [RSC](https://react.dev/reference/rsc/server-components) stream to finish
+ * once `generateResponse` is called. This covers the entire RSC render —
+ * including async Server Components and any other pending promises in the
+ * render, not only promises returned from a `loader` or `action`. When it
+ * elapses, the `signal` passed to `generateResponse` aborts and pending work
+ * rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
+ * renders its `errorElement`, while a pending Server Component, including an
+ * `<Await>` rendered in one, throws to the nearest error boundary. The timeout
+ * is not reported to `onError`. Defaults to `5000`.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.
@@ -673,6 +689,7 @@ export async function matchRSCServerRequest({
   onError,
   request,
   routes,
+  streamTimeout = DEFAULT_STREAM_TIMEOUT,
   generateResponse: encodeResponse,
 }: {
   allowedActionOrigins?: string[];
@@ -688,22 +705,52 @@ export async function matchRSCServerRequest({
   request: Request;
   routes: RSCRouteConfigEntry[];
   routeDiscovery?: RouteDiscovery;
+  streamTimeout?: number;
   generateResponse: (
     match: RSCMatch,
     {
       onError,
+      signal,
       temporaryReferences,
     }: {
       onError(error: unknown): string | undefined;
+      signal: AbortSignal;
       temporaryReferences: unknown;
     },
   ) => Response;
 }): Promise<Response> {
-  let generateResponse: typeof encodeResponse = (match, options) => {
-    let response = encodeResponse(match, options);
-    // Preserve the payload type when middleware caches or clones this response.
-    response.headers.set("Content-Type", "text/x-component");
-    return response;
+  let generateResponse = (
+    match: RSCMatch,
+    options: {
+      onError(error: unknown): string | undefined;
+      temporaryReferences: unknown;
+    },
+  ) => {
+    let { signal, cleanup } = createStreamTimeoutSignal(
+      request.signal,
+      streamTimeout,
+    );
+    try {
+      let response = encodeResponse(match, {
+        ...options,
+        signal,
+        onError(error) {
+          // The renderer reports the abort reason when the signal aborts, which
+          // isn't an error in the app. Framework Mode doesn't report its stream
+          // timeout either.
+          if (signal.aborted && error === signal.reason) {
+            return undefined;
+          }
+          return options.onError(error);
+        },
+      });
+      // Preserve the payload type when middleware caches or clones this response.
+      response.headers.set("Content-Type", "text/x-component");
+      return cleanupOnStreamEnd(response, cleanup);
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   };
 
   let url = new URL(request.url);
@@ -836,6 +883,49 @@ export async function matchRSCServerRequest({
     response.headers.set("X-Remix-Response", "yes");
   }
   return normalizeResourceResponse(request, response);
+}
+
+// Aborts after `streamTimeout`, or when the request aborts, so the renderer
+// rejects streamed promises that are still pending
+function createStreamTimeoutSignal(
+  requestSignal: AbortSignal,
+  streamTimeout: number,
+) {
+  let controller = new AbortController();
+  let timeoutId = setTimeout(() => {
+    controller.abort(new Error("Server Timeout"));
+    cleanup();
+  }, streamTimeout);
+  let onRequestAbort = () => {
+    controller.abort(requestSignal.reason);
+    cleanup();
+  };
+  let cleanup = () => {
+    clearTimeout(timeoutId);
+    requestSignal.removeEventListener("abort", onRequestAbort);
+  };
+  if (requestSignal.aborted) {
+    onRequestAbort();
+  } else {
+    requestSignal.addEventListener("abort", onRequestAbort);
+  }
+  return { signal: controller.signal, cleanup };
+}
+
+// Clear the stream timeout once the response body closes, errors, or is cancelled
+function cleanupOnStreamEnd(response: Response, cleanup: () => void) {
+  if (!response.body) {
+    cleanup();
+    return response;
+  }
+  // Piping a locked body would leave the new response pending forever, and
+  // piping one that was already read would make it look empty
+  if (response.bodyUsed || response.body.locked) {
+    throw new TypeError("generateResponse returned a used response body");
+  }
+  let { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  response.body.pipeTo(writable).then(cleanup, cleanup);
+  return new Response(readable, response);
 }
 
 function normalizeResourceResponse(
