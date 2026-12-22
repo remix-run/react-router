@@ -847,6 +847,35 @@ test.describe("Client Data", () => {
                       }
                     `,
 
+                    ...getFiles(
+                      "client-action-critical.calls-serveraction-on-a-route-without-a-loader",
+                      {
+                        parentClientLoader: false,
+                        parentClientLoaderHydrate: false,
+                        childClientLoader: false,
+                        childClientLoaderHydrate: false,
+                      },
+                    ),
+                    "app/routes/client-action-critical.calls-serveraction-on-a-route-without-a-loader.parent.child.tsx": js`
+                      import { Form, useActionData } from "react-router";
+                      export function action() {
+                        return { message: "Child Server Action" };
+                      }
+                      export async function clientAction({ serverAction }) {
+                        let data = await serverAction();
+                        return { message: data.message + " (mutated by client)" };
+                      }
+                      export default function Component() {
+                        let actionData = useActionData();
+                        return (
+                          <Form method="post">
+                            <button type="submit">Submit</button>
+                            {actionData ? <p id="child-action-data">{actionData.message}</p> : null}
+                          </Form>
+                        );
+                      }
+                    `,
+
                     ...getFiles("client-action-lazy.child-client-action", {
                       parentClientLoader: false,
                       parentClientLoaderHydrate: false,
@@ -1691,6 +1720,20 @@ test.describe("Client Data", () => {
                 "400 Error: You are trying to call serverAction() on a route that does " +
                   'not have a server action (routeId: "routes/client-action-critical.throws-a-400-if-you-call-serveraction-without-a-server-action.parent.child")',
               );
+            });
+            test("calls serverAction on a route without a loader", async ({
+              page,
+            }) => {
+              let app = new PlaywrightFixture(appFixture, page);
+              await app.goto(
+                "/client-action-critical/calls-serveraction-on-a-route-without-a-loader/parent/child",
+              );
+              app.clickSubmitButton(
+                "/client-action-critical/calls-serveraction-on-a-route-without-a-loader/parent/child",
+              );
+              await page.waitForSelector("#child-action-data");
+              let html = await app.getHtml("#child-action-data");
+              expect(html).toMatch("Child Server Action (mutated by client)");
             });
           });
 

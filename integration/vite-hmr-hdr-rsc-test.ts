@@ -754,4 +754,101 @@ test.describe("Vite HMR & HDR (RSC)", () => {
     expect(requests).toEqual([]);
     expect(page.errors).toEqual([]);
   });
+
+  test("keeps a route's split clientLoader and clientAction during HMR", async ({
+    page,
+    dev,
+  }) => {
+    const files: Files = async ({ port }) => ({
+      "vite.config.js": await viteConfig.basic({ port, templateName }),
+      "app/routes.ts": `
+        import { route } from "@react-router/dev/routes";
+
+        export default [route("example", "./routes/example.tsx")];
+      `,
+      "app/client-loader.ts": `
+        export async function clientLoader({ serverLoader }) {
+          return { ...(await serverLoader()), message: "clientLoader" };
+        }
+      `,
+      "app/client-action.ts": `
+        export async function clientAction() {
+          return "clientAction";
+        }
+      `,
+      "app/routes/route-info.tsx": `
+        "use client";
+
+        import { useActionData, useLoaderData } from "react-router";
+
+        export function RouteInfo() {
+          return (
+            <>
+              <p data-client-loader>{useLoaderData()?.message ?? "clientLoader: none"}</p>
+              <p data-client-action>{useActionData() ?? "clientAction: none"}</p>
+            </>
+          );
+        }
+      `,
+      "app/routes/example.tsx": `
+        import { Form, Link } from "react-router";
+        import { RouteInfo } from "./route-info";
+
+        // Re-exported handlers are split into their own chunks and keep their
+        // identity when this module changes
+        export { clientLoader } from "../client-loader";
+        export { clientAction } from "../client-action";
+
+        export function loader() {
+          return {};
+        }
+
+        export function action() {
+          return null;
+        }
+
+        export function ServerComponent() {
+          return (
+            <>
+              <h1>HMR: 0</h1>
+              <RouteInfo />
+              <Link to="?again">Again</Link>
+              <Form method="post">
+                <button type="submit">Submit</button>
+              </Form>
+            </>
+          );
+        }
+      `,
+    });
+    const { cwd, port } = await dev(files, templateName);
+    const edit = createEditor(cwd);
+    const documentRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") {
+        documentRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`http://localhost:${port}/example`, {
+      waitUntil: "networkidle",
+    });
+    const clientLoader = page.locator("[data-client-loader]");
+    const clientAction = page.locator("[data-client-action]");
+    await expect(clientLoader).toHaveText("clientLoader: none");
+
+    await edit("app/routes/example.tsx", (contents) =>
+      contents.replace("HMR: 0", "HMR: 1"),
+    );
+    await expect(page.getByRole("heading")).toHaveText("HMR: 1");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByRole("link", { name: "Again" }).click();
+    await expect(page).toHaveURL(/\?again$/);
+    await expect(clientLoader).toHaveText("clientLoader");
+    await page.getByRole("button", { name: "Submit" }).click();
+    await expect(clientAction).toHaveText("clientAction");
+    expect(documentRequests).toHaveLength(1);
+    expect(page.errors).toEqual([]);
+  });
 });

@@ -430,9 +430,13 @@ function createRouterFromPayload({
     globalVar.__routerInitialized = false;
   }
 
-  let lastLoaderData: unknown = undefined;
-  globalVar.__reactRouterDataRouter.subscribe(({ loaderData, actionData }) => {
+  // New loader data supersedes the rerender of a pending Server Function call.
+  // Other state updates, such as fetcher or navigation state, don't.
+  let lastLoaderData: unknown =
+    globalVar.__reactRouterDataRouter.state.loaderData;
+  globalVar.__reactRouterDataRouter.subscribe(({ loaderData }) => {
     if (lastLoaderData !== loaderData) {
+      lastLoaderData = loaderData;
       globalVar.__routerActionID = (globalVar.__routerActionID ??= 0) + 1;
     }
   });
@@ -446,6 +450,8 @@ function createRouterFromPayload({
         hasAction: boolean;
         hasComponent: boolean;
         hasLoader: boolean;
+        hasClientAction: boolean;
+        hasClientLoader: boolean;
         hasClientMiddleware: boolean;
       }
     >,
@@ -469,12 +475,18 @@ function createRouterFromPayload({
             hasAction,
             hasComponent,
             hasLoader,
+            hasClientAction,
+            hasClientLoader,
             hasClientMiddleware,
           } = routeUpdate;
           const newRoute = createRouteFromServerManifest({
-            clientAction: routeModule.clientAction,
-            clientLoader: routeModule.clientLoader,
-            // A component chunk doesn't include separately chunked middleware.
+            // A route chunk doesn't include separately chunked handlers.
+            clientAction: hasClientAction
+              ? (routeModule.clientAction ?? route.clientAction)
+              : undefined,
+            clientLoader: hasClientLoader
+              ? (routeModule.clientLoader ?? route.clientLoader)
+              : undefined,
             clientMiddleware: hasClientMiddleware
               ? (routeModule.clientMiddleware ?? route.middleware)
               : undefined,
@@ -525,6 +537,9 @@ const renderedRoutesContext = createContext<RSCRouteManifest[]>();
 
 type DataRouteObjectWithManifestInfo = DataRouteObject & {
   children?: DataRouteObjectWithManifestInfo[];
+  // Kept so HMR can rebuild a route from a chunk that doesn't include them
+  clientAction?: RSCRouteManifest["clientAction"];
+  clientLoader?: RSCRouteManifest["clientLoader"];
   hasLoader: boolean;
   hasClientLoader: boolean;
   hasComponent: boolean;
@@ -1049,7 +1064,7 @@ function createRouteFromServerManifest(
               preventInvalidServerHandlerCall(
                 "action",
                 match.id,
-                match.hasLoader,
+                match.hasAction,
               );
               return await callSingleFetch(singleFetch);
             },
@@ -1069,6 +1084,8 @@ function createRouteFromServerManifest(
     hasComponent: match.hasComponent,
     hasAction: match.hasAction,
     hasClientAction: match.clientAction != null,
+    clientAction: match.clientAction,
+    clientLoader: match.clientLoader,
   };
 
   if (typeof dataRoute.loader === "function") {
