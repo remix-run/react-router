@@ -121,7 +121,6 @@ export async function routeRSCServerRequest({
   const isDataRequest = isReactServerRequest(url);
   const respondWithRSCPayload =
     isDataRequest ||
-    isManifestRequest(url) ||
     // Server Function calls are submissions. Ignore the header on GET and HEAD
     // requests so a document URL always responds with HTML.
     (isMutationMethod(request.method) && request.headers.has("rsc-action-id"));
@@ -711,8 +710,4 @@ export function RSCStaticRouter({ getPayload, nonce }: RSCStaticRouterProps) {
 
 export function isReactServerRequest(url: URL) {
   return url.pathname.endsWith(".rsc");
-}
-
-export function isManifestRequest(url: URL) {
-  return url.pathname.endsWith(".manifest");
 }
