@@ -526,6 +526,13 @@ async function resolveConfig({
       }
 
       reactRouterUserConfig = configModule.default;
+
+      if (validateConfig) {
+        const error = validateConfig(reactRouterUserConfig);
+        if (error) {
+          return err(error);
+        }
+      }
     } catch (error) {
       return err(`Error loading ${reactRouterConfigFile}: ${error}`);
     }
@@ -572,6 +579,7 @@ async function resolveConfig({
     reactRouterUserConfig,
   );
 
+  // Presets can also set options that aren't supported
   let validationError = validateConfig?.(userAndPresetConfigs);
   if (validationError) {
     return err(validationError);

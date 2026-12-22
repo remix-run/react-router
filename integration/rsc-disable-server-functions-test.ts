@@ -480,15 +480,23 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
           routeDiscovery: { mode: "initial" },
         }),
       );
-      await expect
-        .poll(async () => {
-          let response = await fetch(`http://localhost:${port}/base/ok`);
-          return [
-            response.status,
-            /routeDiscovery[^}]*initial/.test(await response.text()),
-          ];
-        })
-        .toEqual([200, true]);
+      let failures: string[] = [];
+      let waitForText = (pattern: RegExp) =>
+        expect
+          .poll(async () => {
+            let response = await fetch(`http://localhost:${port}/base/ok`);
+            let text = await response.text();
+            if (response.status !== 200) failures.push(text);
+            return pattern.test(text);
+          })
+          .toBe(true);
+      await waitForText(/routeDiscovery[^}]*initial/);
+
+      let route = path.join(cwd, "app/routes/ok.tsx");
+      let source = readFileSync(route, "utf-8");
+      await writeFile(route, source.replace("Dev works", "Dev updated"));
+      await waitForText(/Dev updated/);
+      expect(failures).toEqual([]);
 
       let call = await fetch(`http://localhost:${port}/base/ok`, {
         method: "POST",
@@ -583,7 +591,6 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
           "react-router.config.ts": config,
           "app/entry.rsc.tsx": entry("", ""),
           "app/routes/_index.tsx": index,
-          "app/routes/flag.tsx": flagRoute,
         },
         "rsc-vite-framework",
       );
@@ -634,6 +641,29 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
         }
       });
     }
+  });
+
+  test("rejects presets in RSC Framework Mode without running them", async () => {
+    let cwd = await createProject(
+      {
+        "react-router.config.ts": js`
+          export default {
+            presets: [{
+              name: "preset",
+              reactRouterConfig() {
+                throw new Error("preset ran");
+              },
+            }],
+          };
+        `,
+      },
+      "rsc-vite-framework",
+    );
+    let result = build({ cwd });
+    expect(result.status).not.toBe(0);
+    let output = `${result.stdout}\n${result.stderr}`;
+    expect(output).toContain("RSC Framework Mode does not currently support");
+    expect(output).not.toContain("preset ran");
   });
 
   // External dependencies aren't transformed, so the build doesn't check them,
