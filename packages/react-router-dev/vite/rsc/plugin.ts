@@ -642,6 +642,8 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
       isDisabled: () => config?.unstable_serverFunctions === false,
       getRootDirectory: () => resolvedViteConfig?.root ?? process.cwd(),
       getViteConfig: () => resolvedViteConfig,
+      getRSCEntry: () => entries.rsc,
+      serverFunctionsModule: virtual.serverFunctions,
     }),
     {
       name: "react-router/rsc/virtual-route-discovery",

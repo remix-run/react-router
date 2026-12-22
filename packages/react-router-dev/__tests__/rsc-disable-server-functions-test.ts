@@ -8,6 +8,8 @@ describe("disableServerFunctionsPlugin", () => {
     return disableServerFunctionsPlugin({
       isDisabled: () => disabled,
       getRootDirectory: () => "/project",
+      getRSCEntry: () => "/project/app/entry.rsc.tsx",
+      serverFunctionsModule: { id: "flag", resolvedId: "\0flag" },
       getViteConfig: () =>
         ({
           plugins: [
@@ -122,6 +124,7 @@ describe("disableServerFunctionsPlugin", () => {
     expect(() =>
       buildEnd.call({
         environment: { mode: "build", name: "rsc" },
+        getModuleInfo: () => ({}),
         error,
       }),
     ).toThrow(/app\/custom-ref\.ts/);
@@ -157,6 +160,7 @@ describe("disableServerFunctionsPlugin", () => {
     expect(
       buildEnd.call({
         environment: { mode: "build", name: "rsc" },
+        getModuleInfo: () => ({}),
         error,
       }),
     ).toBeUndefined();

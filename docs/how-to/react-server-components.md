@@ -400,7 +400,18 @@ With `unstable_serverFunctions: false`:
 - Mutation requests with an `rsc-action-id` header are rejected with `400 Bad Request` before middleware runs or the request body is decoded, and form submissions are handled as ordinary React Router route `action` requests without Flight action decoding.
 - Route `action`s (`<Form>`, `useSubmit`, `useFetcher`), `loader`s, Server Components, streaming, and client-only `<form action={fn}>` / `useActionState` continue to work normally.
 
-If you copied the default entry files via `react-router reveal`, pass `serverFunctions: false` to `matchRSCServerRequest` (or omit `decodeAction`, `decodeFormState`, `decodeReply`, and `loadServerAction` and pass `serverFunctions: false`) in `app/entry.rsc.tsx` and skip `setServerCallback` in `app/entry.client.tsx`. In RSC Data Mode, pass `serverFunctions: false` to `matchRSCServerRequest` to disable Server Function request handling at runtime.
+If you have a custom `app/entry.rsc.tsx` that calls `matchRSCServerRequest` itself, import the config value and pass it along. The build and dev server error if the entry doesn't load it. Entries that wrap the default one don't need any changes.
+
+```tsx filename=app/entry.rsc.tsx
+import serverFunctions from "virtual:react-router/unstable_rsc/server-functions";
+
+matchRSCServerRequest({
+  // ...other options
+  serverFunctions,
+});
+```
+
+You can also skip `setServerCallback` in a custom `app/entry.client.tsx`. In RSC Data Mode, pass `serverFunctions: false` to `matchRSCServerRequest` to disable Server Function request handling at runtime.
 
 ### Unsupported Config Options
 

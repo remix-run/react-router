@@ -12,13 +12,45 @@ export function disableServerFunctionsPlugin({
   isDisabled,
   getRootDirectory,
   getViteConfig,
+  getRSCEntry,
+  serverFunctionsModule,
 }: {
   isDisabled: () => boolean;
   getRootDirectory: () => string;
   getViteConfig: () => Vite.ResolvedConfig | undefined;
+  getRSCEntry: () => string;
+  serverFunctionsModule: { id: string; resolvedId: string };
 }): Vite.Plugin {
+  // A custom entry that never loads the config value still decodes requests.
+  // The default entry always loads it, so entries that wrap it pass.
+  let getEntryError = () =>
+    `${path.relative(getRootDirectory(), getRSCEntry())} must opt out of ` +
+    "Server Functions when `unstable_serverFunctions` is `false`. Add " +
+    `\`import serverFunctions from "${serverFunctionsModule.id}"\` and pass ` +
+    "`serverFunctions` to `matchRSCServerRequest`.";
+
   return {
     name: "react-router/rsc/disable-server-functions",
+    configureServer(server) {
+      return () => {
+        server.middlewares.use(async (_req, _res, next) => {
+          try {
+            let vite = getVite();
+            let rsc = server.environments.rsc;
+            if (isDisabled() && vite.isRunnableDevEnvironment(rsc)) {
+              await rsc.runner.import(getRSCEntry());
+              let mod = rsc.moduleGraph.getModuleById(
+                serverFunctionsModule.resolvedId,
+              );
+              if (!mod?.importers.size) throw new Error(getEntryError());
+            }
+            next();
+          } catch (error) {
+            next(error);
+          }
+        });
+      };
+    },
     resolveId(source) {
       if (!isDisabled()) return;
       if (source === SERVER_REFERENCES_VIRTUAL_ID) {
@@ -61,13 +93,17 @@ export function disableServerFunctionsPlugin({
         (directive as { start?: number }).start,
       );
     },
-    buildEnd() {
-      if (!isDisabled()) return;
+    buildEnd(error) {
+      if (error || !isDisabled()) return;
       if (
         this.environment.mode !== "build" ||
         this.environment.name !== "rsc"
       ) {
         return;
+      }
+
+      if (!this.getModuleInfo(serverFunctionsModule.resolvedId)) {
+        this.error(getEntryError());
       }
 
       let viteConfig = getViteConfig();

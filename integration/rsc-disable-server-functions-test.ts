@@ -478,6 +478,126 @@ test.describe("RSC Framework unstable_serverFunctions", () => {
     }
   });
 
+  test.describe("custom entry.rsc", () => {
+    let entry = (importFlag: string, passFlag: string) => js`
+      import {
+        createTemporaryReferenceSet,
+        decodeAction,
+        decodeFormState,
+        decodeReply,
+        loadServerAction,
+        renderToReadableStream,
+      } from "@vitejs/plugin-rsc/rsc";
+      import { unstable_matchRSCServerRequest as matchRSCServerRequest } from "react-router";
+      import routes from "virtual:react-router/unstable_rsc/routes";
+      ${importFlag}
+
+      export default {
+        async fetch(request) {
+          let response = await matchRSCServerRequest({
+            createTemporaryReferenceSet,
+            decodeAction,
+            decodeFormState,
+            decodeReply,
+            loadServerAction,
+            request,
+            routes,
+            ${passFlag}
+            generateResponse(match, options) {
+              return new Response(renderToReadableStream(match.payload, options), {
+                status: match.statusCode,
+                headers: match.headers,
+              });
+            },
+          });
+          let ssr = await import.meta.viteRsc.loadModule("ssr", "index");
+          return ssr.generateHTML(request, response);
+        },
+      };
+    `;
+    let config = reactRouterConfig({ unstable_serverFunctions: false });
+    let index = js`
+      export function ServerComponent() {
+        return <h1>Index</h1>;
+      }
+    `;
+    let message = "app/entry.rsc.tsx must opt out of Server Functions";
+
+    test("fails the build when it doesn't load the config value", async () => {
+      let cwd = await createProject(
+        {
+          "react-router.config.ts": config,
+          "app/entry.rsc.tsx": entry("", ""),
+          "app/routes/_index.tsx": index,
+        },
+        "rsc-vite-framework",
+      );
+      let result = build({ cwd });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stdout}\n${result.stderr}`).toContain(message);
+    });
+
+    test("errors in dev when it doesn't load the config value", async () => {
+      let port = await getPort();
+      let cwd = await createProject(
+        {
+          "vite.config.ts": await viteConfig.basic({
+            port,
+            templateName: "rsc-vite-framework",
+          }),
+          "react-router.config.ts": config,
+          "app/entry.rsc.tsx": entry("", ""),
+          "app/routes/_index.tsx": index,
+        },
+        "rsc-vite-framework",
+      );
+      let stop = await dev({ cwd, port });
+      try {
+        let response = await fetch(`http://localhost:${port}/`);
+        expect(response.status).toBe(500);
+        expect(await response.text()).toContain(message);
+      } finally {
+        stop();
+      }
+    });
+
+    for (let [name, source] of [
+      [
+        "passes the config value",
+        entry(
+          'import serverFunctions from "virtual:react-router/unstable_rsc/server-functions";',
+          "serverFunctions,",
+        ),
+      ],
+      [
+        "wraps the default entry",
+        js`
+          import entry from "@react-router/dev/config/default-rsc-entries/entry.rsc";
+          export default { fetch: (request) => entry.fetch(request) };
+        `,
+      ],
+    ]) {
+      test(`refuses Server Function calls when it ${name}`, async () => {
+        let fixture = await createFixture({
+          templateName: "rsc-vite-framework",
+          files: {
+            "react-router.config.ts": config,
+            "app/entry.rsc.tsx": source,
+            "app/routes/_index.tsx": index,
+          },
+        });
+        let page = await fixture.requestDocument("/");
+        expect(await page.text()).toContain("<h1>Index</h1>");
+        let call = await fixture.requestDocument("/", {
+          method: "POST",
+          headers: { "rsc-action-id": "a#b" },
+          body: "[]",
+        });
+        expect(call.status).toBe(400);
+      });
+    }
+  });
+
   // External dependencies aren't transformed, so the build doesn't check them,
   // but that also means their functions never become Server Functions
   test("does not expose 'use server' functions from external dependencies", async () => {
