@@ -308,8 +308,6 @@ export async function getDirectoryFilesRecursive(dir: string) {
   return (await readdir(dir, { recursive: true })).filter((file) => {
     let parts = file.split(path.sep);
 
-    return (
-      parts.length <= 1 || !IGNORED_TEMPLATE_DIRECTORIES.includes(parts[0])
-    );
+    return !IGNORED_TEMPLATE_DIRECTORIES.includes(parts[0]);
   });
 }
