@@ -155,7 +155,7 @@ export interface DOMRouterOpts {
    *
    * const apiClientContext = createContext<APIClient>();
    *
-   * function createBrowserRouter(routes, {
+   * let router = createBrowserRouter(routes, {
    *   getContext() {
    *     let context = new RouterContextProvider();
    *     context.set(apiClientContext, getApiClient());
