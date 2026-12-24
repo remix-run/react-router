@@ -1254,6 +1254,41 @@ describe("RSC server", () => {
     });
   });
 
+  // The client prepends the basename to the redirect it receives
+  test.each([
+    ["/", "/"],
+    ["/?q=1", "/?q=1"],
+    ["/#hash", "/#hash"],
+    ["/target?q=1", "/target?q=1"],
+  ])(
+    "strips the basename from a data request redirect to %j",
+    async (location, expected) => {
+      let match: RSCMatch | undefined;
+      await matchRSCServerRequest({
+        createTemporaryReferenceSet: () => ({}),
+        basename: "/base",
+        request: new Request("https://remix.run/base/page.rsc"),
+        routes: [
+          {
+            id: "page",
+            path: "page",
+            loader: () => redirect(location),
+            Component: () => null,
+          },
+        ],
+        generateResponse(nextMatch) {
+          match = nextMatch;
+          return new Response(null, { status: nextMatch.statusCode });
+        },
+      });
+
+      expect(match?.payload).toMatchObject({
+        type: "redirect",
+        location: expected,
+      });
+    },
+  );
+
   describe("server function submissions", () => {
     function callServerFunction(
       url: string,

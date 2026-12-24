@@ -6,7 +6,7 @@ import {
   isRouteErrorResponse,
   ErrorResponseImpl,
   data as routerData,
-  stripBasename,
+  stripBasenameFromRedirect,
 } from "../router/utils";
 import type {
   SingleFetchRedirectResult,
@@ -304,7 +304,7 @@ export function getSingleFetchRedirect(
   let redirect = headers.get("Location")!;
 
   if (basename) {
-    redirect = stripBasename(redirect, basename) || redirect;
+    redirect = stripBasenameFromRedirect(redirect, basename);
   }
 
   return {
