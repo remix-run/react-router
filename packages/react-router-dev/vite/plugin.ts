@@ -80,6 +80,7 @@ import {
   defineCompilerOptions,
   getUserBuildRollupOptions,
 } from "./vite";
+import { pickViteResolveConfig } from "./vite-runner";
 import {
   type ResolvedReactRouterConfig,
   type BuildManifest,
@@ -1286,12 +1287,14 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           viteUserConfig.root ?? process.env.REACT_ROUTER_ROOT ?? process.cwd();
 
         let mode = _viteConfigEnv.mode;
+        let viteResolve = pickViteResolveConfig(viteUserConfig.resolve);
 
         let isDevServer = viteCommand === "serve" && !viteIsPreview;
         if (isDevServer) {
           typegenWatcherPromise = Typegen.watch(rootDirectory, {
             mode,
             rsc: false,
+            viteResolve,
             // ignore `info` logs from typegen since they are redundant when Vite plugin logs are active
             logger: vite.createLogger("warn", { prefix: "[react-router]" }),
           });
@@ -1307,6 +1310,7 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           rootDirectory,
           mode,
           watch: viteCommand === "serve",
+          viteResolve,
         });
 
         await updatePluginContext();

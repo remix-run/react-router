@@ -2,29 +2,59 @@ import type * as Vite from "vite";
 
 import { preloadVite, getVite } from "./vite";
 import { ssrExternals } from "./ssr-externals";
+import { createTsconfigPathsPlugin } from "./tsconfig-paths";
+
+export type ResolveConfig = Pick<Vite.ResolveOptions, "extensions"> & {
+  alias?: Vite.AliasOptions;
+};
+
+export function pickViteResolveConfig(
+  resolve: Vite.UserConfig["resolve"],
+): ResolveConfig | undefined {
+  if (!resolve) {
+    return undefined;
+  }
+
+  let { alias, extensions } = resolve;
+  if (alias === undefined && extensions === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(alias !== undefined ? { alias } : {}),
+    ...(extensions !== undefined ? { extensions } : {}),
+  };
+}
 
 export type Context = {
   devServer: Vite.ViteDevServer;
   environment: Vite.RunnableDevEnvironment;
   runner: Vite.RunnableDevEnvironment["runner"];
+  clearTsconfigCache: () => void;
+  getTsconfigFiles: () => Set<string>;
 };
 
 export async function createContext({
   root,
   mode,
   customLogger,
+  resolve,
 }: {
   root: Vite.UserConfig["root"];
   mode: Vite.ConfigEnv["mode"];
   customLogger: Vite.UserConfig["customLogger"];
+  resolve?: ResolveConfig;
 }): Promise<Context> {
   await preloadVite();
   const vite = getVite();
+  const tsconfigPaths = createTsconfigPathsPlugin();
+  const resolveConfig = pickViteResolveConfig(resolve);
 
   const devServer = await vite.createServer({
     root,
     mode,
     customLogger,
+    ...(resolveConfig ? { resolve: resolveConfig } : {}),
     server: {
       preTransformRequests: false,
       hmr: false,
@@ -47,7 +77,7 @@ export async function createContext({
     },
     configFile: false,
     envDir: false,
-    plugins: [],
+    plugins: [tsconfigPaths.plugin],
     environments: {
       __config_loader: {
         consumer: "server",
@@ -68,5 +98,11 @@ export async function createContext({
     );
   }
 
-  return { devServer, environment, runner: environment.runner };
+  return {
+    devServer,
+    environment,
+    runner: environment.runner,
+    clearTsconfigCache: tsconfigPaths.clearCache,
+    getTsconfigFiles: tsconfigPaths.getLoadedConfigFiles,
+  };
 }

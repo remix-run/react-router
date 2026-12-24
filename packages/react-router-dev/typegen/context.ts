@@ -3,6 +3,7 @@ import {
   type ConfigLoader,
   type ResolvedReactRouterConfig,
 } from "../config/config";
+import type * as ViteRunner from "../vite/vite-runner";
 
 export type Context = {
   rootDirectory: string;
@@ -16,13 +17,20 @@ export async function createContext({
   watch,
   mode,
   rsc,
+  viteResolve,
 }: {
   rootDirectory: string;
   watch: boolean;
   mode: string;
   rsc: boolean;
+  viteResolve?: ViteRunner.ResolveConfig;
 }): Promise<Context> {
-  const configLoader = await createConfigLoader({ rootDirectory, mode, watch });
+  const configLoader = await createConfigLoader({
+    rootDirectory,
+    mode,
+    watch,
+    viteResolve,
+  });
   const configResult = await configLoader.getConfig();
 
   if (!configResult.ok) {
