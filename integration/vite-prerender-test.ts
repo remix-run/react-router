@@ -2746,6 +2746,13 @@ test.describe(`Prerendering`, () => {
           `,
         },
       });
+
+      // Static servers decode the URL before looking up the file
+      let clientDir = path.join(fixture.projectDir, "build", "client");
+      expect(listAllFiles(clientDir)).toEqual(
+        expect.arrayContaining(["ページ.data", "ページ/index.html"]),
+      );
+
       appFixture = await createAppFixture(fixture);
 
       let encodedMultibytePath = encodeURIComponent("ページ");

@@ -1,5 +1,8 @@
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import type * as Vite from "vite";
 
 import { getResolvedUrl, prerender } from "../vite/plugins/prerender";
@@ -148,4 +151,53 @@ describe("prerender HTTP requests", () => {
       ]);
     },
   );
+
+  test("writes files using decoded names without changing directories", async () => {
+    server = http.createServer((_, response) => response.end("ok"));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    preview.mockResolvedValue({
+      httpServer: server,
+      resolvedUrls: { local: [], network: [] },
+      close: closeServer,
+    } as unknown as Vite.PreviewServer);
+
+    let buildDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "prerender-"));
+    try {
+      let plugin = prerender({
+        config: { buildDirectory },
+        requests: [
+          "http://localhost/ok",
+          "http://localhost/a b",
+          "http://localhost/café",
+          "http://localhost/100%25",
+          "http://localhost/50%",
+          "http://localhost/x/..%2F..%2Fy",
+          "http://localhost/x/..%5C..%5Cz",
+        ],
+      });
+      await (plugin.configResolved as Function)({ root: buildDirectory });
+      await (plugin.buildApp as { handler: Function }).handler({});
+
+      let files = (
+        fs.readdirSync(buildDirectory, { recursive: true }) as string[]
+      )
+        .map((file) => file.replace(/\\/g, "/"))
+        .filter((file) => file.endsWith("index.html"));
+      expect(files.sort()).toEqual(
+        [
+          "ok/index.html",
+          "a b/index.html",
+          "café/index.html",
+          "100%/index.html",
+          "50%/index.html",
+          "x/..%2F..%2Fy/index.html",
+          "x/..%5C..%5Cz/index.html",
+        ].sort(),
+      );
+    } finally {
+      fs.rmSync(buildDirectory, { recursive: true, force: true });
+    }
+  });
 });
