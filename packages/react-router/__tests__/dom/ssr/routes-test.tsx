@@ -277,4 +277,91 @@ describe("createClientRoutes", () => {
     ]);
     expect(router.match("/about")).toBeNull();
   });
+
+  test.each([
+    ["critical", false],
+    ["lazy", true],
+  ])(
+    "only revalidates prerendered loaders when own or ancestor params change (%s routes)",
+    async (_, isLazy) => {
+      let manifest: RouteManifest<EntryRoute> = Object.fromEntries(
+        [
+          { id: "root", path: "" },
+          { id: "lang", parentId: "root", path: ":lang?" },
+          { id: "home", parentId: "lang", index: true },
+          { id: "layout", parentId: "lang" },
+          { id: "about", parentId: "layout", path: "about" },
+          { id: "post", parentId: "layout", path: "posts/:id" },
+          { id: "docs", parentId: "layout", path: "docs/*" },
+        ].map((r) => [r.id, makeEntryRoute({ ...r, hasLoader: true })]),
+      );
+      let routeModules: RouteModules = Object.fromEntries(
+        Object.keys(manifest).map((id) => [id, { default: () => null }]),
+      );
+      let routeModulesCache = isLazy ? {} : { ...routeModules };
+      let routes = createClientRoutes(
+        manifest,
+        routeModulesCache,
+        null,
+        false,
+        false,
+      );
+      Object.assign(routeModulesCache, routeModules);
+
+      async function getRevalidatingRoutes(from: string, to: string) {
+        let currentMatches = matchRoutes(routes, from)!;
+        let nextMatches = matchRoutes(routes, to)!;
+        let ids: string[] = [];
+        for (let { route, params } of nextMatches) {
+          let current = currentMatches.find((m) => m.route.id === route.id);
+          if (!current) continue;
+          let shouldRevalidate = isLazy
+            ? await (route.lazy as any).shouldRevalidate()
+            : route.shouldRevalidate;
+          if (
+            shouldRevalidate({
+              currentParams: current.params,
+              nextParams: params,
+              defaultShouldRevalidate: true,
+            })
+          ) {
+            ids.push(route.id);
+          }
+        }
+        return ids;
+      }
+
+      // Own and ancestor params
+      expect(await getRevalidatingRoutes("/en", "/fr")).toEqual([
+        "lang",
+        "home",
+      ]);
+      expect(await getRevalidatingRoutes("/en/about", "/fr/about")).toEqual([
+        "lang",
+        "layout",
+        "about",
+      ]);
+      expect(await getRevalidatingRoutes("/about", "/fr/about")).toEqual([
+        "lang",
+        "layout",
+        "about",
+      ]);
+      expect(await getRevalidatingRoutes("/en/docs/a", "/fr/docs/a")).toEqual([
+        "lang",
+        "layout",
+        "docs",
+      ]);
+
+      // Child params don't affect ancestors
+      expect(await getRevalidatingRoutes("/en/posts/1", "/en/posts/2")).toEqual(
+        ["post"],
+      );
+      expect(await getRevalidatingRoutes("/en/docs/a", "/en/docs/b/c")).toEqual(
+        ["docs"],
+      );
+      expect(await getRevalidatingRoutes("/en/about", "/en/posts/1")).toEqual(
+        [],
+      );
+    },
+  );
 });
