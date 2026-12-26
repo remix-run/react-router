@@ -99,6 +99,23 @@ test.describe("RSC Framework: redirect thrown inside <Suspense>", () => {
             );
           }
         `,
+        "app/routes/redirect-quoted.tsx": js`
+          import { Suspense } from "react";
+          import { redirect } from "react-router";
+
+          async function Child() {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            throw redirect("'//127.0.0.1/target");
+          }
+
+          export function ServerComponent() {
+            return (
+              <Suspense fallback={<p>Loading...</p>}>
+                <Child />
+              </Suspense>
+            );
+          }
+        `,
         "app/routes/target.tsx": js`
           export function ServerComponent() {
             return <h1 id="target">target</h1>;
@@ -145,5 +162,16 @@ test.describe("RSC Framework: redirect thrown inside <Suspense>", () => {
     await page.goto(`${appFixture.serverUrl}/redirect`);
     await page.waitForURL(/\/target$/);
     await expect(page.locator("#target")).toHaveText("target");
+  });
+
+  test("keeps a quote-prefixed redirect from suspended render on the same origin", async ({
+    page,
+  }) => {
+    await page.goto(`${appFixture.serverUrl}/redirect-quoted`);
+    // The quote is part of a same-origin path, not stripped into another origin
+    let { host } = new URL(appFixture.serverUrl);
+    await page.waitForURL(
+      (url) => url.host === host && url.pathname === "/'//127.0.0.1/target",
+    );
   });
 });

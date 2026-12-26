@@ -38,6 +38,8 @@ import { getDocumentHeaders } from "./headers";
 import type { EntryRoute } from "../dom/ssr/routes";
 import {
   URL_LIMIT,
+  MANIFEST_MATCH_COST_LIMIT,
+  MANIFEST_PATH_THRESHOLD,
   getManifestPath,
   isFogOfWarEnabled,
   shouldUseInitialRouteDiscovery,
@@ -410,14 +412,28 @@ async function handleManifestRequest(
   }
 
   let patches: Record<string, EntryRoute> = {};
+  let headers = { "Cache-Control": "public, max-age=31536000, immutable" };
 
   if (url.searchParams.has("paths")) {
     let pathParam = url.searchParams.get("paths") || "";
-    let paths = new Set(pathParam.split(",").filter(Boolean));
+    let paths = new Set(
+      pathParam
+        .split(",")
+        .filter(Boolean)
+        .map((path) => (path.startsWith("/") ? path : `/${path}`)),
+    );
+    // Each path can scan every candidate branch, so respond with all routes
+    // once the batch is both large and over the matching budget. The client
+    // then switches to initial discovery.
+    if (
+      paths.size > MANIFEST_PATH_THRESHOLD &&
+      paths.size * (staticHandler._matchCost ?? 0) > MANIFEST_MATCH_COST_LIMIT
+    ) {
+      return Response.json(build.assets.routes, {
+        headers: { ...headers, "X-React-Router-Route-Discovery": "initial" },
+      });
+    }
     for (let path of paths) {
-      if (!path.startsWith("/")) {
-        path = `/${path}`;
-      }
       let matches = matchServerRoutes(build.routes, staticHandler, path);
       if (matches) {
         for (let match of matches) {
@@ -430,11 +446,7 @@ async function handleManifestRequest(
       }
     }
 
-    return Response.json(patches, {
-      headers: {
-        "Cache-Control": "public, max-age=31536000, immutable",
-      },
-    });
+    return Response.json(patches, { headers });
   }
 
   return new Response("Invalid Request", { status: 400 });

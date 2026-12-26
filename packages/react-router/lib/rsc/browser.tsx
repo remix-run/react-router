@@ -47,6 +47,7 @@ import type { RouteModules } from "../dom/ssr/routeModules";
 import { populateRSCRouteModules } from "./route-modules";
 import {
   URL_LIMIT,
+  getManifestPath,
   getManifestPathsParam,
   getPathsWithAncestors,
   handleClientVersionMismatch,
@@ -392,7 +393,7 @@ function createRouterFromPayload({
         return;
       }
 
-      if (discoveredPaths.has(path)) {
+      if (allRoutesDiscovered || discoveredPaths.has(path)) {
         return;
       }
       let { state } = globalVar.__reactRouterDataRouter;
@@ -401,6 +402,7 @@ function createRouterFromPayload({
         [path],
         createFromReadableStream,
         fetchImplementation,
+        payload.routeDiscovery.manifestPath,
         clientVersion,
         // If we're patching for a fetcher call, reload the current location.
         // Otherwise prefer any ongoing navigation location.
@@ -430,9 +432,13 @@ function createRouterFromPayload({
     globalVar.__routerInitialized = false;
   }
 
-  let lastLoaderData: unknown = undefined;
-  globalVar.__reactRouterDataRouter.subscribe(({ loaderData, actionData }) => {
+  // New loader data supersedes the rerender of a pending Server Function call.
+  // Other state updates, such as fetcher or navigation state, don't.
+  let lastLoaderData: unknown =
+    globalVar.__reactRouterDataRouter.state.loaderData;
+  globalVar.__reactRouterDataRouter.subscribe(({ loaderData }) => {
     if (lastLoaderData !== loaderData) {
+      lastLoaderData = loaderData;
       globalVar.__routerActionID = (globalVar.__routerActionID ??= 0) + 1;
     }
   });
@@ -446,6 +452,8 @@ function createRouterFromPayload({
         hasAction: boolean;
         hasComponent: boolean;
         hasLoader: boolean;
+        hasClientAction: boolean;
+        hasClientLoader: boolean;
         hasClientMiddleware: boolean;
       }
     >,
@@ -469,12 +477,18 @@ function createRouterFromPayload({
             hasAction,
             hasComponent,
             hasLoader,
+            hasClientAction,
+            hasClientLoader,
             hasClientMiddleware,
           } = routeUpdate;
           const newRoute = createRouteFromServerManifest({
-            clientAction: routeModule.clientAction,
-            clientLoader: routeModule.clientLoader,
-            // A component chunk doesn't include separately chunked middleware.
+            // A route chunk doesn't include separately chunked handlers.
+            clientAction: hasClientAction
+              ? (routeModule.clientAction ?? route.clientAction)
+              : undefined,
+            clientLoader: hasClientLoader
+              ? (routeModule.clientLoader ?? route.clientLoader)
+              : undefined,
             clientMiddleware: hasClientMiddleware
               ? (routeModule.clientMiddleware ?? route.middleware)
               : undefined,
@@ -525,6 +539,9 @@ const renderedRoutesContext = createContext<RSCRouteManifest[]>();
 
 type DataRouteObjectWithManifestInfo = DataRouteObject & {
   children?: DataRouteObjectWithManifestInfo[];
+  // Kept so HMR can rebuild a route from a chunk that doesn't include them
+  clientAction?: RSCRouteManifest["clientAction"];
+  clientLoader?: RSCRouteManifest["clientLoader"];
   hasLoader: boolean;
   hasClientLoader: boolean;
   hasComponent: boolean;
@@ -875,6 +892,8 @@ export function RSCHydratedRouter({
       return;
     }
 
+    let { manifestPath } = routeDiscovery;
+
     // Register a link href for patching
     function registerElement(el: Element) {
       let path =
@@ -896,6 +915,9 @@ export function RSCHydratedRouter({
 
     // Register and fetch patches for all initially-rendered links/forms
     async function fetchPatches() {
+      if (allRoutesDiscovered) {
+        return;
+      }
       // re-check/update registered links
       document
         .querySelectorAll("a[data-discover], form[data-discover]")
@@ -918,6 +940,7 @@ export function RSCHydratedRouter({
           paths,
           createFromReadableStream,
           fetchImplementation,
+          manifestPath,
           clientVersion,
           null,
         );
@@ -1046,7 +1069,7 @@ function createRouteFromServerManifest(
               preventInvalidServerHandlerCall(
                 "action",
                 match.id,
-                match.hasLoader,
+                match.hasAction,
               );
               return await callSingleFetch(singleFetch);
             },
@@ -1066,6 +1089,8 @@ function createRouteFromServerManifest(
     hasComponent: match.hasComponent,
     hasAction: match.hasAction,
     hasClientAction: match.clientAction != null,
+    clientAction: match.clientAction,
+    clientLoader: match.clientLoader,
   };
 
   if (typeof dataRoute.loader === "function") {
@@ -1108,8 +1133,12 @@ const nextPaths = new Set<string>();
 const discoveredPathsMaxSize = 1000;
 const discoveredPaths = new Set<string>();
 
+// Set once the server has sent every route; further discovery is unnecessary
+let allRoutesDiscovered = false;
+
 function getManifestUrl(
   paths: string[],
+  manifestPath: string | undefined,
   clientVersion: string | undefined,
 ): URL | null {
   if (paths.length === 0) {
@@ -1117,15 +1146,25 @@ function getManifestUrl(
   }
 
   let url: URL;
-  if (paths.length === 1) {
-    url = new URL(`${paths[0]}.manifest`, window.location.origin);
+  if (manifestPath) {
+    let { basename } = (window as WindowWithRouterGlobals)
+      .__reactRouterDataRouter;
+    url = new URL(
+      getManifestPath(manifestPath, basename),
+      window.location.origin,
+    );
+    url.searchParams.set("paths", getManifestPathsParam(paths));
+  } else if (paths.length === 1) {
+    // Use `/_.manifest` for the root path, like `/_.rsc` data requests
+    let path = paths[0].endsWith("/") ? `${paths[0]}_` : paths[0];
+    url = new URL(`${path}.manifest`, window.location.origin);
   } else {
     const globalVar = window as WindowWithRouterGlobals;
     let basename = (globalVar.__reactRouterDataRouter.basename ?? "").replace(
       /^\/|\/$/g,
       "",
     );
-    url = new URL(`${basename}/.manifest`, window.location.origin);
+    url = new URL(`${basename}/_.manifest`, window.location.origin);
     url.searchParams.set("paths", getManifestPathsParam(paths));
   }
 
@@ -1140,6 +1179,7 @@ async function fetchAndApplyManifestPatches(
   paths: string[],
   createFromReadableStream: BrowserCreateFromReadableStreamFunction,
   fetchImplementation: (request: Request) => Promise<Response>,
+  manifestPath: string | undefined,
   clientVersion: string | undefined,
   errorReloadPath: string | null,
   signal?: AbortSignal,
@@ -1147,7 +1187,7 @@ async function fetchAndApplyManifestPatches(
 ) {
   paths = getPathsWithAncestors(paths);
 
-  let url = getManifestUrl(paths, clientVersion);
+  let url = getManifestUrl(paths, manifestPath, clientVersion);
   if (url == null) {
     return;
   }
@@ -1200,6 +1240,9 @@ async function fetchAndApplyManifestPatches(
   });
 
   // Navigation can only skip discovery once the streamed routes are installed.
+  if (payload.routeDiscovery?.mode === "initial") {
+    allRoutesDiscovered = true;
+  }
   paths.forEach((p) => addToFifoQueue(p, discoveredPaths));
 }
 

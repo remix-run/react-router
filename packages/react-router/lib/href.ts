@@ -1,4 +1,4 @@
-import { encodePathParam } from "./router/utils";
+import { encodePathParam, encodeSplatParam } from "./router/utils";
 import type { Pages } from "./types/register";
 import type { Equal } from "./types/utils";
 
@@ -26,7 +26,10 @@ function stringify(p: any) {
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
  * delimiters and must be escaped. Splat (`*`) values are encoded per segment,
- * preserving `/` separators.
+ * preserving `/` separators. URLs resolve `..` segments (even when
+ * percent-encoded), so this throws if a param value would produce one, or if
+ * `..` segments in a splat value would climb above the splat. Encoding is not a
+ * substitute for validating untrusted inputs.
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -63,14 +66,20 @@ export function href<Path extends keyof Args>(
       },
     );
 
+  // Check the assembled segments rather than each param, since static suffixes
+  // (`/:name.`) and omitted optional params (`/:ext?.`) change where a param's
+  // segment ends
+  if (result.split("/").includes("..")) {
+    throw new Error(`Path '${path}' cannot produce a ".." path segment`);
+  }
+
   if (path.endsWith("*")) {
     // treat trailing splat the same way as compilePath, and force it to be as if it were `/*`.
     // `react-router typegen` will not generate the params for a malformed splat,
     // causing a type error, but we can still do the correct thing here.
     const value = params?.["*"];
     if (value != null) {
-      result +=
-        "/" + stringify(value).split("/").map(encodePathParam).join("/");
+      result += "/" + encodeSplatParam(stringify(value));
     }
   }
 

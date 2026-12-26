@@ -166,6 +166,7 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
           rootDirectory,
           mode,
           watch,
+          rsc: true,
           validateConfig: (userConfig) => {
             let errors: string[] = [];
             if (userConfig.buildEnd) errors.push("buildEnd");
@@ -608,6 +609,23 @@ export function reactRouterRSCVitePlugin(): Vite.PluginOption[] {
       },
     },
     {
+      name: "react-router/rsc/virtual-allowed-action-origins",
+      resolveId(id) {
+        if (id === virtual.allowedActionOrigins.id) {
+          return virtual.allowedActionOrigins.resolvedId;
+        }
+      },
+      load(id) {
+        if (id === virtual.allowedActionOrigins.resolvedId) {
+          return `export default ${
+            config.allowedActionOrigins
+              ? JSON.stringify(config.allowedActionOrigins)
+              : "undefined"
+          };`;
+        }
+      },
+    },
+    {
       name: "react-router/rsc/virtual-route-discovery",
       resolveId(id) {
         if (id === virtual.routeDiscovery.id) {
@@ -886,6 +904,7 @@ const virtual = {
   clientVersion: create("unstable_rsc/client-version"),
   injectHmrRuntime: create("unstable_rsc/inject-hmr-runtime"),
   basename: create("unstable_rsc/basename"),
+  allowedActionOrigins: create("unstable_rsc/allowed-action-origins"),
   reactRouterServeConfig: create("unstable_rsc/react-router-serve-config"),
 };
 

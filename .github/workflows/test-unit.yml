@@ -26,20 +26,9 @@ env:
   WIREIT_CACHE: none
 
 jobs:
-  test:
-    name: "Node ${{ matrix.node }}${{ matrix.react && format(' / React {0}', matrix.react) || '' }}"
+  typecheck:
+    name: "Lint & Typecheck"
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node:
-          - 22.22
-          - 24
-        react: [""]
-        include:
-          # The catalog pins the oldest React we support; also test the latest
-          - node: 24
-            react: "19.3.1"
 
     steps:
       - name: Checkout repo
@@ -49,11 +38,10 @@ jobs:
         uses: pnpm/action-setup@v6.1.1
 
       - name: Setup node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: pnpm
-          check-latest: true
 
       - name: Disable GitHub Actions Annotations
         run: |
@@ -62,14 +50,10 @@ jobs:
           echo "::remove-matcher owner=eslint-stylish::"
 
       - name: Install deps
-        if: matrix.react == ''
         run: pnpm install --frozen-lockfile
 
-      - name: Install deps with React ${{ matrix.react }}
-        if: matrix.react != ''
-        env:
-          REACT_VERSION: ${{ matrix.react }}
-        run: scripts/use-react-version.sh "$REACT_VERSION"
+      - name: Lint
+        run: pnpm lint
 
       - name: Build
         run: pnpm build
@@ -77,8 +61,77 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Lint
-        run: pnpm lint
+  test:
+    name: "Node ${{ matrix.node }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node:
+          - 22.22
+          - 24
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Disable GitHub Actions Annotations
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-compact::"
+          echo "::remove-matcher owner=eslint-stylish::"
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Run tests
+        run: pnpm test
+
+  # The catalog pins the oldest React we support; also test the latest on main and release PRs
+  test-react-latest:
+    name: "Node 24 / React 19.3.1"
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+        (startsWith(github.event.pull_request.head.ref, 'release-') ||
+          startsWith(github.event.pull_request.head.ref, 'hotfix-')))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Disable GitHub Actions Annotations
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-compact::"
+          echo "::remove-matcher owner=eslint-stylish::"
+
+      - name: Install deps with React 19.3.1
+        run: scripts/use-react-version.sh "19.3.1"
+
+      - name: Build
+        run: pnpm build
 
       - name: Run tests
         run: pnpm test

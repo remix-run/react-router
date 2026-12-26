@@ -125,6 +125,67 @@ describe("href", () => {
     }
   });
 
+  it.each([
+    ["/users/:id/edit", { id: ".." }],
+    ["/files/:name.", { name: "." }],
+    ["/files/:name./download", { name: "." }],
+    ["/:lang?/about", { lang: ".." }],
+    // the omitted optional param leaves its "." suffix on the previous segment
+    ["/users/:id/:ext?./edit", { id: "." }],
+  ])("throws when a param in %s produces a .. segment", (path, params) => {
+    // URLs resolve these (and their %2E forms) by removing the preceding segment
+    expect(() => href(path, params)).toThrow(
+      /cannot produce a "\.\." path segment/,
+    );
+  });
+
+  it("allows dots that don't form a .. segment", () => {
+    expect(href("/users/:id", { id: "..." })).toBe("/users/...");
+    // a single dot only drops its own segment, like an empty value
+    expect(href("/users/:id/edit", { id: "." })).toBe("/users/./edit");
+    expect(href("/files/:name.txt", { name: "." })).toBe("/files/..txt");
+    expect(href("/files/:name", { name: "%2E%2E" })).toBe("/files/%252E%252E");
+    // the omitted optional param leaves its ".txt" suffix on the ".." segment
+    expect(href("/files/:name/:ext?.txt", { name: ".." })).toBe(
+      "/files/...txt",
+    );
+  });
+
+  it.each(["a/../b", "a/..", "a//../..", "./a"])(
+    "allows splat dot segments that stay within the splat: %s",
+    (splat) => {
+      let result = href("/files/*", { "*": splat });
+      expect(result).toBe(`/files/${splat}`);
+      expect(
+        new URL(result, "https://app.example/").pathname.startsWith("/files/"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["..", "../admin", "a/../../admin", "./.."])(
+    "throws when a splat climbs above the splat: %s",
+    (splat) => {
+      expect(() => href("/files/*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+      expect(() => href("*", { "*": splat })).toThrow(
+        /cannot navigate above the splat/,
+      );
+    },
+  );
+
+  it("checks named params before a splat and starts splat depth at the splat", () => {
+    expect(() => href("/files/:name/*", { name: "..", "*": "a" })).toThrow(
+      /cannot produce a "\.\." path segment/,
+    );
+    expect(href("/files/:name/*", { name: "x", "*": "a/.." })).toBe(
+      "/files/x/a/..",
+    );
+    expect(() => href("/files/:name/*", { name: "x", "*": "../y" })).toThrow(
+      /cannot navigate above the splat/,
+    );
+  });
+
   it("coerces values to strings", () => {
     expect(href("/:a/:b", { a: 1, b: true })).toBe("/1/true");
   });

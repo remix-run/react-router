@@ -192,6 +192,7 @@ export type ReactRouterConfig = {
    *   routes with the initial HTML document load.
    * - `routeDiscovery.manifestPath`: The path to serve the manifest file from.
    *    Only applies to `mode: "lazy"` and defaults to `/__manifest`.
+   *    RSC Framework Mode instead defaults to URLs ending in `.manifest`.
    */
   routeDiscovery?:
     | {
@@ -250,6 +251,10 @@ export type ReactRouterConfig = {
    * An array of allowed origin hosts for action submissions to UI routes (does not apply
    * to resource routes). Supports micromatch glob patterns (`*` to match one segment,
    * `**` to match multiple).
+   *
+   * React Router's `Origin` header check is best-effort hardening and should not be
+   * relied on as a standalone CSRF security boundary; continue using standard
+   * protections such as `SameSite` session cookies.
    *
    * ```tsx
    * export default {
@@ -329,6 +334,7 @@ export type ResolvedReactRouterConfig = Readonly<{
    *   routes with the initial HTML document load.
    * - `routeDiscovery.manifestPath`: The path to serve the manifest file from.
    *    Only applies to `mode: "lazy"` and defaults to `/__manifest`.
+   *    RSC Framework Mode instead defaults to URLs ending in `.manifest`.
    */
   routeDiscovery: ReactRouterConfig["routeDiscovery"];
   /**
@@ -476,12 +482,14 @@ async function resolveConfig({
   reactRouterConfigFile,
   skipRoutes,
   validateConfig,
+  rsc,
 }: {
   root: string;
   viteRunnerContext: ViteRunner.Context;
   reactRouterConfigFile?: string;
   skipRoutes?: boolean;
   validateConfig?: ValidateConfigFunction;
+  rsc?: boolean;
 }): Promise<ConfigResult> {
   let reactRouterUserConfig: ReactRouterConfig = {};
 
@@ -636,10 +644,10 @@ async function resolveConfig({
   let routeDiscovery: ResolvedReactRouterConfig["routeDiscovery"];
   if (userRouteDiscovery == null) {
     if (ssr) {
-      routeDiscovery = {
-        mode: "lazy",
-        manifestPath: "/__manifest",
-      };
+      // RSC requests manifests from `.manifest` URLs unless the user sets a path
+      routeDiscovery = rsc
+        ? { mode: "lazy" }
+        : { mode: "lazy", manifestPath: "/__manifest" };
     } else {
       routeDiscovery = { mode: "initial" };
     }
@@ -858,12 +866,14 @@ export async function createConfigLoader({
   mode,
   skipRoutes,
   validateConfig,
+  rsc,
 }: {
   watch: boolean;
   rootDirectory?: string;
   mode: string;
   skipRoutes?: boolean;
   validateConfig?: ValidateConfigFunction;
+  rsc?: boolean;
 }): Promise<ConfigLoader> {
   root = Path.normalize(root ?? process.env.REACT_ROUTER_ROOT ?? process.cwd());
 
@@ -894,6 +904,7 @@ export async function createConfigLoader({
       reactRouterConfigFile,
       skipRoutes,
       validateConfig,
+      rsc,
     });
 
   let appDirectory: string;
@@ -904,6 +915,7 @@ export async function createConfigLoader({
     reactRouterConfigFile,
     skipRoutes,
     validateConfig,
+    rsc,
   });
 
   if (!initialConfigResult.ok) {

@@ -1,5 +1,39 @@
 # `react-router`
 
+## v8.5.5
+
+### Patch Changes
+
+- Align lazy route discovery manifest responses with document route discovery behavior ([#15937](https://github.com/remix-run/react-router/pull/15937))
+- Fix effects that depend on `fetcher.data` not running when another update renders before the router's transition commits ([#15756](https://github.com/remix-run/react-router/pull/15756))
+- Align optional segments in route definitions with the existing optional segment limit in `matchPath` ([#15939](https://github.com/remix-run/react-router/pull/15939))
+- Apply `<Links crossOrigin>` to the stylesheet preload/prefetch links added during client-side navigations and by `<Link prefetch>` so the browser can reuse them instead of fetching the stylesheets twice ([#15927](https://github.com/remix-run/react-router/pull/15927))
+  - A `crossOrigin` on an individual link descriptor still takes precedence
+  - This also applies to the prefetch links `<PrefetchPageLinks>` renders for a route's `links`, unless `<PrefetchPageLinks crossOrigin>` is specified
+- Improve handling of invalid sessions in in-memory session storage ([#15940](https://github.com/remix-run/react-router/pull/15940))
+- Reject redirect and navigation targets that begin with three or more slashes, or with a backslash after the first two slashes ([#15932](https://github.com/remix-run/react-router/pull/15932))
+  - Protocol-relative destinations must be exactly `//` followed by a host, as before. `//example.com/path` still works when passed explicitly
+  - Scheme-prefixed destinations with extra slashes, such as `https:///example.com/path`, are rejected as external navigations
+
+### Unstable Changes
+
+⚠️ _[Unstable features](https://reactrouter.com/community/api-development-strategy#unstable-flags) are not recommended for production use_
+
+- Align RSC manifest responses with document route discovery behavior ([#15937](https://github.com/remix-run/react-router/pull/15937))
+  - Include top-level routes when sending all route patches, so RSC Data Mode apps with multiple top-level routes receive every route
+- Fix `future.unstable_routePatternMatching` not matching route paths that start with an optional segment (e.g. `:lang?/categories`) ([#15711](https://github.com/remix-run/react-router/pull/15711))
+- Ignore the `rsc-action-id` header on `GET` and `HEAD` requests in `unstable_routeRSCServerRequest` so a document URL always responds with HTML instead of the RSC payload ([#15936](https://github.com/remix-run/react-router/pull/15936))
+- Treat `.data` as part of the path in RSC requests so `/route.data` only matches a `route.data` route instead of running the `route` route without the middleware exported from its lazy route module ([#15936](https://github.com/remix-run/react-router/pull/15936))
+- Don't render a server `ErrorBoundary` or `Layout` in RSC route discovery patches, since patched routes aren't matched and their middleware doesn't run ([#15936](https://github.com/remix-run/react-router/pull/15936))
+  - Patches still include the early `errorElement` when the route's `ErrorBoundary` and `Layout` are client components
+  - A route's server error UI renders when the route is matched, after its middleware
+- Sanitize errors passed to a server `ErrorBoundary` in RSC production builds, matching the errors client `ErrorBoundary` components receive ([#15936](https://github.com/remix-run/react-router/pull/15936))
+  - An `Error` is replaced with a generic `Error("Unexpected Server Error")` without a stack when `NODE_ENV` is `production`
+  - Route error responses keep their `status`, `statusText` and `data`, and the original `Error` inside internal error responses is sanitized the same way
+  - `onError` still receives the original error
+- Don't render the server `ErrorBoundary`, `HydrateFallback` or `Layout` of RSC routes below the boundary rendering an error, since an ancestor's middleware may have thrown before their middleware ran ([#15936](https://github.com/remix-run/react-router/pull/15936))
+  - Client `ErrorBoundary` and `HydrateFallback` components are still included for those routes when the route has no `Layout` or a client `Layout`
+
 ## v8.5.4
 
 ### Patch Changes

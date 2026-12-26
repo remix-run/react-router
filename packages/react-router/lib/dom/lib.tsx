@@ -1204,6 +1204,10 @@ export interface LinkProps extends Omit<
    *   }}
    * />
    * ```
+   *
+   * `to` can be a relative path, an absolute path, or an explicit external URL.
+   * Applications should validate any user-supplied values before passing them
+   * to `to` rather than relying on React Router's internal navigation checks.
    */
   to: To;
 

@@ -33,6 +33,11 @@ implementations.forEach((implementation) => {
                     lazy: () => import("./routes/home"),
                   },
                   {
+                    id: "route-action",
+                    path: "/route-action",
+                    lazy: () => import("./routes/route-action"),
+                  },
+                  {
                     id: "render-redirect-lazy",
                     path: "/render-redirect/lazy/:id?",
                     lazy: () => import("./routes/render-redirect/lazy"),
@@ -103,6 +108,25 @@ implementations.forEach((implementation) => {
             }
           `,
 
+          "src/routes/route-action.tsx": js`
+            export function loader() {
+              return { message: "LOADER_DATA" };
+            }
+
+            export async function action({ request }) {
+              let formData = await request.formData();
+              return { message: "ACTION_DATA:" + formData.get("value") };
+            }
+
+            export default function RouteAction({ loaderData, actionData }) {
+              return (
+                <>
+                  <p data-loader-data>{loaderData?.message ?? "NO_LOADER_DATA"}</p>
+                  <p data-action-data>{actionData?.message ?? "NO_ACTION_DATA"}</p>
+                </>
+              );
+            }
+          `,
           "src/routes/render-redirect/home.tsx": js`
             import { Link, redirect } from "react-router";
 
@@ -154,6 +178,10 @@ implementations.forEach((implementation) => {
 
               if (id === "unsupported-protocol") {
                 throw redirect("about:blank");
+              }
+
+              if (id === "quoted-external") {
+                throw redirect("'//127.0.0.1:${port}/render-redirect/lazy/redirected");
               }
 
               return (
@@ -215,6 +243,24 @@ implementations.forEach((implementation) => {
 
       // Ensure this is using RSC
       validateRSCHtml(await page.content());
+    });
+
+    test("Runs loaders after a document submission to a route action", async ({
+      request,
+    }) => {
+      let response = await request.post(
+        `http://localhost:${port}/route-action`,
+        {
+          form: { value: "submitted" },
+          headers: { Origin: `http://localhost:${port}` },
+        },
+      );
+      expect(response.status()).toBe(200);
+      let html = await response.text();
+      expect(html).toContain(
+        '<p data-action-data="true">ACTION_DATA:submitted</p>',
+      );
+      expect(html).toContain('<p data-loader-data="true">LOADER_DATA</p>');
     });
 
     test("Suppport throwing redirect Response from render", async ({
@@ -283,6 +329,21 @@ implementations.forEach((implementation) => {
       );
       expect(await response.text()).not.toContain(
         '<meta http-equiv="refresh" content="0;url=about:',
+      );
+    });
+
+    test("Keeps a quote-prefixed redirect Response from suspended render on the same origin", async ({
+      page,
+    }) => {
+      await page.goto(
+        `http://localhost:${port}/render-redirect/lazy/quoted-external`,
+      );
+      // The quote is part of a same-origin path, not stripped into another origin
+      await page.waitForURL(
+        (url) =>
+          url.host === `localhost:${port}` &&
+          url.pathname ===
+            `/render-redirect/lazy/'//127.0.0.1:${port}/render-redirect/lazy/redirected`,
       );
     });
   });

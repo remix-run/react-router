@@ -172,6 +172,7 @@ function createHydratedRouter({
     undefined,
     undefined,
     isApiOnly,
+    ssrInfo.manifest,
   );
 
   let hydrationData: HydrationState | undefined = undefined;
@@ -273,10 +274,27 @@ function createHydratedRouter({
     router.initialize();
   }
 
+  // Build HMR routes with the same settings as the initial routes - the HMR
+  // runtime only provides the updated routes and route modules
+  let createRoutesForHMR = (
+    needsRevalidation: Set<string>,
+    manifestRoutes: AssetsManifest["routes"],
+    routeModules: RouteModules,
+  ) =>
+    createClientRoutesWithHMRRevalidationOptOut(
+      needsRevalidation,
+      manifestRoutes,
+      routeModules,
+      ssr,
+      localSsrInfo.context.isSpaMode,
+      isApiOnly,
+      localSsrInfo.manifest,
+    );
+
   // @ts-ignore
   router.createRoutesForHMR =
     /* spacer so ts-ignore does not affect the right hand of the assignment */
-    createClientRoutesWithHMRRevalidationOptOut;
+    createRoutesForHMR;
   window.__reactRouterDataRouter = router;
 
   return router;

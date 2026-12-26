@@ -6,7 +6,6 @@ import type {
   DataRouteObject,
   LoaderFunctionArgs,
   RouteManifest,
-  ShouldRevalidateFunction,
   ShouldRevalidateFunctionArgs,
 } from "../../router/utils";
 import { ErrorResponseImpl, compilePath } from "../../router/utils";
@@ -16,7 +15,7 @@ import type {
   RouteModules,
 } from "./routeModules";
 import { loadRouteModule } from "./routeModules";
-import type { FutureConfig } from "./entry";
+import type { AssetsManifest, FutureConfig } from "./entry";
 import { prefetchRouteCss, prefetchStyleLinks } from "./links";
 import { RemixRootDefaultErrorBoundary } from "./errorBoundaries";
 import { RemixRootDefaultHydrateFallback } from "./fallback";
@@ -178,19 +177,22 @@ export function createClientRoutesWithHMRRevalidationOptOut(
   needsRevalidation: Set<string>,
   manifest: RouteManifest<EntryRoute>,
   routeModulesCache: RouteModules,
-  initialState: HydrationState,
   ssr: boolean,
   isSpaMode: boolean,
+  isApiOnly: boolean,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ) {
   return createClientRoutes(
     manifest,
     routeModulesCache,
-    initialState,
+    null,
     ssr,
     isSpaMode,
     "",
     groupRoutesByParentId(manifest),
     needsRevalidation,
+    isApiOnly,
+    assets,
   );
 }
 
@@ -236,6 +238,7 @@ export function createClientRoutes(
   > = groupRoutesByParentId(manifest),
   needsRevalidation?: Set<string>,
   isApiOnly: boolean = false,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ): DataRouteObject[] {
   return (routesByParentId[parentId] || []).map((route) => {
     let routeModule = routeModulesCache[route.id];
@@ -293,7 +296,7 @@ export function createClientRoutes(
       // prefetching style links via loadRouteModuleWithBlockingLinks.
       let cachedModule = routeModulesCache[route.id];
       let linkPrefetchPromise = cachedModule
-        ? prefetchStyleLinks(route, cachedModule)
+        ? prefetchStyleLinks(route, cachedModule, assets?.crossOrigin)
         : Promise.resolve();
       try {
         return handler();
@@ -321,7 +324,6 @@ export function createClientRoutes(
           routeModule,
           route,
           ssr,
-          needsRevalidation,
         ),
       });
 
@@ -461,6 +463,7 @@ export function createClientRoutes(
           let routeModulePromise = loadRouteModuleWithBlockingLinks(
             route,
             routeModulesCache,
+            assets,
           );
           prefetchRouteModuleChunks(route);
           return await routeModulePromise;
@@ -531,7 +534,6 @@ export function createClientRoutes(
             lazyRoute,
             route,
             ssr,
-            needsRevalidation,
           );
         },
         handle: async () => (await getLazyRoute()).handle,
@@ -554,6 +556,7 @@ export function createClientRoutes(
       routesByParentId,
       needsRevalidation,
       isApiOnly,
+      assets,
     );
     if (children.length > 0) dataRoute.children = children;
     return dataRoute;
@@ -565,17 +568,7 @@ function getShouldRevalidateFunction(
   route: Partial<DataRouteObject>,
   manifestRoute: Omit<EntryRoute, "children">,
   ssr: boolean,
-  needsRevalidation: Set<string> | undefined,
 ) {
-  // During HDR we force revalidation for updated routes
-  if (needsRevalidation) {
-    return wrapShouldRevalidateForHdr(
-      manifestRoute.id,
-      route.shouldRevalidate,
-      needsRevalidation,
-    );
-  }
-
   // When prerendering is enabled with `ssr:false`, any `loader` data is
   // statically generated at build time so if we have a `loader` but not a
   // `clientLoader`, we only revalidate if the route's params changed since we
@@ -607,39 +600,20 @@ function getShouldRevalidateFunction(
   return route.shouldRevalidate;
 }
 
-// When an HMR / HDR update happens we opt out of all user-defined
-// revalidation logic and force a revalidation on the first call
-function wrapShouldRevalidateForHdr(
-  routeId: string,
-  routeShouldRevalidate: ShouldRevalidateFunction | undefined,
-  needsRevalidation: Set<string>,
-): ShouldRevalidateFunction {
-  let handledRevalidation = false;
-  return (arg) => {
-    if (!handledRevalidation) {
-      handledRevalidation = true;
-      return needsRevalidation.has(routeId);
-    }
-
-    return routeShouldRevalidate
-      ? routeShouldRevalidate(arg)
-      : arg.defaultShouldRevalidate;
-  };
-}
-
 async function loadRouteModuleWithBlockingLinks(
   route: EntryRoute,
   routeModules: RouteModules,
+  assets?: Pick<AssetsManifest, "crossOrigin">,
 ) {
   // Ensure the route module and its static CSS links are loaded in parallel as
   // soon as possible before blocking on the route module
   let routeModulePromise = loadRouteModule(route, routeModules);
-  let prefetchRouteCssPromise = prefetchRouteCss(route);
+  let prefetchRouteCssPromise = prefetchRouteCss(route, assets?.crossOrigin);
 
   let routeModule = await routeModulePromise;
   await Promise.all([
     prefetchRouteCssPromise,
-    prefetchStyleLinks(route, routeModule),
+    prefetchStyleLinks(route, routeModule, assets?.crossOrigin),
   ]);
 
   // Include all `browserSafeRouteExports` fields, except `HydrateFallback`

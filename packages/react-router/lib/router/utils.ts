@@ -1311,6 +1311,8 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
   };
 
   routes.forEach((route, index) => {
+    assertOptionalSegmentLimit(route, parentsMeta);
+
     // coarse-grain check for optional params
     if (route.path === "" || !route.path?.includes("?")) {
       flattenRoute(route, index);
@@ -1593,6 +1595,34 @@ export function encodePathParam(value: string): string {
 }
 
 /**
+ * Encodes a splat value one segment at a time, preserving `/` separators.
+ * `.` and `..` segments are left for the URL to resolve like any pathname, but
+ * throws if a `..` would climb above the splat itself.
+ *
+ * @param value The splat value to encode.
+ * @returns The encoded splat value.
+ */
+export function encodeSplatParam(value: string): string {
+  let depth = 0;
+  return value
+    .split("/")
+    .map((segment) => {
+      if (segment === "..") {
+        invariant(
+          depth > 0,
+          `Splat param "${value}" cannot navigate above the splat with ".." segments`,
+        );
+        depth--;
+      } else if (segment !== ".") {
+        // Empty segments count too, matching how URL parsers resolve `..`
+        depth++;
+      }
+      return encodePathParam(segment);
+    })
+    .join("/");
+}
+
+/**
  * Returns a path with params interpolated.
  *
  * Named param values are percent-encoded for use in a path segment: characters
@@ -1600,9 +1630,14 @@ export function encodePathParam(value: string): string {
  * are escaped, while characters that RFC 3986 allows literally in a path
  * segment (`$ & + , ; = : @`) are kept as-is. Note this differs from query-string
  * encoding (`encodeURIComponent`/`URLSearchParams`), where those characters are
- * delimiters and must be escaped. Splat (`*`) values are interpolated without
- * per-segment encoding. Leading URL separators and schemes are handled so
- * interpolated values remain paths.
+ * delimiters and must be escaped. Splat (`*`) values are pathnames and are
+ * encoded per segment the same way, preserving `/` separators, so pass decoded
+ * values (such as those from `useParams()`). URLs resolve `..` segments (even
+ * when percent-encoded), so this throws if a named param value would produce
+ * one, or if `..` segments in a splat value would climb above the splat.
+ * Leading URL separators and schemes are handled as best-effort hardening, so
+ * applications should still validate any user-supplied inputs (especially
+ * splat values).
  *
  * See [RFC 3986 §3.3](https://datatracker.ietf.org/doc/html/rfc3986#section-3.3)
  *
@@ -1612,6 +1647,7 @@ export function encodePathParam(value: string): string {
  * generatePath("/users/:id", { id: "123" }); // "/users/123"
  * generatePath("/files/:name", { name: "a b" }); // "/files/a%20b"
  * generatePath("/releases/:v", { v: "1.0.0+1" }); // "/releases/1.0.0+1"
+ * generatePath("/files/*", { "*": "a b/c?d" }); // "/files/a%20b/c%3Fd"
  *
  * @public
  * @category Utils
@@ -1648,8 +1684,8 @@ export function generatePath<Path extends string>(
 
       // only apply the splat if it's the last segment
       if (isLastSegment && segment === "*") {
-        // Apply the splat
-        return stringify(params["*" as keyof typeof params]);
+        // Apply the splat, encoding each segment while preserving separators
+        return encodeSplatParam(stringify(params["*" as keyof typeof params]));
       }
 
       const keyMatch = segment.match(/^:([\w-]+)(\??)(.*)/);
@@ -1657,7 +1693,14 @@ export function generatePath<Path extends string>(
         const [, key, optional, suffix] = keyMatch;
         let param = params[key as keyof typeof params];
         invariant(optional === "?" || param != null, `Missing ":${key}" param`);
-        return encodePathParam(stringify(param)) + suffix;
+        let result = encodePathParam(stringify(param)) + suffix;
+        // URLs resolve `..` (even as `%2E%2E`) by removing the preceding
+        // segment, so no encoding can preserve it as a literal param value
+        invariant(
+          result !== "..",
+          `Param ":${key}" cannot produce a ".." path segment`,
+        );
+        return result;
       }
 
       // Remove any optional markers from optional static segments
@@ -1725,6 +1768,27 @@ export type Mutable<T> = {
 
 const MAX_OPTIONAL_PATH_SEGMENTS = 12;
 
+// Each optional segment doubles the branches generated for a route, and child
+// routes are expanded once per variant of their parents, so the limit counts
+// the optional segments of a route path together with those of its parents.
+export function assertOptionalSegmentLimit<
+  RouteObjectType extends RouteObject = RouteObject,
+>(route: RouteObjectType, parentsMeta: RouteMeta<RouteObjectType>[]): void {
+  let optionalSegments = countOptionalSegments(route.path);
+  for (let meta of parentsMeta) {
+    optionalSegments += countOptionalSegments(meta.route.path);
+  }
+  invariant(
+    optionalSegments <= MAX_OPTIONAL_PATH_SEGMENTS,
+    `Route path ${JSON.stringify(route.path)} exceeds the limit of ` +
+      `${MAX_OPTIONAL_PATH_SEGMENTS} optional segments, counting its parent routes.`,
+  );
+}
+
+function countOptionalSegments(path: string | undefined): number {
+  return path ? path.split("?").length - 1 : 0;
+}
+
 /**
  * Performs pattern matching on a URL pathname and returns information about
  * the match.
@@ -1750,17 +1814,10 @@ export function matchPath<Path extends string>(
   }
 
   let { path } = pattern;
-  let optionalSegments = 0;
-  for (
-    let index = path.indexOf("?");
-    index !== -1;
-    index = path.indexOf("?", index + 1)
-  ) {
-    if (++optionalSegments > MAX_OPTIONAL_PATH_SEGMENTS) {
-      throw new Error(
-        `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
-      );
-    }
+  if (countOptionalSegments(path) > MAX_OPTIONAL_PATH_SEGMENTS) {
+    throw new Error(
+      `Path pattern ${JSON.stringify(path)} exceeds the limit of ${MAX_OPTIONAL_PATH_SEGMENTS} optional segments.`,
+    );
   }
 
   let [matcher, compiledParams] = compilePath(
@@ -2276,7 +2333,8 @@ export type RedirectFunction = (
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { redirect } from "react-router";
@@ -2324,7 +2382,8 @@ export const redirect: RedirectFunction = (url, init = 302) => {
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
  *
  * This utility accepts absolute URLs and can navigate to external domains, so
- * the application should validate any user-supplied inputs to redirects.
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * ```tsx filename=routes/logout.tsx
  * import { redirectDocument } from "react-router";
@@ -2362,6 +2421,10 @@ export const redirectDocument: RedirectFunction = (url, init) => {
  * instead of a [`history.pushState`](https://developer.mozilla.org/en-US/docs/Web/API/History/pushState)
  * for client-side navigation redirects. Sets the status code and the [`Location`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Location)
  * header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
+ *
+ * This utility accepts absolute URLs and can navigate to external domains, so
+ * the application should validate any user-supplied inputs rather than relying
+ * on React Router's internal navigation checks.
  *
  * @example
  * import { replace } from "react-router";

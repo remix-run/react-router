@@ -14,10 +14,12 @@ import {
   useLocation,
   useMatches,
   useBlocker,
+  useRouteError,
   createStaticHandler,
   createStaticRouter,
   StaticRouterProvider,
 } from "../../index";
+import { getStaticContextFromError } from "../../lib/router/router";
 
 beforeEach(() => {
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -1549,6 +1551,74 @@ describe("A <StaticRouterProvider>", () => {
       );
       expect(html).toMatchInlineSnapshot(`"<h1>👋</h1>"`);
       expect(context._deepestRenderedBoundaryId).toBe("0");
+    });
+
+    it("does not overwrite _deepestRenderedBoundaryId with a boundary already rendering a data error", async () => {
+      function ChildErrorBoundary(): React.ReactElement {
+        throw new Error("Child boundary crashed!");
+      }
+
+      function RootErrorBoundary() {
+        let error = useRouteError() as Error;
+        return <p>Root caught: {error.message}</p>;
+      }
+
+      let routes = [
+        {
+          id: "root",
+          path: "/",
+          element: <Outlet />,
+          errorElement: <RootErrorBoundary />,
+          children: [
+            {
+              id: "child",
+              path: "child",
+              loader() {
+                throw new Error("Child loader failed!");
+              },
+              element: <h1>Child</h1>,
+              errorElement: <ChildErrorBoundary />,
+            },
+          ],
+        },
+      ];
+
+      let { query, dataRoutes } = createStaticHandler(routes);
+      let context = (await query(
+        new Request("http://localhost/child", {
+          signal: new AbortController().signal,
+        }),
+      )) as StaticHandlerContext;
+
+      let caughtError: unknown;
+      try {
+        ReactDOMServer.renderToStaticMarkup(
+          <StaticRouterProvider
+            router={createStaticRouter(dataRoutes, context)}
+            context={context}
+            hydrate={false}
+          />,
+        );
+      } catch (e) {
+        caughtError = e;
+      }
+
+      expect((caughtError as Error).message).toBe("Child boundary crashed!");
+      expect(context._deepestRenderedBoundaryId).toBe("root");
+
+      let secondContext = getStaticContextFromError(
+        dataRoutes,
+        context,
+        caughtError,
+      );
+      let html = ReactDOMServer.renderToStaticMarkup(
+        <StaticRouterProvider
+          router={createStaticRouter(dataRoutes, secondContext)}
+          context={secondContext}
+          hydrate={false}
+        />,
+      );
+      expect(html).toBe("<p>Root caught: Child boundary crashed!</p>");
     });
   });
 });

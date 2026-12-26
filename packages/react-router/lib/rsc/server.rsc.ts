@@ -41,9 +41,14 @@ import {
   stripBasename,
 } from "../router/utils";
 import { getDocumentHeadersImpl } from "../server-runtime/headers";
+import { sanitizeError } from "../server-runtime/errors";
+import { ServerMode } from "../server-runtime/mode";
 import { SINGLE_FETCH_REDIRECT_STATUS } from "../dom/ssr/single-fetch";
 import {
   URL_LIMIT,
+  MANIFEST_MATCH_COST_LIMIT,
+  MANIFEST_PATH_THRESHOLD,
+  getManifestPath,
   getPathsWithAncestors,
   shouldUseInitialRouteDiscovery,
 } from "../dom/ssr/fog-of-war";
@@ -97,6 +102,10 @@ const RESERVED_RESPONSE_HEADERS = new Set([
   "react-router-resource",
   "transfer-encoding",
 ]);
+
+// Framework Mode falls back to 4950ms so it fires before the 5000ms render abort
+// in older `entry.server` files. RSC entries have no render abort to stay ahead of.
+const DEFAULT_STREAM_TIMEOUT = 5000;
 
 type HeaderOperation =
   | { type: "set" | "append"; name: string; value: string }
@@ -517,6 +526,8 @@ export type RSCManifestPayload = {
   type: "manifest";
   // Routes we should patch into the router for subsequent navigations.
   patches: Promise<RSCRouteManifest[]>;
+  // Set when `patches` contains every route, so the client can stop discovery.
+  routeDiscovery?: { mode: "initial" };
 };
 
 export type RSCActionPayload = {
@@ -603,9 +614,9 @@ export type RouteDiscovery =
  *   loadServerAction,
  *   request,
  *   routes: routes(),
- *   generateResponse(match) {
+ *   generateResponse(match, options) {
  *     return new Response(
- *       renderToReadableStream(match.payload),
+ *       renderToReadableStream(match.payload, options),
  *       {
  *         status: match.statusCode,
  *         headers: match.headers,
@@ -634,7 +645,9 @@ export type RouteDiscovery =
  * implementation for invocation by the router.
  * @param opts.generateResponse A function responsible for using your
  * `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
- * encoding the {@link unstable_RSCPayload}.
+ * encoding the {@link unstable_RSCPayload}. Pass its `options` (`onError`,
+ * `signal`, and `temporaryReferences`) through to `renderToReadableStream` so
+ * `streamTimeout` and request aborts take effect.
  * @param opts.loadServerAction Your `react-server-dom-xyz/server`'s
  * `loadServerAction` function, used to load a server action by ID.
  * @param opts.clientVersion A version derived from the client build output used
@@ -647,8 +660,23 @@ export type RouteDiscovery =
  * @param opts.requestContext An instance of {@link RouterContextProvider}
  * that should be created per request, to be passed to [`action`](../../start/data/route-object#action)s,
  * [`loader`](../../start/data/route-object#loader)s and [middleware](../../how-to/middleware).
- * @param opts.routeDiscovery The route discovery configuration, used to determine how the router should discover new routes during navigations.
+ * @param opts.routeDiscovery The route discovery configuration, used to determine
+ * how the router should discover new routes during navigations. Defaults to
+ * `{ mode: "lazy" }`, which requests route manifests from URLs ending in
+ * `.manifest`. Set `manifestPath` to a root-relative pathname (i.e.,
+ * `"/__manifest"`) to request them from that path, prefixed with the `basename`,
+ * instead. URLs ending in `.manifest` then match your routes like any other URL.
  * @param opts.routes Your {@link unstable_RSCRouteConfigEntry | route definitions}.
+ * @param opts.streamTimeout The number of milliseconds to wait for the
+ * [RSC](https://react.dev/reference/rsc/server-components) stream to finish
+ * once `generateResponse` is called. This covers the entire RSC render —
+ * including async Server Components and any other pending promises in the
+ * render, not only promises returned from a `loader` or `action`. When it
+ * elapses, the `signal` passed to `generateResponse` aborts and pending work
+ * rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
+ * renders its `errorElement`, while a pending Server Component, including an
+ * `<Await>` rendered in one, throws to the nearest error boundary. The timeout
+ * is not reported to `onError`. Defaults to `5000`.
  * @returns A [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
  * that contains the [RSC](https://react.dev/reference/rsc/server-components)
  * data for hydration.
@@ -667,6 +695,7 @@ export async function matchRSCServerRequest({
   onError,
   request,
   routes,
+  streamTimeout = DEFAULT_STREAM_TIMEOUT,
   generateResponse: encodeResponse,
 }: {
   allowedActionOrigins?: string[];
@@ -682,22 +711,52 @@ export async function matchRSCServerRequest({
   request: Request;
   routes: RSCRouteConfigEntry[];
   routeDiscovery?: RouteDiscovery;
+  streamTimeout?: number;
   generateResponse: (
     match: RSCMatch,
     {
       onError,
+      signal,
       temporaryReferences,
     }: {
       onError(error: unknown): string | undefined;
+      signal: AbortSignal;
       temporaryReferences: unknown;
     },
   ) => Response;
 }): Promise<Response> {
-  let generateResponse: typeof encodeResponse = (match, options) => {
-    let response = encodeResponse(match, options);
-    // Preserve the payload type when middleware caches or clones this response.
-    response.headers.set("Content-Type", "text/x-component");
-    return response;
+  let generateResponse = (
+    match: RSCMatch,
+    options: {
+      onError(error: unknown): string | undefined;
+      temporaryReferences: unknown;
+    },
+  ) => {
+    let { signal, cleanup } = createStreamTimeoutSignal(
+      request.signal,
+      streamTimeout,
+    );
+    try {
+      let response = encodeResponse(match, {
+        ...options,
+        signal,
+        onError(error) {
+          // The renderer reports the abort reason when the signal aborts, which
+          // isn't an error in the app. Framework Mode doesn't report its stream
+          // timeout either.
+          if (signal.aborted && error === signal.reason) {
+            return undefined;
+          }
+          return options.onError(error);
+        },
+      });
+      // Preserve the payload type when middleware caches or clones this response.
+      response.headers.set("Content-Type", "text/x-component");
+      return cleanupOnStreamEnd(response, cleanup);
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   };
 
   let url = new URL(request.url);
@@ -740,7 +799,9 @@ export async function matchRSCServerRequest({
   const temporaryReferences = createTemporaryReferenceSet();
 
   const requestUrl = new URL(request.url);
-  if (isManifestRequest(requestUrl)) {
+  let manifestPath =
+    routeDiscovery?.mode === "lazy" ? routeDiscovery.manifestPath : undefined;
+  if (isManifestRequest(requestUrl, manifestPath, basename)) {
     let response = await generateManifestResponse(
       routes,
       basename,
@@ -750,7 +811,8 @@ export async function matchRSCServerRequest({
       routeDiscovery,
       clientVersion,
     );
-    return response;
+    // Pass the manifest through SSR without rendering it to HTML
+    return tagResourceResponse(response);
   }
 
   let isDataRequest = isReactServerRequest(requestUrl);
@@ -760,11 +822,15 @@ export async function matchRSCServerRequest({
   // and if we move to `lazy: {}` then we lose all the other things from the
   // `RSCRouteConfigEntry` like `Layout` etc.
   // RSC lazy modules can export middleware, unlike core router lazy functions.
-  // We resolve them below before querying the static handler.
+  // We resolve them below before querying the static handler, matching on the
+  // same normalized path the static handler uses so that every route it runs
+  // has its lazy middleware attached.
   let staticHandler = createStaticHandler(routes as RouteObject[], {
     basename,
   });
-  let matches = staticHandler.match(url.pathname) as RSCRouteDataMatch[] | null;
+  let matches = staticHandler.match(getRSCNormalizedPath(routerRequest)) as
+    | RSCRouteDataMatch[]
+    | null;
   if (matches) {
     await Promise.all(matches.map((m) => explodeLazyRoute(m.route)));
   }
@@ -828,6 +894,49 @@ export async function matchRSCServerRequest({
   return normalizeResourceResponse(request, response);
 }
 
+// Aborts after `streamTimeout`, or when the request aborts, so the renderer
+// rejects streamed promises that are still pending
+function createStreamTimeoutSignal(
+  requestSignal: AbortSignal,
+  streamTimeout: number,
+) {
+  let controller = new AbortController();
+  let timeoutId = setTimeout(() => {
+    controller.abort(new Error("Server Timeout"));
+    cleanup();
+  }, streamTimeout);
+  let onRequestAbort = () => {
+    controller.abort(requestSignal.reason);
+    cleanup();
+  };
+  let cleanup = () => {
+    clearTimeout(timeoutId);
+    requestSignal.removeEventListener("abort", onRequestAbort);
+  };
+  if (requestSignal.aborted) {
+    onRequestAbort();
+  } else {
+    requestSignal.addEventListener("abort", onRequestAbort);
+  }
+  return { signal: controller.signal, cleanup };
+}
+
+// Clear the stream timeout once the response body closes, errors, or is cancelled
+function cleanupOnStreamEnd(response: Response, cleanup: () => void) {
+  if (!response.body) {
+    cleanup();
+    return response;
+  }
+  // Piping a locked body would leave the new response pending forever, and
+  // piping one that was already read would make it look empty
+  if (response.bodyUsed || response.body.locked) {
+    throw new TypeError("generateResponse returned a used response body");
+  }
+  let { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  response.body.pipeTo(writable).then(cleanup, cleanup);
+  return new Response(readable, response);
+}
+
 function normalizeResourceResponse(
   request: Request,
   response: Response,
@@ -883,10 +992,11 @@ async function generateManifestResponse(
     });
   }
 
-  if (routeDiscovery?.mode === "initial") {
+  let generateAllRoutePatchesResponse = () => {
     let payload: RSCManifestPayload = {
       type: "manifest",
       patches: getAllRoutePatches(routes, basename),
+      routeDiscovery: { mode: "initial" },
     };
     return generateResponse(
       {
@@ -899,17 +1009,47 @@ async function generateManifestResponse(
       },
       { temporaryReferences, onError: defaultOnError },
     );
+  };
+
+  if (routeDiscovery?.mode === "initial") {
+    return generateAllRoutePatchesResponse();
   }
 
   let pathParam = url.searchParams.get("paths");
   let pathnames = pathParam
-    ? pathParam.split(",").filter(Boolean)
-    : [url.pathname.replace(/\.manifest$/, "")];
+    ? Array.from(
+        new Set(
+          pathParam
+            .split(",")
+            .filter(Boolean)
+            .map((path) => (path.startsWith("/") ? path : `/${path}`)),
+        ),
+      )
+    : routeDiscovery?.manifestPath
+      ? []
+      : [
+          url.pathname
+            .replace(/\/_\.manifest$/, "/")
+            .replace(/\.manifest$/, ""),
+        ];
   // Only use the core router for matching; getManifestRoute loads RSC lazy modules.
   let staticHandler =
     routes.length > 0
       ? createStaticHandler(routes as RouteObject[], { basename })
       : undefined;
+
+  // Each path can scan every candidate branch, so respond with all routes once
+  // the batch is both large and over the matching budget. The client then
+  // switches to initial discovery.
+  if (
+    staticHandler &&
+    pathnames.length > MANIFEST_PATH_THRESHOLD &&
+    pathnames.length * (staticHandler._matchCost ?? 0) >
+      MANIFEST_MATCH_COST_LIMIT
+  ) {
+    return generateAllRoutePatchesResponse();
+  }
+
   let routeIds = new Set<string>();
   let matchedRoutes = staticHandler
     ? pathnames
@@ -934,16 +1074,7 @@ async function generateManifestResponse(
     : [];
   let payload: RSCManifestPayload = {
     type: "manifest",
-    patches: Promise.all([
-      ...matchedRoutes.map((route) => getManifestRoute(route)),
-      staticHandler
-        ? getAdditionalRoutePatches(
-            pathnames,
-            staticHandler,
-            Array.from(routeIds),
-          )
-        : Promise.resolve([]),
-    ]).then((r) => r.flat(1)),
+    patches: Promise.all(matchedRoutes.map((route) => getManifestRoute(route))),
   };
 
   return generateResponse(
@@ -992,6 +1123,7 @@ async function processServerAction(
       skipRevalidation: boolean;
       revalidationRequest: Request;
       actionResult?: Promise<unknown>;
+      actionError?: { error: unknown };
       formState?: ReactFormState;
     }
   | Response
@@ -1024,6 +1156,7 @@ async function processServerAction(
     const serverAction = action.bind(null, ...actionArgs);
 
     let actionResult = Promise.resolve(serverAction());
+    let actionError: { error: unknown } | undefined;
     try {
       // Wait for actions to finish regardless of state
       await actionResult;
@@ -1033,6 +1166,7 @@ async function processServerAction(
       }
       // The error is propagated to the client through the result promise in the stream
       onError?.(error);
+      actionError = { error };
     }
 
     let maybeFormData = actionArgs.length === 1 ? actionArgs[0] : actionArgs[1];
@@ -1047,6 +1181,7 @@ async function processServerAction(
 
     return {
       actionResult,
+      actionError,
       revalidationRequest: getRevalidationRequest(),
       skipRevalidation,
     };
@@ -1107,7 +1242,7 @@ async function generateResourceResponse(
           return generateErrorResponse(error);
         }
       },
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
     });
     // Middleware can short-circuit before the response-generation callback runs.
     return tagResourceResponse(response);
@@ -1181,9 +1316,9 @@ async function generateRenderResponse(
     }
   }
 
-  // If this is a RR submission, we just want the `actionData` but don't want
-  // to call any loaders or render any components back in the response - that
-  // will happen in the subsequent revalidation request
+  // If this is a RR submission data request, we just want the `actionData` but
+  // don't want to call any loaders or render any components back in the
+  // response - that will happen in the subsequent revalidation request
   let url = new URL(request.url);
   let isSubmission = isMutationMethod(request.method);
   let routeIdsToLoad =
@@ -1192,13 +1327,32 @@ async function generateRenderResponse(
       : null;
 
   let actionResult: Promise<unknown> | undefined;
+  let actionError: { error: unknown } | undefined;
   let handledSubmission = false;
   // Server components render after the response is created, so
   // `unstable_responseHeaders()` can't affect it from there
   let encodeResponse = generateResponse;
   generateResponse = (match, options) => {
     ctx.headers.locked = true;
-    return encodeResponse(match, options);
+    return encodeResponse(match, {
+      ...options,
+      // Errors thrown while rendering server components only reach the
+      // renderer's `onError`. Redirects and `Response`s are encoded into a
+      // digest instead of being reported, a Server Function's error was
+      // already reported when it was called, and an aborted request's render
+      // reports the abort reason, which isn't an error in the app.
+      onError(error) {
+        let digest = options.onError(error);
+        if (
+          digest === undefined &&
+          !request.signal.aborted &&
+          !(actionError && error === actionError.error)
+        ) {
+          onError?.(error);
+        }
+        return digest;
+      },
+    });
   };
   // React Router's responses for the route get the staged headers, including
   // the error responses it renders
@@ -1209,11 +1363,13 @@ async function generateRenderResponse(
     staticHandler.query(request, {
       requestContext,
       skipLoaderErrorBubbling: isDataRequest,
-      skipRevalidation: isSubmission,
+      // Data requests revalidate in a follow-up request, but document requests
+      // need loader data to render the page
+      skipRevalidation: isSubmission && isDataRequest,
       ...(routeIdsToLoad
         ? { filterMatchesToLoad: (m) => routeIdsToLoad!.includes(m.route.id) }
         : {}),
-      normalizePath: (r) => getNormalizedPath(r),
+      normalizePath: getRSCNormalizedPath,
       async generateMiddlewareResponse(query, { isErrorRender } = {}) {
         // If this is an RSC server action, process that and then call query as a
         // revalidation.  If this is a RR Form/Fetcher submission,
@@ -1256,6 +1412,7 @@ async function generateRenderResponse(
 
           skipRevalidation = result?.skipRevalidation ?? false;
           actionResult = result?.actionResult;
+          actionError = result?.actionError;
           formState = result?.formState;
           request = result?.revalidationRequest ?? request;
 
@@ -1675,38 +1832,53 @@ async function getRSCRouteMatch({
 
   if (ErrorBoundary && staticContext.errors) {
     error = staticContext.errors[route.id];
+    // A server `ErrorBoundary` renders the error into the payload, so sanitize
+    // it whenever Flight sanitizes the errors it sends to the client
+    if (isReactProductionMode()) {
+      error = sanitizeServerBoundaryError(error);
+    }
   }
-  const errorElement = ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(ErrorBoundary)
-          ? React.createElement(WithErrorBoundaryProps, {
-              Component: ErrorBoundary,
-            })
-          : React.createElement(ErrorBoundary, {
-              loaderData,
-              actionData,
-              params,
-              error,
-            } satisfies ErrorBoundaryProps),
-      )
-    : undefined;
-  const hydrateFallbackElement = HydrateFallback
-    ? React.createElement(
-        Layout,
-        null,
-        isClientReference(HydrateFallback)
-          ? React.createElement(WithHydrateFallbackProps, {
-              Component: HydrateFallback,
-            })
-          : React.createElement(HydrateFallback, {
-              loaderData,
-              actionData,
-              params,
-            } satisfies HydrateFallbackProps),
-      )
-    : undefined;
+  // A route below the boundary rendering the error may not have run its
+  // middleware (an ancestor's middleware threw), so only send its client error
+  // and hydrate fallback UI.  Rendering the payload would run a server
+  // `ErrorBoundary`, `HydrateFallback` or `Layout` without that middleware.
+  const canRenderUI = (UI: React.ComponentType<any>) =>
+    !isBelowErrorBoundary ||
+    (isClientReference(UI) &&
+      (!route.Layout || isClientReference(route.Layout)));
+  const errorElement =
+    ErrorBoundary && canRenderUI(ErrorBoundary)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(ErrorBoundary)
+            ? React.createElement(WithErrorBoundaryProps, {
+                Component: ErrorBoundary,
+              })
+            : React.createElement(ErrorBoundary, {
+                loaderData,
+                actionData,
+                params,
+                error,
+              } satisfies ErrorBoundaryProps),
+        )
+      : undefined;
+  const hydrateFallbackElement =
+    HydrateFallback && canRenderUI(HydrateFallback)
+      ? React.createElement(
+          Layout,
+          null,
+          isClientReference(HydrateFallback)
+            ? React.createElement(WithHydrateFallbackProps, {
+                Component: HydrateFallback,
+              })
+            : React.createElement(HydrateFallback, {
+                loaderData,
+                actionData,
+                params,
+              } satisfies HydrateFallbackProps),
+        )
+      : undefined;
 
   const hmrRoute = route as RSCRouteConfigEntry & {
     __ensureClientRouteModuleForHMR?: unknown;
@@ -1750,16 +1922,23 @@ async function getManifestRoute(
 ): Promise<RSCRouteManifest> {
   await explodeLazyRoute(route);
 
-  const Layout = (route as any).Layout || React.Fragment;
+  const Layout = route.Layout;
   // We send errorElement early in the manifest so we have it client
-  // side for any client-side errors thrown during dataStrategy
-  const errorElement = route.ErrorBoundary
-    ? React.createElement(
-        Layout,
-        null,
-        React.createElement(route.ErrorBoundary),
-      )
-    : undefined;
+  // side for any client-side errors thrown during dataStrategy.  Patched routes
+  // aren't queried, so their middleware doesn't run.  Only include client
+  // references here, since rendering the payload would run a server
+  // `ErrorBoundary` or `Layout` without that middleware.  Server error UI is
+  // rendered when the route is matched through the normal query.
+  const errorElement =
+    route.ErrorBoundary &&
+    isClientReference(route.ErrorBoundary) &&
+    (!Layout || isClientReference(Layout))
+      ? React.createElement(
+          Layout || React.Fragment,
+          null,
+          React.createElement(route.ErrorBoundary),
+        )
+      : undefined;
 
   return {
     clientAction: route.clientAction,
@@ -1828,7 +2007,7 @@ async function getAllRoutePatches(
     await traverse(route, undefined);
   }
 
-  return patches.filter((p) => !!p.parentId);
+  return patches;
 }
 
 async function getAdditionalRoutePatches(
@@ -1868,12 +2047,27 @@ async function getAdditionalRoutePatches(
   return patches;
 }
 
+// The `.rsc` suffix is stripped from the request URL before it reaches here
+// and manifest requests are handled separately. Any other suffix, such as
+// `.data`, is part of the path and only matches a route with that path.
+function getRSCNormalizedPath(request: Request) {
+  return getNormalizedPath(request, { stripDataSuffix: false });
+}
+
 export function isReactServerRequest(url: URL) {
   return url.pathname.endsWith(".rsc");
 }
 
-export function isManifestRequest(url: URL) {
-  return url.pathname.endsWith(".manifest");
+function isManifestRequest(
+  url: URL,
+  manifestPath: string | undefined,
+  basename: string | undefined,
+) {
+  return manifestPath
+    ? // Encode the path the way the client does when it builds the request URL
+      url.pathname ===
+        new URL(getManifestPath(manifestPath, basename), url).pathname
+    : url.pathname.endsWith(".manifest");
 }
 
 function defaultOnError(error: unknown) {
@@ -1882,6 +2076,31 @@ function defaultOnError(error: unknown) {
   }
   if (isResponse(error) || isDataWithResponseInit(error)) {
     return createRouteErrorResponseDigest(error);
+  }
+}
+
+function sanitizeServerBoundaryError(error: unknown) {
+  // Internal route error responses (404, 405, etc.) carry the original `Error`,
+  // which Flight would sanitize for a client `ErrorBoundary`
+  if (isRouteErrorResponse(error)) {
+    let internalError = (error as { error?: unknown }).error;
+    return internalError instanceof Error
+      ? {
+          ...error,
+          error: sanitizeError(internalError, ServerMode.Production),
+        }
+      : error;
+  }
+  return sanitizeError(error, ServerMode.Production);
+}
+
+// React selects its production build, which sanitizes errors sent to the
+// client, from `process.env.NODE_ENV`.  Assume production when it can't be read.
+function isReactProductionMode() {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return true;
   }
 }
 

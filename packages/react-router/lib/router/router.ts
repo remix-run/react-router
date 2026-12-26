@@ -83,7 +83,10 @@ import {
 import type { DataRouteMatcher } from "./matcher";
 import { V6RegExMatcher } from "./matcher";
 import { getRoutePatternMatcher } from "./matcher-route-pattern.preload";
-import { validateNavigationTarget } from "./navigation";
+import {
+  validateDocumentNavigationTarget,
+  validateNavigationTarget,
+} from "./navigation";
 
 ////////////////////////////////////////////////////////////////////////////////
 //#region Types and Constants
@@ -337,6 +340,15 @@ export interface Router {
    * TODO: Replace this with granular route update APIs (addRoute, updateRoute, deleteRoute)
    */
   _internalSetRoutes(routes: RouteObject[]): void;
+
+  /**
+   * @private
+   * PRIVATE - DO NOT USE
+   *
+   * Revalidate after an HMR update, calling the loaders of the given routes
+   * regardless of their `shouldRevalidate`
+   */
+  _internalRevalidateForHMR(routeIds: Iterable<string>): Promise<void>;
 
   /**
    * @private
@@ -1342,6 +1354,10 @@ export function createRouter(init: RouterInit): Router {
   // a POP navigation that was blocked by the user without touching router state
   let unblockBlockerHistoryUpdate: (() => void) | undefined = undefined;
 
+  // Routes an in-flight HMR revalidation calls regardless of `shouldRevalidate`.
+  // Cleared when that revalidation completes or another navigation starts.
+  let pendingHmrRouteIds: Set<string> | null = null;
+
   // Revalidation deferred to be resolved next time we land through completeNavigation
   let pendingRevalidationDfd: ReturnType<typeof createDeferred<void>> | null =
     null;
@@ -1744,6 +1760,7 @@ export function createRouter(init: RouterInit): Router {
     pendingPreventScrollReset = false;
     pendingViewTransitionEnabled = false;
     isUninterruptedRevalidation = false;
+    pendingHmrRouteIds = null;
     // An older navigation must not clear a newer fetcher's revalidation.
     isRevalidationRequired = fetchReloadIds.size > 0;
   }
@@ -1927,6 +1944,25 @@ export function createRouter(init: RouterInit): Router {
   function revalidate(): Promise<void> {
     if (pendingDiscoveryCancellation)
       return pendingDiscoveryCancellation.then(revalidate);
+    return revalidateImpl();
+  }
+
+  function _internalRevalidateForHMR(
+    routeIds: Iterable<string>,
+  ): Promise<void> {
+    // Wait for any pending discovery cancellation first, since a navigation
+    // that starts in the meantime clears `pendingHmrRouteIds`
+    if (pendingDiscoveryCancellation) {
+      return pendingDiscoveryCancellation.then(() =>
+        _internalRevalidateForHMR(routeIds),
+      );
+    }
+    // Keep the routes of an in-flight HMR revalidation that this interrupts
+    pendingHmrRouteIds = new Set([...(pendingHmrRouteIds ?? []), ...routeIds]);
+    return revalidateImpl(pendingHmrRouteIds);
+  }
+
+  function revalidateImpl(hmrRouteIds?: Set<string>): Promise<void> {
     // We can't just return the promise from `startNavigation` because that
     // navigation may be interrupted and our revalidation wouldn't be finished
     // until the _next_ navigation completes.  Instead we just track via a
@@ -1961,9 +1997,15 @@ export function createRouter(init: RouterInit): Router {
       // a navigation state, revalidate the entry history moved to.
       let pop = pendingPopLocations.get(router);
       if (pop) {
-        if (!pendingNavigationController) {
+        // HMR replaces the routes matched before getContext. Restart the POP
+        // with the edited routes, but leave an interrupting PUSH or REPLACE alone.
+        if (
+          !pendingNavigationController ||
+          (hmrRouteIds && pendingAction === NavigationType.Pop)
+        ) {
           startNavigation(NavigationType.Pop, pop, {
             dataStrategyInitiator: "revalidation",
+            hmrRouteIds,
           });
         }
         return promise;
@@ -1972,6 +2014,7 @@ export function createRouter(init: RouterInit): Router {
       startNavigation(state.historyAction, state.location, {
         startUninterruptedRevalidation: true,
         dataStrategyInitiator: "revalidation",
+        hmrRouteIds,
       });
       return promise;
     }
@@ -1987,6 +2030,7 @@ export function createRouter(init: RouterInit): Router {
         dataStrategyInitiator: "revalidation",
         // Proxy through any rending view transition
         enableViewTransition: pendingViewTransitionEnabled === true,
+        hmrRouteIds,
       },
     );
     return promise;
@@ -2042,9 +2086,14 @@ export function createRouter(init: RouterInit): Router {
       callSiteDefaultShouldRevalidate?: boolean;
       instrumentationNavigateMetaReceiver?: InstrumentationMetaReceiver;
       dataStrategyInitiator?: DataStrategyInitiator;
+      hmrRouteIds?: Set<string>;
     },
   ): Promise<void> {
     if (pendingDiscoveryCancellation) await pendingDiscoveryCancellation;
+    // Other navigations don't call HMR routes regardless of `shouldRevalidate`
+    if (!opts?.hmrRouteIds) {
+      pendingHmrRouteIds = null;
+    }
     // Abort any in-progress navigations and start a new one. Unset any ongoing
     // uninterrupted revalidations unless told otherwise, since we want this
     // new navigation to update history normally
@@ -2267,6 +2316,7 @@ export function createRouter(init: RouterInit): Router {
       flushSync,
       pendingActionResult,
       opts && opts.callSiteDefaultShouldRevalidate,
+      opts && opts.hmrRouteIds,
     );
 
     if (shortCircuited) {
@@ -2574,6 +2624,7 @@ export function createRouter(init: RouterInit): Router {
     flushSync?: boolean,
     pendingActionResult?: PendingActionResult,
     callSiteDefaultShouldRevalidate?: boolean,
+    hmrRouteIds?: Set<string>,
   ): Promise<HandleLoadersResult> {
     // Figure out the right navigation we want to use for data loading
     let loadingNavigation =
@@ -2701,6 +2752,7 @@ export function createRouter(init: RouterInit): Router {
       dataRouteMatcher,
       pendingActionResult,
       callSiteDefaultShouldRevalidate,
+      hmrRouteIds,
     );
 
     pendingNavigationLoadId = ++incrementingLoadId;
@@ -4427,6 +4479,7 @@ export function createRouter(init: RouterInit): Router {
     // TODO: Remove setRoutes, it's temporary to avoid dealing with
     // updating the tree while validating the update algorithm.
     _internalSetRoutes,
+    _internalRevalidateForHMR,
     _internalSetStateDoNotUseOrYouWillBreakYourApp(newState) {
       updateState(newState);
     },
@@ -5460,8 +5513,13 @@ export function createStaticHandler(
         : undefined;
     },
     match,
-    query,
-    queryRoute,
+    // Every redirect the handler returns or throws gets the same external
+    // navigation check, whichever path produced it: a loader or action,
+    // middleware, an error render, or lazily loaded route properties
+    query: (request, opts) =>
+      withRedirectCheck(request, () => query(request, opts)),
+    queryRoute: (request, opts) =>
+      withRedirectCheck(request, () => queryRoute(request, opts)),
   };
 }
 
@@ -5783,6 +5841,7 @@ function getMatchesToLoad(
   dataRouteMatcher: DataRouteMatcher,
   pendingActionResult?: PendingActionResult,
   callSiteDefaultShouldRevalidate?: boolean,
+  hmrRouteIds?: Set<string>,
 ): {
   dsMatches: DataStrategyMatch[];
   revalidatingFetchers: RevalidatingFetcher[];
@@ -5857,6 +5916,9 @@ function getMatchesToLoad(
       forceShouldLoad = shouldLoad;
     } else if (isNewLoader(state.loaderData, state.matches[index], match)) {
       // Always call the loader on new route instances
+      forceShouldLoad = true;
+    } else if (hmrRouteIds?.has(route.id)) {
+      // Call the loader of a route updated by HMR
       forceShouldLoad = true;
     }
 
@@ -7284,6 +7346,40 @@ async function convertDataStrategyResultToDataResult(
   }
 
   return { type: ResultType.data, data: result };
+}
+
+// Throws if a redirect Response returned or thrown by `run` has a location
+// that is external without being explicit, such as `///host` or `/\host`,
+// even when it names the request's own host. A thrown Response stays thrown.
+async function withRedirectCheck<T>(
+  request: Request,
+  run: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    validateRedirectResponse(error, request);
+    throw error;
+  }
+  validateRedirectResponse(result, request);
+  return result;
+}
+
+function validateRedirectResponse(result: unknown, request: Request) {
+  if (isRedirectResponse(result)) {
+    let location = result.headers.get("Location")!;
+    // The browser may resolve the location against a different origin than
+    // the request URL (for example behind a proxy), so also apply the
+    // origin-independent check that redirect() uses
+    validateDocumentNavigationTarget(location);
+    validateNavigationTarget(
+      location,
+      location,
+      new URL(request.url),
+      "allow-explicit",
+    );
+  }
 }
 
 // Support relative routing in internal redirects

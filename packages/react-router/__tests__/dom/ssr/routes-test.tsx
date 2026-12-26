@@ -179,8 +179,8 @@ describe("createClientRoutes", () => {
       new Set(["routes/lower"]),
       manifest,
       routeModules,
-      { loaderData: {} },
       true,
+      false,
       false,
     );
 

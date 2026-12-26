@@ -161,4 +161,86 @@ for (let implementation of implementations) {
       stop();
     }
   });
+
+  test(`RSC (${implementation.name}) discovers all routes when links exceed the manifest matching budget`, async ({
+    page,
+  }) => {
+    let count = 200;
+    let port = await getPort();
+    let origin = `http://localhost:${port}`;
+    let stop = await setupRscTest({
+      implementation,
+      port,
+      files: {
+        "src/routes.ts": js`
+          export const routes = [{
+            id: "root", path: "", lazy: () => import("./routes/root"),
+            children: [
+              { id: "home", index: true, lazy: () => import("./routes/home") },
+              { id: "unlinked", path: "unlinked", lazy: () => import("./routes/page") },
+              ...Array.from({ length: ${count} }, (_, i) => ({
+                id: "r" + i,
+                path: "r" + i,
+                lazy: () => import("./routes/page"),
+              })),
+            ],
+          }];
+        `,
+        "src/routes/home.tsx": js`
+          import { Link } from "react-router";
+          export default function Home() {
+            return (
+              <>
+                <h1>Home</h1>
+                {Array.from({ length: ${count} }, (_, i) => (
+                  <Link key={i} to={"/r" + i}>{"Link " + i}</Link>
+                ))}
+              </>
+            );
+          }
+        `,
+        "src/routes/page.tsx": js`
+          import { Link } from "react-router";
+          export default function Page() {
+            return <><h1>Page</h1><Link to="/unlinked">Unlinked</Link></>;
+          }
+        `,
+      },
+    });
+
+    try {
+      let manifestResponse = page.waitForResponse((response) => {
+        let url = new URL(response.url());
+        return url.pathname === "/_.manifest" && url.searchParams.has("paths");
+      });
+      await page.goto(origin);
+      await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+      let response = await manifestResponse;
+      expect(response.status()).toBe(200);
+      expect(await response.text()).toContain('"unlinked"');
+
+      await page.waitForFunction(() => (window as any).__routerInitialized);
+      let manifestRequests: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname.endsWith(".manifest")) {
+          manifestRequests.push(request.url());
+        }
+      });
+      await page.getByRole("link", { name: `Link ${count - 1}` }).click();
+      await expect(page).toHaveURL(`${origin}/r${count - 1}`);
+      await expect(page.getByRole("heading", { name: "Page" })).toBeVisible();
+      // The page links to a route outside the initial batch; its discovery must be skipped
+      await expect(page.getByRole("link", { name: "Unlinked" })).toBeVisible();
+      // Let the debounced discovery scan run before asserting no requests
+      await page.waitForTimeout(500);
+      expect(manifestRequests).toEqual([]);
+
+      await page.getByRole("link", { name: "Unlinked" }).click();
+      await expect(page).toHaveURL(`${origin}/unlinked`);
+      await expect(page.getByRole("heading", { name: "Page" })).toBeVisible();
+      expect(manifestRequests).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
 }

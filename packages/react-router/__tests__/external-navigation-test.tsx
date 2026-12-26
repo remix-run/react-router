@@ -28,6 +28,11 @@ const IMPLICIT_EXTERNAL_URLS = [
   "/\\example.com/path",
   "\\/example.com/path",
   "\\\\example.com/path",
+  "///example.com/path",
+  "////example.com/path",
+  "//\\example.com/path",
+  "//\t/example.com/path",
+  "https:///example.com/path",
 ];
 
 const INVALID_PROTOCOL_URLS = [
@@ -325,6 +330,39 @@ describe("external navigation support", () => {
         "External navigation is not allowed",
       );
       expect(testWindow.location.assign).not.toHaveBeenCalled();
+      router.dispose();
+    },
+  );
+
+  it.each(["//example.com/path", "/\\example.com/path"])(
+    "client-side loader redirect built from %j does not navigate the document",
+    async (next) => {
+      let testWindow = getWindow("/");
+      testWindow = {
+        ...testWindow,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        location: {
+          ...testWindow.location,
+          assign: jest.fn(),
+          replace: jest.fn(),
+        },
+      } as unknown as Window;
+      let router = createRouter({
+        history: createBrowserHistory(),
+        routes: [
+          { path: "/" },
+          {
+            path: "/start",
+            loader: () => redirect("/" + next),
+          },
+        ],
+        window: testWindow,
+      }).initialize();
+
+      await router.navigate("/start").catch(() => {});
+      expect(testWindow.location.assign).not.toHaveBeenCalled();
+      expect(testWindow.location.replace).not.toHaveBeenCalled();
       router.dispose();
     },
   );

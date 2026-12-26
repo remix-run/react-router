@@ -15,6 +15,7 @@ import {
 import routes from "virtual:react-router/unstable_rsc/routes";
 import routeDiscovery from "virtual:react-router/unstable_rsc/route-discovery";
 import basename from "virtual:react-router/unstable_rsc/basename";
+import allowedActionOrigins from "virtual:react-router/unstable_rsc/allowed-action-origins";
 import clientVersion from "virtual:react-router/unstable_rsc/client-version";
 import unstable_reactRouterServeConfig from "virtual:react-router/unstable_rsc/react-router-serve-config";
 
@@ -25,6 +26,8 @@ export function fetchServer(
   requestContext?: RouterContextProvider,
 ) {
   return matchRSCServerRequest({
+    // Origins, other than the request's own, allowed to submit actions.
+    allowedActionOrigins,
     basename,
     // Provide the React Server touchpoints.
     createTemporaryReferenceSet,

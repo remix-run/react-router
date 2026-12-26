@@ -6,6 +6,8 @@ import * as Path from "pathe";
 import { test } from "./helpers/fixtures";
 import { reactRouterConfig } from "./helpers/vite";
 
+test.describe.configure({ mode: "parallel" });
+
 const viteConfig = ({ rsc }: { rsc: boolean }) => {
   const reactRouterImportSpecifier = rsc
     ? "unstable_reactRouterRSC as reactRouter"
@@ -774,6 +776,32 @@ test.describe("typegen", () => {
         "tsconfig.json": (contents) => {
           const tsconfig = JSON.parse(contents);
           tsconfig.compilerOptions.moduleDetection = "force";
+          return JSON.stringify(tsconfig, null, 2);
+        },
+      });
+      await $("pnpm typecheck");
+    });
+
+    test("works with tsconfig 'exactOptionalPropertyTypes' set to 'true'", async ({
+      edit,
+      $,
+    }) => {
+      await edit({
+        "app/routes.ts": tsx`
+          import { type RouteConfig } from "@react-router/dev/routes";
+          export default [] satisfies RouteConfig;
+        `,
+        "app/handler.ts": tsx`
+          import { createRequestHandler } from "react-router";
+          import * as serverBuild from "virtual:react-router/server-build";
+          export const staticHandler = createRequestHandler(serverBuild);
+          export const dynamicHandler = createRequestHandler(
+            () => import("virtual:react-router/server-build")
+          );
+        `,
+        "tsconfig.json": (contents) => {
+          const tsconfig = JSON.parse(contents);
+          tsconfig.compilerOptions.exactOptionalPropertyTypes = true;
           return JSON.stringify(tsconfig, null, 2);
         },
       });

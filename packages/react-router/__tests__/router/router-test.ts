@@ -137,6 +137,38 @@ describe("a router", () => {
       }
     });
 
+    it("runs an edited loader for Back while getContext is pending", async () => {
+      let history = createMemoryHistory({ initialEntries: ["/one", "/two"] });
+      let context = createDeferred<RouterContextProvider>();
+      let route = {
+        id: "book",
+        path: "/:id",
+        loader: () => "old",
+        shouldRevalidate: () => false,
+      };
+      let router = createRouter({
+        history,
+        routes: [route],
+        hydrationData: { loaderData: { book: "old" } },
+        getContext: () => context.promise,
+      }).initialize();
+
+      try {
+        let back = router.navigate(-1);
+        router._internalSetRoutes([
+          { ...route, loader: ({ params }) => "new " + params.id },
+        ]);
+        let save = router._internalRevalidateForHMR(["book"]);
+        await context.resolve(new RouterContextProvider());
+        await Promise.all([back, save]);
+
+        expect(router.state.location).toEqual(history.location);
+        expect(router.state.loaderData.book).toBe("new one");
+      } finally {
+        router.dispose();
+      }
+    });
+
     it.each(["success", "reject before", "reject during", "reject twice"])(
       "revalidates when a POST interrupts Back (%s)",
       async (scenario) => {
@@ -3157,6 +3189,153 @@ describe("a router", () => {
           true,
         ),
       });
+
+      cleanup(router);
+    });
+  });
+
+  describe("router._internalRevalidateForHMR", () => {
+    function createHmrRouter(
+      indexLoader: (args: { request: Request }) => unknown,
+      dataStrategy?: Parameters<typeof createRouter>[0]["dataStrategy"],
+    ) {
+      let rootCalls = 0;
+      return createRouter({
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+        hydrationData: {
+          loaderData: { root: "ROOT-0", index: "INDEX-0" },
+        },
+        dataStrategy,
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: () => `ROOT-${++rootCalls}`,
+            children: [
+              {
+                id: "index",
+                index: true,
+                loader: indexLoader,
+                shouldRevalidate: () => false,
+              },
+            ],
+          },
+        ],
+      }).initialize();
+    }
+
+    it("calls the given routes' loaders once regardless of shouldRevalidate", async () => {
+      let indexCalls = 0;
+      let router = createHmrRouter(() => `INDEX-${++indexCalls}`);
+
+      await router.revalidate();
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-1",
+        index: "INDEX-0",
+      });
+
+      await router._internalRevalidateForHMR(["index"]);
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-2",
+        index: "INDEX-1",
+      });
+
+      // Later revalidations respect shouldRevalidate again
+      await router.revalidate();
+      expect(router.state.loaderData).toEqual({
+        root: "ROOT-3",
+        index: "INDEX-1",
+      });
+
+      cleanup(router);
+    });
+
+    it("gives the same answer every time a dataStrategy calls shouldCallHandler", async () => {
+      let indexCalls = 0;
+      let calls: Record<string, boolean[]> = {};
+      let router = createHmrRouter(
+        () => `INDEX-${++indexCalls}`,
+        async ({ matches }) => {
+          calls = {};
+          let results: Record<string, any> = {};
+          for (let m of matches) {
+            // Single Fetch asks more than once per revalidation
+            calls[m.route.id] = [
+              m.shouldCallHandler(),
+              m.shouldCallHandler(true),
+            ];
+            if (calls[m.route.id].every(Boolean)) {
+              results[m.route.id] = await m.resolve();
+            }
+          }
+          return results;
+        },
+      );
+
+      await router._internalRevalidateForHMR(["index"]);
+      expect(calls).toEqual({ root: [true, true], index: [true, true] });
+      expect(router.state.loaderData.index).toBe("INDEX-1");
+
+      await router.revalidate();
+      expect(calls).toEqual({ root: [true, true], index: [false, false] });
+      expect(router.state.loaderData.index).toBe("INDEX-1");
+
+      cleanup(router);
+    });
+
+    it("doesn't apply to a navigation that interrupts it", async () => {
+      let indexDfd = createDeferred<string>();
+      let indexCalls = 0;
+      let router = createHmrRouter(() => {
+        indexCalls++;
+        return indexDfd.promise;
+      });
+
+      let hmrPromise = router._internalRevalidateForHMR(["index"]);
+      expect(indexCalls).toBe(1);
+
+      await router.navigate("/?tab=2");
+      await hmrPromise;
+
+      expect(indexCalls).toBe(1);
+      expect(router.state.location.search).toBe("?tab=2");
+      expect(router.state.loaderData.index).toBe("INDEX-0");
+
+      cleanup(router);
+    });
+
+    it("doesn't apply to fetchers", async () => {
+      let pageCalls = 0;
+      let fetcherCalls = 0;
+      let router = createHmrRouter(({ request }) =>
+        new URL(request.url).searchParams.has("fetcher")
+          ? `FETCHER-${++fetcherCalls}`
+          : `INDEX-${++pageCalls}`,
+      );
+      let fetcherData = getFetcherData(router);
+
+      // A fetcher on the forced route
+      await router.fetch("key", "root", "/?index&fetcher");
+      expect(fetcherData.get("key")).toBe("FETCHER-1");
+
+      await router._internalRevalidateForHMR(["index"]);
+      expect(router.state.loaderData.index).toBe("INDEX-1");
+      expect(fetcherCalls).toBe(1);
+      expect(fetcherData.get("key")).toBe("FETCHER-1");
+
+      cleanup(router);
+    });
+
+    it("keeps the routes of an HMR revalidation it interrupts", async () => {
+      let indexDfd = createDeferred<string>();
+      let router = createHmrRouter(() => indexDfd.promise);
+
+      let save1 = router._internalRevalidateForHMR(["index"]);
+      let save2 = router._internalRevalidateForHMR([]);
+      await indexDfd.resolve("INDEX-1");
+      await save1;
+      await save2;
+      expect(router.state.loaderData.index).toBe("INDEX-1");
 
       cleanup(router);
     });
