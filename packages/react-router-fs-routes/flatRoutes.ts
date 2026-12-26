@@ -133,6 +133,7 @@ export function flatRoutesUniversal(
   let routeManifest: RouteManifest = {};
   let prefixLookup = new PrefixLookupTrie();
   let uniqueRoutes = new Map<string, RouteManifestEntry>();
+  let pathlessLayoutIds = new Set<string>();
   let routeIdConflicts = new Map<string, string[]>();
   let normalizedApp = normalizeSlashes(appDirectory);
   let appWithPrefix = path.posix.join(normalizedApp, prefix);
@@ -173,7 +174,11 @@ export function flatRoutesUniversal(
     let [segments, raw] = getRouteSegments(
       prefix ? routeId.slice(prefix.length + 1) : routeId,
     );
-    let index = raw.at(-1) === "_index";
+    let lastSegment = raw.at(-1);
+    let index = lastSegment === "_index";
+    if (!index && lastSegment?.startsWith("_")) {
+      pathlessLayoutIds.add(routeId);
+    }
     let pathname = createRoutePath(segments, raw, index);
 
     routeManifest[routeId] = {
@@ -253,15 +258,7 @@ export function flatRoutesUniversal(
      *   routes/parent._pathless/index.tsx
      *   routes/parent._pathless2/index.tsx
      */
-    let lastRouteSegment = config.id
-      .replace(new RegExp(`^${prefix}/`), "")
-      .split(".")
-      .pop();
-    let isPathlessLayoutRoute =
-      lastRouteSegment &&
-      lastRouteSegment.startsWith("_") &&
-      lastRouteSegment !== "_index";
-    if (isPathlessLayoutRoute) {
+    if (pathlessLayoutIds.has(routeId)) {
       continue;
     }
 
