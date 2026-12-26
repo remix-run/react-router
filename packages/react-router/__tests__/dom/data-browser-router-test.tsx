@@ -10142,6 +10142,85 @@ function testDomRouter(
         expect(spy).toHaveBeenCalledTimes(2);
       });
 
+      it.each([false, true])(
+        "applies router updates that land before a view transition callback runs (flushSync: %s)",
+        async (flushSync) => {
+          let testWindow = getWindow("/");
+          let messageDeferred = createDeferred<string>();
+          let updateCallback: (() => void | Promise<void>) | undefined;
+          let resolveUpdateDone!: () => void;
+          let updateDone = new Promise<void>((resolve) => {
+            resolveUpdateDone = resolve;
+          });
+          testWindow.document.startViewTransition = ((cb) => {
+            updateCallback = cb;
+            return {
+              ready: Promise.resolve(),
+              finished: updateDone.then(() => undefined),
+              updateCallbackDone: updateDone,
+              skipTransition: () => {},
+            };
+          }) as unknown as Document["startViewTransition"];
+
+          function App() {
+            let fetcher = useFetcher();
+            return (
+              <div>
+                <p>{`fetcher: ${fetcher.state} ${fetcher.data ?? ""}`}</p>
+                <button onClick={() => fetcher.load("/message")}>load</button>
+                <Outlet />
+              </div>
+            );
+          }
+
+          let router = createTestRouter(
+            [
+              {
+                path: "/",
+                Component: App,
+                children: [
+                  { index: true, Component: () => <h1>Home</h1> },
+                  { path: "page", Component: () => <h1>Page</h1> },
+                  { path: "message", loader: () => messageDeferred.promise },
+                ],
+              },
+            ],
+            { window: testWindow },
+          );
+          render(<DOMRouterProvider router={router} />);
+
+          fireEvent.click(screen.getByText("load"));
+          await waitFor(() =>
+            expect(screen.getByText("fetcher: loading")).toBeDefined(),
+          );
+
+          await act(() =>
+            router.navigate("/page", { viewTransition: true, flushSync }),
+          );
+          await waitFor(() => expect(updateCallback).toBeDefined());
+
+          // The fetcher settles after the navigation completes and starts the
+          // view transition, but before the browser invokes its update callback.
+          await act(async () => {
+            await messageDeferred.resolve("hello");
+          });
+          await waitFor(() =>
+            expect(screen.getByText("fetcher: idle hello")).toBeDefined(),
+          );
+
+          let callbackPromise: Promise<void> | undefined;
+          act(() => {
+            callbackPromise = updateCallback!() as Promise<void>;
+          });
+          await waitFor(() => expect(screen.getByText("Page")).toBeDefined());
+          expect(screen.getByText("fetcher: idle hello")).toBeDefined();
+          await act(async () => {
+            await callbackPromise;
+            resolveUpdateDone();
+          });
+        },
+      );
+
       it("Does not cause extra re-renders due to ViewTransitionContext updates", async () => {
         let testWindow = getWindow("/");
         testWindow.document.startViewTransition = (cb) => {
