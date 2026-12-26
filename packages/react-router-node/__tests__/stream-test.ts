@@ -169,6 +169,24 @@ describe("writeReadableStreamToWritable", () => {
 });
 
 describe("writeAsyncIterableToWritable", () => {
+  it("removes writable listeners if acquiring the iterator throws", async () => {
+    let writable = new Writable();
+    let error = new Error("Cannot acquire iterator");
+    let iterable = {
+      [Symbol.asyncIterator](): never {
+        throw error;
+      },
+    };
+
+    await expect(writeAsyncIterableToWritable(iterable, writable)).rejects.toBe(
+      error,
+    );
+
+    expect(writable.destroyed).toBe(false);
+    expect(writable.listenerCount("error")).toBe(0);
+    expect(writable.listenerCount("close")).toBe(0);
+  });
+
   it("does not retain each chunk while waiting for the next one", () => {
     expect(
       runFixtureProcess("stream-race-memory.ts", ["--expose-gc"], ["iterable"]),
