@@ -2649,7 +2649,12 @@ export function createRouter(init: RouterInit): Router {
       hmrRouteIds,
     );
 
-    pendingNavigationLoadId = ++incrementingLoadId;
+    // Revalidating the current page can supersede stale loads, but it isn't a
+    // new navigation that should take precedence over a fetcher redirect.
+    let loadId = ++incrementingLoadId;
+    if (!isUninterruptedRevalidation) {
+      pendingNavigationLoadId = loadId;
+    }
 
     // Short circuit if we have no loaders/middlewares to run, unless there's a
     // custom dataStrategy since they may have different revalidation rules
@@ -2812,10 +2817,7 @@ export function createRouter(init: RouterInit): Router {
     }
 
     let didUpdateFetcherRedirects = markFetchRedirectsDone(workingFetchers);
-    let didAbortFetchLoads = abortStaleFetchLoads(
-      pendingNavigationLoadId,
-      workingFetchers,
-    );
+    let didAbortFetchLoads = abortStaleFetchLoads(loadId, workingFetchers);
     let shouldUpdateFetchers =
       didUpdateFetcherRedirects ||
       didAbortFetchLoads ||
@@ -3133,13 +3135,15 @@ export function createRouter(init: RouterInit): Router {
       // Let SuccessResult's fall through for revalidation
     } else {
       if (isRedirectResult(actionResult)) {
+        // A load may have cleared the action's initial invalidation while it
+        // was submitting. Refresh the data even if we follow the redirect.
+        isRevalidationRequired = true;
         if (pendingNavigationLoadId > originatingLoadId) {
           // A new navigation was kicked off after our action started, so that
           // should take precedence over this redirect navigation.  That
           // navigation's loaders may have already run before our action
           // completed, so instead of following the redirect we fall through and
-          // revalidate. A completed navigation may have cleared this flag.
-          isRevalidationRequired = true;
+          // revalidate.
           actionResult = { type: ResultType.data, data: undefined };
         } else {
           fetchControllers.delete(key);

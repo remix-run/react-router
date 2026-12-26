@@ -4386,6 +4386,38 @@ describe("fetchers", () => {
       });
     });
 
+    it.each(["pending", "completed"])(
+      "follows a fetcher action redirect after a %s revalidation of the current page",
+      async (status) => {
+        let t = initializeTest();
+        let A = await t.fetch("/foo", "key", {
+          formMethod: "post",
+          formData: createFormData({ key: "value" }),
+        });
+
+        let B = await t.revalidate();
+        if (status === "completed") {
+          await B.loaders.root.resolve("ROOT*");
+          await B.loaders.index.resolve("INDEX*");
+        }
+        expect(t.router.state.revalidation).toBe(
+          status === "completed" ? "idle" : "loading",
+        );
+
+        let C = await A.actions.foo.redirect("/baz");
+        expect(t.router.state.navigation.location?.pathname).toBe("/baz");
+        await C.loaders.root.resolve("ROOT**");
+        await C.loaders.baz.resolve("BAZ");
+        expect(t.router.state).toMatchObject({
+          location: { pathname: "/baz" },
+          navigation: IDLE_NAVIGATION,
+          revalidation: "idle",
+          loaderData: { root: "ROOT**", baz: "BAZ" },
+        });
+        expect(t.router.getFetcher("key").state).toBe("idle");
+      },
+    );
+
     it("completes the redirect navigation when a fetcher redirects during router.revalidate()", async () => {
       let t = setup({
         routes: TASK_ROUTES,
