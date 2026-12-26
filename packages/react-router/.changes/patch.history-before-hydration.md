@@ -1,0 +1,1 @@
+Fix stale routes when navigating back or forward during hydration. Keep the initial loader data for hydration if a fetcher runs first, and preserve the active history entry when a link interrupts a pending back or forward navigation. In development, run edited loaders for the active URL even if a back or forward navigation is still waiting for context.
