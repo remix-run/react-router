@@ -1,0 +1,1 @@
+Fix `ssr: false` prerendering for `prerender` paths with a trailing slash. Previously, the build failed with a 404 for routes with a `loader`, and routes without one were prerendered as the SPA fallback

@@ -27,6 +27,86 @@ function spyConsole() {
   return spy;
 }
 
+describe("ssr:false prerendered paths", () => {
+  let spy = spyConsole();
+
+  beforeEach(() => {
+    spy.console.mockClear();
+  });
+
+  function setup(prerenderPath: string, trailingSlashAware: boolean) {
+    let handleDocumentRequest = jest.fn(
+      (_request, status, _headers, entryContext) =>
+        new Response(`isSpaMode: ${entryContext.isSpaMode}`, { status }),
+    );
+    let build = {
+      ...mockServerBuild(
+        {
+          root: { path: "", default: {} },
+          page: {
+            parentId: "root",
+            path: "page",
+            default: {},
+            loader: () => "PAGE",
+          },
+        },
+        {
+          future: { v8_trailingSlashAwareDataRequests: trailingSlashAware },
+          handleDocumentRequest,
+        },
+      ),
+      ssr: false,
+      prerender: ["/", prerenderPath],
+    };
+    return createRequestHandler(build, ServerMode.Production);
+  }
+
+  it.each([
+    ["/page", false, "/page.data"],
+    ["/page/", false, "/page.data"],
+    ["/page", true, "/page.data"],
+    ["/page/", true, "/page.data"],
+    ["/page", true, "/page/_.data"],
+    ["/page/", true, "/page/_.data"],
+  ])(
+    "serves data requests (prerender: %j, v8_trailingSlashAwareDataRequests: %j, url: %j)",
+    async (prerenderPath, trailingSlashAware, url) => {
+      let handler = setup(prerenderPath, trailingSlashAware);
+      let response = await handler(new Request(`http://localhost${url}`));
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("PAGE");
+    },
+  );
+
+  it.each([
+    ["/page", false, "/page"],
+    ["/page/", false, "/page"],
+    ["/page", false, "/page/"],
+    ["/page/", false, "/page/"],
+    ["/page", true, "/page"],
+    ["/page/", true, "/page"],
+    ["/page", true, "/page/"],
+    ["/page/", true, "/page/"],
+  ])(
+    "does not fall back to SPA mode for document requests (prerender: %j, v8_trailingSlashAwareDataRequests: %j, url: %j)",
+    async (prerenderPath, trailingSlashAware, url) => {
+      let handler = setup(prerenderPath, trailingSlashAware);
+      let response = await handler(new Request(`http://localhost${url}`));
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("isSpaMode: false");
+    },
+  );
+
+  it.each(["/pag", "/pages", "/other"])(
+    "does not match paths that are not prerendered (%s)",
+    async (path) => {
+      let handler = setup("/page/", false);
+      let response = await handler(new Request(`http://localhost${path}.data`));
+      expect(response.status).toBe(404);
+    },
+  );
+});
+
 describe("server", () => {
   let routeId = "root";
   let build = mockServerBuild(
