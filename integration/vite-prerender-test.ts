@@ -1155,6 +1155,54 @@ for (let previewServerPrerendering of [false, true]) {
         expect(html).toMatch("<p>Loading...</p>");
       });
 
+      test("Prerenders paths with a trailing slash", async () => {
+        fixture = await createFixture({
+          prerender: true,
+          files: {
+            "react-router.config.ts": reactRouterConfig({
+              ssr: false,
+              prerender: ["/", "/about/", "/static/"],
+            }),
+            "vite.config.ts": files["vite.config.ts"],
+            "app/root.tsx": files["app/root.tsx"],
+            "app/routes/_index.tsx": files["app/routes/_index.tsx"],
+            "app/routes/about.tsx": files["app/routes/about.tsx"],
+            "app/routes/static.tsx": js`
+            export default function Static() {
+              return <h2 data-route>Static</h2>;
+            }
+          `,
+          },
+        });
+        appFixture = await createAppFixture(fixture);
+
+        let clientDir = path.join(fixture.projectDir, "build", "client");
+        expect(listAllFiles(clientDir).sort()).toEqual([
+          "__spa-fallback.html",
+          "_root.data",
+          "about.data",
+          "about/index.html",
+          "favicon.ico",
+          "index.html",
+          "static/index.html",
+        ]);
+
+        let res = await fixture.requestDocument("/about/");
+        let html = await res.text();
+        expect(html).toMatch('<h2 data-route="true">About</h2>');
+        expect(html).toMatch(
+          '<p data-loader-data="true">About Loader Data</p>',
+        );
+        expect(html).not.toMatch("<p>Loading...</p>");
+
+        // Routes without loaders don't request data, so they would silently
+        // prerender the SPA fallback instead of failing the build
+        res = await fixture.requestDocument("/static/");
+        html = await res.text();
+        expect(html).toMatch('<h2 data-route="true">Static</h2>');
+        expect(html).not.toMatch("<p>Loading...</p>");
+      });
+
       test("Hydrates into a navigable app", async ({ page }) => {
         fixture = await createFixture({
           prerender: true,
