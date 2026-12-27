@@ -366,7 +366,7 @@ export async function provideUser(
   request: Request,
   cb: () => Promise<Response>,
 ) {
-  let user = await getUser(request);
+  let user = await getUserFromSession(request);
   return USER.run(user, cb);
 }
 

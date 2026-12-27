@@ -127,7 +127,7 @@ import { useNavigation } from "react-router";
 export function SearchBox() {
   const navigation = useNavigation();
   const isSearching =
-    navigation.location.pathname === "/search";
+    navigation.location?.pathname === "/search";
 
   return (
     <Form method="get" action="/search">
