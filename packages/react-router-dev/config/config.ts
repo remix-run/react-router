@@ -94,6 +94,7 @@ type ServerModuleFormat = "esm" | "cjs";
 type ValidateConfigFunction = (config: ReactRouterConfig) => string | void;
 
 interface FutureConfig {
+  unstable_customRouteDiscovery: boolean;
   unstable_enableNodeReadableStream: boolean;
   unstable_optimizeDeps: boolean;
 }
@@ -191,6 +192,7 @@ export type ReactRouterConfig = {
    *   routes with the initial HTML document load.
    * - `routeDiscovery.manifestPath`: The path to serve the manifest file from.
    *    Only applies to `mode: "lazy"` and defaults to `/__manifest`.
+   *    RSC Framework Mode instead defaults to URLs ending in `.manifest`.
    */
   routeDiscovery?:
     | {
@@ -213,12 +215,31 @@ export type ReactRouterConfig = {
    */
   serverBundles?: ServerBundlesFunction;
   /**
-   * Enable server-side rendering for your application. Disable to use "SPA
-   * Mode", which will request the `/` path at build-time and save it as an
-   * `index.html` file with your assets so your application can be deployed as a
-   * SPA without server-rendering. Default's to `true`.
+   * Control runtime server-side document rendering. Defaults to `true`.
+   *
+   * Set `false` to generate a static client build without a runtime server.
+   * Without prerendering, this generates a root-only SPA shell. With
+   * prerendering, it generates HTML and data files for selected paths plus
+   * a SPA fallback for non-prerendered paths.
+   *
+   * Set `"unstable_api-only"` to retain a runtime server for loaders, actions,
+   * and route discovery while disabling production document rendering.
+   * Documents follow the same prerendering and SPA fallback behavior as
+   * `ssr:false`, with runtime loaders and actions available for all routes.
+   * API-only mode is unstable and is not supported in RSC Framework Mode.
    */
-  ssr?: boolean;
+  ssr?: boolean | "unstable_api-only";
+
+  /**
+   * The origin to use for server requests when `ssr` is `"unstable_api-only"`.
+   * This is ignored when `ssr` is `true` or `false`. Defaults to the same
+   * origin that serves the client build. Applies to loader, action, and route
+   * discovery requests.
+   *
+   * **Note:** The server origin will need to be configured appropriately for
+   * Cross-Origin Request Sharing (CORS).
+   */
+  unstable_apiServerOrigin?: string;
 
   /**
    * Enable subresource integrity hashes on asset script tags. Defaults to
@@ -230,6 +251,10 @@ export type ReactRouterConfig = {
    * An array of allowed origin hosts for action submissions to UI routes (does not apply
    * to resource routes). Supports micromatch glob patterns (`*` to match one segment,
    * `**` to match multiple).
+   *
+   * React Router's `Origin` header check is best-effort hardening and should not be
+   * relied on as a standalone CSRF security boundary; continue using standard
+   * protections such as `SameSite` session cookies.
    *
    * ```tsx
    * export default {
@@ -309,6 +334,7 @@ export type ResolvedReactRouterConfig = Readonly<{
    *   routes with the initial HTML document load.
    * - `routeDiscovery.manifestPath`: The path to serve the manifest file from.
    *    Only applies to `mode: "lazy"` and defaults to `/__manifest`.
+   *    RSC Framework Mode instead defaults to URLs ending in `.manifest`.
    */
   routeDiscovery: ReactRouterConfig["routeDiscovery"];
   /**
@@ -332,12 +358,24 @@ export type ResolvedReactRouterConfig = Readonly<{
    */
   serverModuleFormat: ServerModuleFormat;
   /**
-   * Enable server-side rendering for your application. Disable to use "SPA
-   * Mode", which will request the `/` path at build-time and save it as an
-   * `index.html` file with your assets so your application can be deployed as a
-   * SPA without server-rendering. Default's to `true`.
+   * Control runtime server-side document rendering. Defaults to `true`.
+   *
+   * Set `false` to generate a static client build without a runtime server.
+   * Without prerendering, this generates a root-only SPA shell. With
+   * prerendering, it generates HTML and data files for selected paths plus
+   * a SPA fallback for non-prerendered paths.
+   *
+   * Set `"unstable_api-only"` to retain a runtime server for loaders, actions,
+   * and route discovery while disabling production document rendering.
+   * Documents follow the same prerendering and SPA fallback behavior as
+   * `ssr:false`, with runtime loaders and actions available for all routes.
+   * API-only mode is unstable and is not supported in RSC Framework Mode.
    */
-  ssr: boolean;
+  ssr: boolean | "unstable_api-only";
+  /**
+   * The origin to use for server requests in API-only mode.
+   */
+  unstable_apiServerOrigin?: string;
   /**
    * Whether to generate subresource integrity hashes for asset script tags.
    */
@@ -444,12 +482,14 @@ async function resolveConfig({
   reactRouterConfigFile,
   skipRoutes,
   validateConfig,
+  rsc,
 }: {
   root: string;
   viteRunnerContext: ViteRunner.Context;
   reactRouterConfigFile?: string;
   skipRoutes?: boolean;
   validateConfig?: ValidateConfigFunction;
+  rsc?: boolean;
 }): Promise<ConfigResult> {
   let reactRouterUserConfig: ReactRouterConfig = {};
 
@@ -536,10 +576,29 @@ async function resolveConfig({
     serverBundles,
     serverModuleFormat,
     ssr,
+    unstable_apiServerOrigin,
   } = {
     ...defaults, // Default values should be completely overridden by user/preset config, not merged
     ...userAndPresetConfigs,
   };
+
+  if (ssr === "unstable_api-only" && unstable_apiServerOrigin != null) {
+    try {
+      let url = new URL(unstable_apiServerOrigin);
+      if (url.pathname !== "/" || url.search || url.hash) {
+        return err(
+          "The `unstable_apiServerOrigin` config must be an origin without a path, query, or hash.",
+        );
+      }
+      unstable_apiServerOrigin = url.origin;
+    } catch {
+      return err(
+        "The `unstable_apiServerOrigin` config must be a valid absolute URL.",
+      );
+    }
+  } else {
+    unstable_apiServerOrigin = undefined;
+  }
 
   if (!ssr && serverBundles) {
     serverBundles = undefined;
@@ -585,10 +644,10 @@ async function resolveConfig({
   let routeDiscovery: ResolvedReactRouterConfig["routeDiscovery"];
   if (userRouteDiscovery == null) {
     if (ssr) {
-      routeDiscovery = {
-        mode: "lazy",
-        manifestPath: "/__manifest",
-      };
+      // RSC requests manifests from `.manifest` URLs unless the user sets a path
+      routeDiscovery = rsc
+        ? { mode: "lazy" }
+        : { mode: "lazy", manifestPath: "/__manifest" };
     } else {
       routeDiscovery = { mode: "initial" };
     }
@@ -744,6 +803,8 @@ async function resolveConfig({
   }
 
   let future: FutureConfig = {
+    unstable_customRouteDiscovery:
+      userAndPresetConfigs.future?.unstable_customRouteDiscovery ?? false,
     unstable_enableNodeReadableStream:
       userAndPresetConfigs.future?.unstable_enableNodeReadableStream ?? false,
     unstable_optimizeDeps:
@@ -767,6 +828,7 @@ async function resolveConfig({
     serverBundles,
     serverModuleFormat,
     ssr,
+    unstable_apiServerOrigin,
     splitRouteModules,
     subResourceIntegrity,
     allowedActionOrigins,
@@ -804,12 +866,14 @@ export async function createConfigLoader({
   mode,
   skipRoutes,
   validateConfig,
+  rsc,
 }: {
   watch: boolean;
   rootDirectory?: string;
   mode: string;
   skipRoutes?: boolean;
   validateConfig?: ValidateConfigFunction;
+  rsc?: boolean;
 }): Promise<ConfigLoader> {
   root = Path.normalize(root ?? process.env.REACT_ROUTER_ROOT ?? process.cwd());
 
@@ -840,6 +904,7 @@ export async function createConfigLoader({
       reactRouterConfigFile,
       skipRoutes,
       validateConfig,
+      rsc,
     });
 
   let appDirectory: string;
@@ -850,6 +915,7 @@ export async function createConfigLoader({
     reactRouterConfigFile,
     skipRoutes,
     validateConfig,
+    rsc,
   });
 
   if (!initialConfigResult.ok) {
@@ -1053,7 +1119,7 @@ export async function resolveEntryFiles({
     let pkgJson = await readPackageJSON(packageJsonDirectory);
     let deps = pkgJson.dependencies ?? {};
 
-    if (!deps["isbot"]) {
+    if (reactRouterConfig.ssr && !deps["isbot"]) {
       console.log(
         "adding `isbot@5` to your package.json, you should commit this change",
       );

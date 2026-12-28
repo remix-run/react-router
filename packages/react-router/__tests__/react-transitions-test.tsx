@@ -333,6 +333,62 @@ describe("react transitions", () => {
     });
   });
 
+  describe.each([undefined, false, true])(
+    "<RouterProvider useTransitions={%s} /> fetcher data",
+    (useTransitions) => {
+      it("fetcher.data effects run when a no-op update renders before the router update", async () => {
+        let loaderDfd = createDeferred();
+        let router = createMemoryRouter([
+          {
+            path: "/",
+            Component() {
+              let fetcher = useFetcher();
+              let [effectData, setEffectData] = React.useState();
+              let [, setCount] = React.useState(0);
+              React.useEffect(
+                () => setEffectData(fetcher.data),
+                [fetcher.data],
+              );
+              React.useEffect(
+                () =>
+                  router.subscribe(() => {
+                    setCount(1);
+                    setCount(0);
+                  }),
+                [],
+              );
+              return (
+                <>
+                  <p>{`Fetcher:${fetcher.state}:${fetcher.data}`}</p>
+                  <p>{`Effect:${effectData}`}</p>
+                  <button id="fetch" onClick={() => fetcher.load("/fetch")}>
+                    Fetch
+                  </button>
+                </>
+              );
+            },
+          },
+          {
+            path: "fetch",
+            loader: () => loaderDfd.promise,
+          },
+        ]);
+
+        let { container } = render(
+          <RouterProvider router={router} useTransitions={useTransitions} />,
+        );
+
+        await waitFor(() => screen.getByText("Fetch"));
+        await fireEvent.click(container.querySelector("#fetch")!);
+        await waitFor(() => screen.getByText("Fetcher:loading:undefined"));
+
+        loaderDfd.resolve("data");
+        await waitFor(() => screen.getByText("Effect:data"));
+        expect(screen.getByText("Fetcher:idle:data")).toBeDefined();
+      });
+    },
+  );
+
   describe("<RouterProvider useTransitions={false} />", () => {
     it("navigations are not transition-enabled", async () => {
       let loaderDfd = createDeferred();

@@ -41,10 +41,11 @@ import {
   joinPaths,
   matchPath,
   parseToInfo,
-  resolveTo,
+  resolveMask,
   stripBasename,
 } from "../router/utils";
 import { ABSOLUTE_URL_REGEX } from "../router/url";
+import { validateDocumentNavigationTarget } from "../router/navigation";
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import type * as _ from "./global";
@@ -190,7 +191,7 @@ export interface DOMRouterOpts {
    *
    * You will almost always include a complete set of `loaderData` to hydrate a
    * server-rendered app. But in advanced use-cases (such as Framework Mode's
-   * [`clientLoader`](../../start/framework/route-module#clientLoader)), you may
+   * [`clientLoader`](../../start/framework/route-module#clientloader)), you may
    * want to include `loaderData` for only some routes that were loaded/rendered
    * on the server. This allows you to hydrate _some_ of the routes (such as the
    * app layout/shell) while showing a `HydrateFallback` component and running
@@ -329,7 +330,7 @@ export interface DOMRouterOpts {
    * To combat this, we introduced [`route.lazy`](../../start/data/route-object#lazy)
    * in [v6.9.0](https://github.com/remix-run/react-router/blob/main/CHANGELOG.md#v690)
    * which lets you lazily load the route _implementation_ ([`loader`](../../start/data/route-object#loader),
-   * [`Component`](../../start/data/route-object#Component), etc.) while still
+   * [`Component`](../../start/data/route-object#component), etc.) while still
    * providing the route _definition_ aspects up front (`path`, `index`, etc.).
    * This is a good middle ground. React Router still knows about your route
    * definitions (the lightweight part) up front and can perform synchronous
@@ -1198,6 +1199,10 @@ export interface LinkProps extends Omit<
    *   }}
    * />
    * ```
+   *
+   * `to` can be a relative path, an absolute path, or an explicit external URL.
+   * Applications should validate any user-supplied values before passing them
+   * to `to` rather than relying on React Router's internal navigation checks.
    */
   to: To;
 
@@ -1248,6 +1253,11 @@ export interface LinkProps extends Omit<
    *
    * This feature relies on `history.state` and is thus only intended for SPA uses
    * and SSR renders will not respect the masking.
+   *
+   * An absolute URL mask (i.e. `https://example.com/images/1`) is trimmed to its
+   * path, search and hash, without the `basename` if it already has one. It
+   * must have the same origin as the app: navigating with a cross-origin mask
+   * throws an error.
    *
    * ```tsx
    * // routes/gallery.tsx
@@ -1349,31 +1359,13 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     let href = useHref(to, { relative });
     let location = useLocation();
 
-    let maskedHref: string | null = null;
-
-    if (mask) {
-      // Inlined version of the `useHref` logic operating off the masked location
-      // instead of the current location
-      let resolved = resolveTo(
-        mask,
-        [],
-        location.mask ? location.mask.pathname : "/",
-        true,
-      );
-
-      // If we're operating within a basename, prepend it to the pathname prior
-      // to creating the href.  If this is a root navigation, then just use the raw
-      // basename which allows the basename to have full control over the presence
-      // of a trailing slash on root links
-      if (basename !== "/") {
-        resolved.pathname =
-          resolved.pathname === "/"
-            ? basename
-            : joinPaths([basename, resolved.pathname]);
-      }
-
-      maskedHref = navigator.createHref(resolved);
-    }
+    // A cross-origin absolute mask renders as its path and navigate() rejects
+    // it when the link is clicked
+    let maskedHref = mask
+      ? navigator.createHref(
+          resolveMask(mask, location.mask?.pathname, basename),
+        )
+      : null;
 
     let [shouldPrefetch, prefetchRef, prefetchHandlers] = usePrefetchBehavior(
       prefetch,
@@ -1401,14 +1393,15 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
     }
 
     let isSpaLink = !(parsed.isExternal || reloadDocument);
+    let renderedHref =
+      (isSpaLink ? maskedHref : undefined) || parsed.absoluteURL || href;
+    validateDocumentNavigationTarget(renderedHref);
     let link = (
       // eslint-disable-next-line jsx-a11y/anchor-has-content
       <a
         {...rest}
         {...prefetchHandlers}
-        href={
-          (isSpaLink ? maskedHref : undefined) || parsed.absoluteURL || href
-        }
+        href={renderedHref}
         onClick={isSpaLink ? handleClick : onClick}
         ref={mergeRefs(forwardedRef, prefetchRef)}
         target={target}
@@ -1584,6 +1577,9 @@ export interface NavLinkProps extends Omit<
     | ((props: NavLinkRenderProps) => React.CSSProperties | undefined);
 }
 
+const subscribeToNothing = () => () => {};
+const getClientSpaFallback = () => false;
+
 /**
  * Wraps {@link Link | `<Link>`} with additional props for styling active and
  * pending states.
@@ -1646,12 +1642,23 @@ export const NavLink = React.forwardRef<HTMLAnchorElement, NavLinkProps>(
     let location = useLocation();
     let routerNavigation = React.useContext(DataRouterNavigationContext);
     let { navigator, basename } = React.useContext(NavigationContext);
+    let isSpaMode = React.useContext(FrameworkContext)?.isSpaMode === true;
+
+    // SPA fallback HTML is reused across URLs. Keep the link state neutral
+    // until this link hydrates, including links inside a Suspense boundary.
+    let isSpaFallback = React.useSyncExternalStore(
+      subscribeToNothing,
+      getClientSpaFallback,
+      () => isSpaMode,
+    );
+
     let isTransitioning =
       routerNavigation != null &&
       // Conditional usage is OK here because the usage of a data router is static
       // eslint-disable-next-line react-hooks/rules-of-hooks
       useViewTransitionState(path) &&
-      viewTransition === true;
+      viewTransition === true &&
+      !isSpaFallback;
 
     let toPathname = navigator.encodeLocation
       ? navigator.encodeLocation(path).pathname
@@ -1684,12 +1691,14 @@ export const NavLink = React.forwardRef<HTMLAnchorElement, NavLinkProps>(
         ? toPathname.length - 1
         : toPathname.length;
     let isActive =
-      locationPathname === toPathname ||
-      (!end &&
-        locationPathname.startsWith(toPathname) &&
-        locationPathname.charAt(endSlashPosition) === "/");
+      !isSpaFallback &&
+      (locationPathname === toPathname ||
+        (!end &&
+          locationPathname.startsWith(toPathname) &&
+          locationPathname.charAt(endSlashPosition) === "/"));
 
     let isPending =
+      !isSpaFallback &&
       nextLocationPathname != null &&
       (nextLocationPathname === toPathname ||
         (!end &&
@@ -2039,7 +2048,10 @@ export type ScrollRestorationProps = ScriptsProps & {
 };
 
 /**
- * Emulates the browser's scroll restoration on location changes. Apps should only render one of these, right before the {@link Scripts} component.
+ * Emulates the browser's scroll restoration on location changes. Scroll position
+ * is restored as soon as a navigation completes, so it applies to the initial render
+ * page height.  Apps should only render one of these, right before the {@link Scripts}
+ * component.
  *
  * ```tsx
  * import { ScrollRestoration } from "react-router";
@@ -2128,7 +2140,9 @@ export function ScrollRestoration({
       }
     } catch (error: unknown) {
       console.error(error);
-      sessionStorage.removeItem(storageKey);
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {}
     }
   }).toString();
 
@@ -2183,7 +2197,8 @@ ScrollRestoration.displayName = "ScrollRestoration";
  * behavior for the navigation. When not specified, loaders revalidate
  * according to the router's standard revalidation behavior.
  * @param options.mask Masked location to display in the browser instead
- * of the router location. Defaults to `undefined`.
+ * of the router location. An absolute URL is trimmed to its path and must be
+ * same-origin. Defaults to `undefined`.
  * @param options.useTransitions Wraps the navigation in
  * [`React.startTransition`](https://react.dev/reference/react/startTransition)
  * for concurrent rendering. Defaults to `false`.
@@ -2705,7 +2720,9 @@ export function useFormAction(
       path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
   }
 
-  return createPath(path);
+  let formAction = createPath(path);
+  validateDocumentNavigationTarget(formAction);
+  return formAction;
 }
 
 /**
@@ -3121,7 +3138,13 @@ export function useScrollRestoration({
           storageKey || SCROLL_RESTORATION_STORAGE_KEY,
         );
         if (sessionPositions) {
-          savedScrollPositions = JSON.parse(sessionPositions);
+          let parsedPositions = JSON.parse(sessionPositions);
+          savedScrollPositions =
+            parsedPositions &&
+            typeof parsedPositions === "object" &&
+            !Array.isArray(parsedPositions)
+              ? parsedPositions
+              : {};
         }
       } catch {
         // no-op, use default empty object

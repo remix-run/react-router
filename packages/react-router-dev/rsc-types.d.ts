@@ -10,6 +10,11 @@ declare module "virtual:react-router/unstable_rsc/basename" {
   export default basename;
 }
 
+declare module "virtual:react-router/unstable_rsc/allowed-action-origins" {
+  const allowedActionOrigins: string[] | undefined;
+  export default allowedActionOrigins;
+}
+
 declare module "virtual:react-router/unstable_rsc/ssr" {
   const ssr: boolean;
   export default ssr;

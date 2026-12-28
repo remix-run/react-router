@@ -6,9 +6,6 @@ title: HTTP Headers
 
 [MODES: framework]
 
-<br/>
-<br/>
-
 ## Reading request headers
 
 The `request` sent to route handlers is a standard Web Fetch [Request](https://developer.mozilla.org/en-US/docs/Web/API/Request), so you can read headers directly from the [`request.headers`](https://developer.mozilla.org/en-US/docs/Web/API/Request/headers) property:
@@ -55,7 +52,7 @@ When the header is dependent on loader data, loaders and actions can also set he
 ```tsx lines=[1,8]
 import { data } from "react-router";
 
-export async function loader({ params }: LoaderArgs) {
+export async function loader({ params }: Route.LoaderArgs) {
   let [page, ms] = await fakeTimeCall(
     await getPage(params.id),
   );

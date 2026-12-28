@@ -20,6 +20,7 @@ const EXPLICIT_EXTERNAL_URLS = [
   "//example.com/path",
   "mailto:test@example.com",
   "tel:5551234567",
+  "myapp://open/path",
 ];
 
 const IMPLICIT_EXTERNAL_URLS = [
@@ -27,6 +28,11 @@ const IMPLICIT_EXTERNAL_URLS = [
   "/\\example.com/path",
   "\\/example.com/path",
   "\\\\example.com/path",
+  "///example.com/path",
+  "////example.com/path",
+  "//\\example.com/path",
+  "//\t/example.com/path",
+  "https:///example.com/path",
 ];
 
 const INVALID_PROTOCOL_URLS = [
@@ -49,6 +55,42 @@ const VALID_INTERNAL_URLS = [
 ];
 
 describe("external navigation support", () => {
+  it.each(["\t", "\n", "\r"])(
+    "validates fetcher load and submission paths containing %j",
+    async (control) => {
+      let loader = jest.fn(() => null);
+      let action = jest.fn(() => null);
+      let discover = jest.fn();
+      let router = createRouter({
+        history: createBrowserHistory(),
+        routes: [{ id: "root", path: "*", loader, action }],
+        hydrationData: { loaderData: { root: null } },
+        patchRoutesOnNavigation: discover,
+      }).initialize();
+      try {
+        for (let opts of [
+          undefined,
+          { formMethod: "post" as const, formData: new FormData() },
+        ]) {
+          await expect(
+            router.fetch(
+              "fetcher",
+              "root",
+              `/${control}/example.com/path`,
+              opts,
+            ),
+          ).rejects.toThrow("External navigation is not allowed");
+        }
+        expect(loader).not.toHaveBeenCalled();
+        expect(action).not.toHaveBeenCalled();
+        expect(discover).not.toHaveBeenCalled();
+        expect(router.state.location.pathname).toBe("/");
+      } finally {
+        router.dispose();
+      }
+    },
+  );
+
   it.each(EXTERNAL_URLS)(
     "router.navigate throws for external navigation to %s",
     async (to) => {
@@ -274,7 +316,11 @@ describe("external navigation support", () => {
           { path: "/" },
           {
             path: "/start",
-            loader: () => redirect(location),
+            loader: () =>
+              new Response(null, {
+                status: 302,
+                headers: { Location: location },
+              }),
           },
         ],
         window: testWindow,
@@ -284,6 +330,39 @@ describe("external navigation support", () => {
         "External navigation is not allowed",
       );
       expect(testWindow.location.assign).not.toHaveBeenCalled();
+      router.dispose();
+    },
+  );
+
+  it.each(["//example.com/path", "/\\example.com/path"])(
+    "client-side loader redirect built from %j does not navigate the document",
+    async (next) => {
+      let testWindow = getWindow("/");
+      testWindow = {
+        ...testWindow,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        location: {
+          ...testWindow.location,
+          assign: jest.fn(),
+          replace: jest.fn(),
+        },
+      } as unknown as Window;
+      let router = createRouter({
+        history: createBrowserHistory(),
+        routes: [
+          { path: "/" },
+          {
+            path: "/start",
+            loader: () => redirect("/" + next),
+          },
+        ],
+        window: testWindow,
+      }).initialize();
+
+      await router.navigate("/start").catch(() => {});
+      expect(testWindow.location.assign).not.toHaveBeenCalled();
+      expect(testWindow.location.replace).not.toHaveBeenCalled();
       router.dispose();
     },
   );

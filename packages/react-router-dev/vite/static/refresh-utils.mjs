@@ -12,6 +12,7 @@ function debounce(fn, delay) {
 /* eslint-disable no-undef */
 const enqueueUpdate = debounce(async () => {
   let manifest;
+  let needsRevalidation = new Set();
   if (routeUpdates.size > 0) {
     manifest = JSON.parse(JSON.stringify(__reactRouterManifest));
 
@@ -43,7 +44,7 @@ const enqueueUpdate = debounce(async () => {
       window.__reactRouterRouteModules[route.id] = routeModule;
     }
 
-    let needsRevalidation = new Set(
+    needsRevalidation = new Set(
       Array.from(routeUpdates.values())
         .filter(
           (route) =>
@@ -58,8 +59,6 @@ const enqueueUpdate = debounce(async () => {
       needsRevalidation,
       manifest.routes,
       window.__reactRouterRouteModules,
-      window.__reactRouterContext.ssr,
-      window.__reactRouterContext.isSpaMode,
     );
     __reactRouterDataRouter._internalSetRoutes(routes);
     routeUpdates.clear();
@@ -68,13 +67,16 @@ const enqueueUpdate = debounce(async () => {
 
   try {
     window.__reactRouterHdrActive = true;
-    await __reactRouterDataRouter.revalidate();
+    // Call updated loaders even if their `shouldRevalidate` returns `false`
+    await __reactRouterDataRouter._internalRevalidateForHMR(needsRevalidation);
   } finally {
     window.__reactRouterHdrActive = false;
   }
 
   if (manifest) {
-    Object.assign(window.__reactRouterManifest, manifest);
+    // Only publish the routes we updated - the rest of the snapshot may be
+    // stale by now (i.e., the `crossOrigin` recorded by `<Links>`)
+    window.__reactRouterManifest.routes = manifest.routes;
   }
   exports.performReactRefresh();
 }, 16);
@@ -155,13 +157,15 @@ function __hmr_import(module) {
 }
 
 const routeUpdates = new Map();
-window.__reactRouterRouteModuleUpdates = new Map();
+if (typeof window !== "undefined") {
+  window.__reactRouterRouteModuleUpdates = new Map();
 
-import.meta.hot.on("react-router:hmr", async ({ route }) => {
-  if (route) {
-    routeUpdates.set(route.id, route);
-  }
-});
+  import.meta.hot.on("react-router:hmr", async ({ route }) => {
+    if (route) {
+      routeUpdates.set(route.id, route);
+    }
+  });
+}
 
 exports.__hmr_import = __hmr_import;
 exports.registerExportsForReactRefresh = registerExportsForReactRefresh;

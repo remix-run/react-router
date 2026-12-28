@@ -37,26 +37,33 @@ export function getKeyedLinksForMatches(
   return dedupeLinkDescriptors(descriptors, preloads);
 }
 
-function getRouteCssDescriptors(route: EntryRoute): HtmlLinkDescriptor[] {
+function getRouteCssDescriptors(
+  route: EntryRoute,
+  crossOrigin?: "anonymous" | "use-credentials",
+): HtmlLinkDescriptor[] {
   if (!route.css) return [];
-  return route.css.map((href) => ({ rel: "stylesheet", href }));
+  return route.css.map((href) => ({ rel: "stylesheet", href, crossOrigin }));
 }
 
-export async function prefetchRouteCss(route: EntryRoute): Promise<void> {
+export async function prefetchRouteCss(
+  route: EntryRoute,
+  crossOrigin?: "anonymous" | "use-credentials",
+): Promise<void> {
   if (!route.css) return;
-  let descriptors = getRouteCssDescriptors(route);
+  let descriptors = getRouteCssDescriptors(route, crossOrigin);
   await Promise.all(descriptors.map(prefetchStyleLink));
 }
 
 export async function prefetchStyleLinks(
   route: EntryRoute,
   routeModule: RouteModule,
+  crossOrigin?: "anonymous" | "use-credentials",
 ): Promise<void> {
   if ((!route.css && !routeModule.links) || !isPreloadSupported()) return;
 
   let descriptors: LinkDescriptor[] = [];
   if (route.css) {
-    descriptors.push(...getRouteCssDescriptors(route));
+    descriptors.push(...getRouteCssDescriptors(route, crossOrigin));
   }
   if (routeModule.links) {
     descriptors.push(...routeModule.links());
@@ -70,6 +77,10 @@ export async function prefetchStyleLinks(
         ...descriptor,
         rel: "preload",
         as: "style",
+        // The preload must use the same CORS mode as the stylesheet `<Links>`
+        // will render, otherwise the browser discards the preload and fetches
+        // the stylesheet again
+        crossOrigin: descriptor.crossOrigin ?? crossOrigin,
       } as HtmlLinkDescriptor);
     }
   }

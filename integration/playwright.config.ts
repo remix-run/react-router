@@ -9,8 +9,9 @@ process.env.NODE_OPTIONS =
   (process.env.NODE_OPTIONS ?? "") + ` --no-warnings=ExperimentalWarning`;
 
 const isWindows = process.platform === "win32";
-let workers = Math.floor(os.cpus().length / 2);
-if (workers < 2) workers = 2;
+let workers = process.env.CI
+  ? os.cpus().length
+  : Math.max(2, Math.floor(os.cpus().length / 2));
 
 const config: PlaywrightTestConfig = {
   testDir: ".",
@@ -22,7 +23,7 @@ const config: PlaywrightTestConfig = {
   },
   /* Maximum time one test can run for. */
   timeout: isWindows ? 60_000 : 30_000,
-  fullyParallel: true,
+  fullyParallel: false,
   workers,
   expect: {
     /* Maximum time expect() should wait for the condition to be met. */
@@ -30,7 +31,9 @@ const config: PlaywrightTestConfig = {
   },
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 3 : 0,
-  reporter: process.env.CI ? "dot" : [["html", { open: "never" }]],
+  reporter: process.env.CI
+    ? [["./reporters/progress.ts"]]
+    : [["html", { open: "never" }]],
   use: { actionTimeout: 0 },
 
   projects: [

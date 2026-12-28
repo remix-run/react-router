@@ -175,6 +175,13 @@ describe("unstable route-pattern matching", () => {
     expect(router.state.matches[0].route.path).toBe("/archive/:year?/:month?");
   });
 
+  it("throws when a route path has more than 12 optional segments", () => {
+    let path = "/" + Array.from({ length: 13 }, (_, i) => `:p${i}?`).join("/");
+    expect(() =>
+      createStaticHandler([{ path }], { future: routePatternFuture }),
+    ).toThrow("exceeds the limit of 12 optional segments");
+  });
+
   it("matches multiple optional segments", () => {
     let router = createMemoryRouter(
       [
@@ -207,6 +214,31 @@ describe("unstable route-pattern matching", () => {
     expect(matches?.map((m) => m.route.id)).toEqual(["root", "archive"]);
     expect(matches?.[1].params).toEqual({ year: "2025" });
     expect(matches?.[1].route.path).toBe("archive/:year?/:month?");
+  });
+
+  it("matches leading optional segments", () => {
+    let router = createMemoryRouter(
+      [
+        { path: ":lang?", id: "home" },
+        { path: ":lang?/categories", id: "categories" },
+        { path: "*", id: "splat" },
+      ],
+      {
+        future: routePatternFuture,
+        initialEntries: ["/categories"],
+      },
+    );
+
+    expect(router.state.matches.map((m) => m.route.id)).toEqual(["categories"]);
+    expect(router.state.matches[0].params).toEqual({});
+
+    let matches = router.match("/en/categories");
+    expect(matches?.map((m) => m.route.id)).toEqual(["categories"]);
+    expect(matches?.[0].params).toEqual({ lang: "en" });
+
+    matches = router.match("/en");
+    expect(matches?.map((m) => m.route.id)).toEqual(["home"]);
+    expect(matches?.[0].params).toEqual({ lang: "en" });
   });
 
   it("matches splat routes", () => {

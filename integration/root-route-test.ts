@@ -412,3 +412,179 @@ test.describe("root route", () => {
     console.error = oldConsoleError;
   });
 });
+
+test.describe("root route Layout error boundary stability", () => {
+  for (const templateName of [
+    "vite-7-template",
+    "rsc-vite-framework",
+  ] as const) {
+    test(`keeps root Layout mounted across data errors and recovery (${templateName})`, async ({
+      page,
+    }) => {
+      let localFixture = await createFixture({
+        templateName,
+        files: {
+          "app/root.tsx": js`
+            import * as React from "react";
+            import { Link, Links, Meta, Outlet, ${templateName === "rsc-vite-framework" ? "" : "Scripts,"} useRouteError } from "react-router";
+
+            export function Layout({ children }) {
+              let [count, setCount] = React.useState(0);
+              React.useEffect(() => {
+                window.__layoutMounts = (window.__layoutMounts || 0) + 1;
+              }, []);
+
+              return (
+                <html>
+                  <head>
+                    <Meta />
+                    <Links />
+                  </head>
+                  <body>
+                    <nav>
+                      <Link to="/">Home</Link>
+                      <Link to="/bad">Bad</Link>
+                      <Link to="/unknown">Unknown</Link>
+                    </nav>
+                    <button id="inc" onClick={() => setCount((c) => c + 1)}>
+                      Count: {count}
+                    </button>
+                    {children}
+                    ${templateName === "rsc-vite-framework" ? "" : "<Scripts />"}
+                  </body>
+                </html>
+              );
+            }
+
+            export default function App() {
+              return <Outlet />;
+            }
+
+            export function ErrorBoundary() {
+              let error = useRouteError();
+              return (
+                <div id="error-boundary">
+                  Boundary: {error?.status || error?.message || String(error)}
+                </div>
+              );
+            }
+          `,
+          "app/routes/_index.tsx": js`
+            export default function Home() {
+              return <h1 id="page">Home Page</h1>;
+            }
+          `,
+          "app/routes/bad.tsx": js`
+            export function loader() {
+              throw new Error("Loader exploded");
+            }
+            export default function Bad() {
+              return <h1 id="page">Bad Page</h1>;
+            }
+          `,
+        },
+      });
+      let localAppFixture = await createAppFixture(localFixture);
+      try {
+        let app = new PlaywrightFixture(localAppFixture, page);
+        await app.goto("/", true);
+        await page.waitForSelector("#page");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+
+        await page.click("#inc");
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+
+        await app.clickLink("/bad");
+        await page.waitForSelector("#error-boundary");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+
+        await app.clickLink("/unknown");
+        await expect(page.locator("#error-boundary")).toContainText("404");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+
+        await app.clickLink("/");
+        await page.waitForSelector("#page");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+
+        // Direct SSR load of an errored document, hydrate, then recover
+        await app.goto("/bad", true);
+        await page.waitForSelector("#error-boundary");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+        await page.click("#inc");
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+
+        await app.clickLink("/");
+        await page.waitForSelector("#page");
+        expect(await page.evaluate(() => (window as any).__layoutMounts)).toBe(
+          1,
+        );
+        await expect(page.locator("#inc")).toHaveText("Count: 1");
+      } finally {
+        localAppFixture.close();
+      }
+    });
+  }
+
+  test("bubbles to root ErrorBoundary during SSR when a child ErrorBoundary throws while rendering a data error", async () => {
+    let localFixture = await createFixture({
+      files: {
+        "app/root.tsx": js`
+          import { Links, Meta, Outlet, Scripts, useRouteError } from "react-router";
+
+          export function Layout({ children }) {
+            return (
+              <html>
+                <head>
+                  <Meta />
+                  <Links />
+                </head>
+                <body>
+                  {children}
+                  <Scripts />
+                </body>
+              </html>
+            );
+          }
+
+          export default function App() {
+            return <Outlet />;
+          }
+
+          export function ErrorBoundary() {
+            let error = useRouteError();
+            return <div id="root-boundary">Root caught: {error?.message}</div>;
+          }
+        `,
+        "app/routes/child.tsx": js`
+          export function loader() {
+            throw new Error("Child loader boom");
+          }
+          export default function Child() {
+            return <div>Child</div>;
+          }
+          export function ErrorBoundary() {
+            throw new Error("Child boundary boom");
+          }
+        `,
+      },
+    });
+    let res = await localFixture.requestDocument("/child");
+    expect(res.status).toBe(500);
+    let html = await res.text();
+    expect(html).toContain('id="root-boundary"');
+    expect(html).toContain("Root caught:");
+  });
+});

@@ -16,6 +16,8 @@ import {
 } from "./helpers/vite.js";
 import { js } from "./helpers/create-fixture.js";
 
+test.describe.configure({ mode: "parallel" });
+
 const templateNames = [
   "vite-7-template",
   "rsc-vite-framework",

@@ -14,6 +14,8 @@ import {
 
 const js = String.raw;
 
+test.describe.configure({ mode: "parallel" });
+
 test.describe("route config", () => {
   viteMajorTemplates.forEach(({ templateName, templateDisplayName }) => {
     test.describe(templateDisplayName, () => {

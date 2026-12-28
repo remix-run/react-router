@@ -1,4 +1,5 @@
 import type { Navigator } from "../context";
+import { ABSOLUTE_URL_REGEX } from "./url";
 
 const DEFAULT_NAVIGATION_URL = new URL("http://localhost");
 
@@ -23,9 +24,19 @@ function isSameOrigin(a: URL, b: URL): boolean {
   );
 }
 
+// Exactly two slashes followed by a host. Three or more slashes, or a backslash
+// after the first two, are read as external by browsers but are never written
+// on purpose as an external URL.
+const EXPLICIT_SLASHES_REGEX = /^\/\/[^\\/]/;
+
+// The URL parser drops tabs and newlines before it reads the slashes.
+function hasExplicitSlashes(value: string): boolean {
+  return EXPLICIT_SLASHES_REGEX.test(value.replace(/[\t\n\r]/g, ""));
+}
+
 function isExplicitUrl(destination: string, target: URL): boolean {
   if (destination.startsWith("//")) {
-    return true;
+    return hasExplicitSlashes(destination);
   }
 
   let protocol = target.protocol.toLowerCase();
@@ -33,9 +44,35 @@ function isExplicitUrl(destination: string, target: URL): boolean {
     return false;
   }
 
+  let rest = destination.slice(protocol.length);
   return (
-    target.host === "" || destination.slice(protocol.length).startsWith("//")
+    target.host === "" || (rest.startsWith("//") && hasExplicitSlashes(rest))
   );
+}
+
+// Native links, forms, and Location headers are parsed directly by the browser.
+// Classify them after the URL parser's control-character normalization, but
+// require the original value to explicitly opt in to an external URL.
+// @react-router/dev keeps a copy in vite/prerender-redirect.ts.
+export function validateDocumentNavigationTarget(destination: string): void {
+  let normalized = destination.replace(/[\t\n\r]/g, "");
+  let start = 0;
+  while (normalized.charCodeAt(start) <= 32) start++;
+  normalized = normalized.slice(start);
+
+  if (!ABSOLUTE_URL_REGEX.test(normalized)) return;
+
+  let target: URL;
+  try {
+    target = new URL(destination, DEFAULT_NAVIGATION_URL);
+  } catch {
+    // Invalid URLs cannot cause an external navigation. Preserve the existing
+    // warning behavior for malformed Link destinations.
+    return;
+  }
+  if (!isExplicitUrl(destination, target)) {
+    throw new Error("External navigation is not allowed");
+  }
 }
 
 export function validateNavigationTarget(

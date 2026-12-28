@@ -22,7 +22,10 @@ https://github.com/remix-run/react-router/blob/main/packages/react-router/lib/do
 
 [Reference Documentation ↗](https://api.reactrouter.com/v8/functions/react-router.ScrollRestoration.html)
 
-Emulates the browser's scroll restoration on location changes. Apps should only render one of these, right before the [`Scripts`](../components/Scripts) component.
+Emulates the browser's scroll restoration on location changes. Scroll position
+is restored as soon as a navigation completes, so it applies to the initial render
+page height.  Apps should only render one of these, right before the [`Scripts`](../components/Scripts)
+component.
 
 ```tsx
 import { ScrollRestoration } from "react-router";

@@ -26,11 +26,28 @@ function summarizeMatches(
 }
 
 describe("V6 regex and route-pattern matcher comparison", () => {
+  it("refreshes the regex match cost when replacing routes", () => {
+    let matcher = new V6RegExMatcher("/");
+    matcher.update([
+      {
+        id: "root",
+        path: "/",
+        children: [{ id: "layout", children: [{ id: "leaf", path: "leaf" }] }],
+      },
+    ]);
+    expect(matcher.matchCost).toBe(4);
+
+    matcher.update([{ id: "replacement", path: "/" }]);
+    expect(matcher.matchCost).toBe(1);
+    expect(matcher.match("/leaf")).toBeNull();
+  });
+
   describe("shared behavior", () => {
     function assertSameBehavior(
       routes: DataRouteObject[],
       pathname: string,
       expected: MatchSummary | null,
+      allowPartial = false,
     ) {
       let v6Regex = new V6RegExMatcher("/");
       let routePattern = new RoutePatternDataRouteMatcher("/");
@@ -38,8 +55,12 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       v6Regex.update(routes);
       routePattern.update(routes);
 
-      expect(summarizeMatches(v6Regex.match(pathname))).toEqual(expected);
-      expect(summarizeMatches(routePattern.match(pathname))).toEqual(expected);
+      expect(summarizeMatches(v6Regex.match(pathname, allowPartial))).toEqual(
+        expected,
+      );
+      expect(
+        summarizeMatches(routePattern.match(pathname, allowPartial)),
+      ).toEqual(expected);
     }
 
     it("static segments rank above dynamic segments", () => {
@@ -101,6 +122,90 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       assertSameBehavior(routes, "/archive/2024", {
         routeIds: ["archive"],
         params: { year: "2024" },
+      });
+    });
+
+    it("matches leading optional segments", () => {
+      let routes: DataRouteObject[] = [
+        { path: "/:lang?", id: "home" },
+        { path: "/:lang?/about", id: "about" },
+      ];
+
+      assertSameBehavior(routes, "/", { routeIds: ["home"], params: {} });
+      assertSameBehavior(routes, "/en", {
+        routeIds: ["home"],
+        params: { lang: "en" },
+      });
+      assertSameBehavior(routes, "/about", {
+        routeIds: ["about"],
+        params: {},
+      });
+      assertSameBehavior(routes, "/en/about", {
+        routeIds: ["about"],
+        params: { lang: "en" },
+      });
+    });
+
+    it("matches leading optional static segments", () => {
+      let routes: DataRouteObject[] = [{ path: "/foo?/bar", id: "bar" }];
+
+      assertSameBehavior(routes, "/bar", { routeIds: ["bar"], params: {} });
+      assertSameBehavior(routes, "/foo/bar", { routeIds: ["bar"], params: {} });
+    });
+
+    it("matches multiple leading optional segments", () => {
+      let routes: DataRouteObject[] = [{ path: "/:a?/:b?/c", id: "c" }];
+
+      assertSameBehavior(routes, "/c", { routeIds: ["c"], params: {} });
+      assertSameBehavior(routes, "/x/c", {
+        routeIds: ["c"],
+        params: { a: "x" },
+      });
+      assertSameBehavior(routes, "/x/y/c", {
+        routeIds: ["c"],
+        params: { a: "x", b: "y" },
+      });
+    });
+
+    it("matches a leading optional segment before a splat", () => {
+      let routes: DataRouteObject[] = [{ path: "/:lang?/*", id: "splat" }];
+
+      assertSameBehavior(routes, "/", {
+        routeIds: ["splat"],
+        params: { "*": "" },
+      });
+      assertSameBehavior(routes, "/en/x", {
+        routeIds: ["splat"],
+        params: { lang: "en", "*": "x" },
+      });
+    });
+
+    it("partially matches a leading optional segment with a trailing slash", () => {
+      let routes: DataRouteObject[] = [{ path: "/:lang?/", id: "home" }];
+
+      assertSameBehavior(
+        routes,
+        "/en/about",
+        { routeIds: ["home"], params: { lang: "en" } },
+        true,
+      );
+    });
+
+    it("fills an optional parent through an index route before a dynamic child", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [
+            { index: true, id: "home" },
+            { path: ":slug", id: "page" },
+          ],
+        },
+      ];
+
+      assertSameBehavior(routes, "/about", {
+        routeIds: ["language", "home"],
+        params: { lang: "about" },
       });
     });
 
@@ -216,6 +321,31 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       ).toEqual({
         routeIds: ["static-prefix"],
         params: { "*": "one/two/three" },
+      });
+    });
+
+    it("prefers a dynamic child over filling an optional parent", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [{ path: ":slug", id: "page" }],
+        },
+      ];
+
+      let v6Regex = new V6RegExMatcher("/");
+      let routePattern = new RoutePatternDataRouteMatcher("/");
+
+      v6Regex.update(routes);
+      routePattern.update(routes);
+
+      expect(summarizeMatches(v6Regex.match("/about"))).toEqual({
+        routeIds: ["language"],
+        params: { lang: "about" },
+      });
+      expect(summarizeMatches(routePattern.match("/about"))).toEqual({
+        routeIds: ["language", "page"],
+        params: { slug: "about" },
       });
     });
   });

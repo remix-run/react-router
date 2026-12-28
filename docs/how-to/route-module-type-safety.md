@@ -6,9 +6,6 @@ title: Route Module Type Safety
 
 [MODES: framework]
 
-<br/>
-<br/>
-
 React Router generates route-specific types to power type inference for URL params, loader data, and more.
 This guide will help you set it up if you didn't start with a template.
 
@@ -76,6 +73,30 @@ import type { Route } from "./+types/my-route";
 ```
 
 This helps tools like bundlers to detect type-only module that can be safely excluded from the bundle.
+
+## 5. Markdown and MDX route modules (optional)
+
+The generated types import each route module, so if any of your routes are `.md` or `.mdx` files, TypeScript needs type declarations for those extensions. Without them, type checking fails:
+
+```txt
+error TS2307: Cannot find module '../post.mdx' or its corresponding type declarations.
+```
+
+Install [`@types/mdx`](https://www.npmjs.com/package/@types/mdx), which declares both `.mdx` and `.md` modules:
+
+```sh
+npm install -D @types/mdx
+```
+
+If your tsconfig sets `compilerOptions.types` (the React Router templates do), add `mdx` to it:
+
+```json filename=tsconfig.json
+{
+  "compilerOptions": {
+    "types": ["node", "vite/client", "mdx"]
+  }
+}
+```
 
 ## Conclusion
 

@@ -93,7 +93,8 @@ according to the router's standard revalidation behavior.
 
 ### options.mask
 
-Masked location to display in the browser instead of the router location. Defaults to `undefined`.
+Masked location to display in the browser instead of the router location. An absolute URL is trimmed to its path and must be
+same-origin. Defaults to `undefined`.
 
 ### options.useTransitions
 

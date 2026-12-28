@@ -28,7 +28,8 @@ and the [`Location`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/L
 header. Defaults to [`302 Found`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302).
 
 This utility accepts absolute URLs and can navigate to external domains, so
-the application should validate any user-supplied inputs to redirects.
+the application should validate any user-supplied inputs rather than relying
+on React Router's internal navigation checks.
 
 ```tsx filename=routes/logout.tsx
 import { redirectDocument } from "react-router";

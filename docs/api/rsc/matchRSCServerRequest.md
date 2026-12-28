@@ -19,9 +19,6 @@ https://github.com/remix-run/react-router/blob/main/packages/react-router/lib/rs
 
 [MODES: data]
 
-<br />
-<br />
-
 <docs-warning>This API is experimental and subject to breaking changes in 
 minor/patch releases. Please use with caution and pay **very** close attention 
 to release notes for relevant changes.</docs-warning>
@@ -61,9 +58,9 @@ matchRSCServerRequest({
   loadServerAction,
   request,
   routes: routes(),
-  generateResponse(match) {
+  generateResponse(match, options) {
     return new Response(
-      renderToReadableStream(match.payload),
+      renderToReadableStream(match.payload, options),
       {
         status: match.statusCode,
         headers: match.headers,
@@ -90,7 +87,8 @@ async function matchRSCServerRequest({
   onError,
   request,
   routes,
-  generateResponse,
+  streamTimeout = DEFAULT_STREAM_TIMEOUT,
+  generateResponse: encodeResponse,
 }: {
   allowedActionOrigins?: string[];
   createTemporaryReferenceSet: () => unknown;
@@ -105,13 +103,16 @@ async function matchRSCServerRequest({
   request: Request;
   routes: RSCRouteConfigEntry[];
   routeDiscovery?: RouteDiscovery;
+  streamTimeout?: number;
   generateResponse: (
     match: RSCMatch,
     {
       onError,
+      signal,
       temporaryReferences,
     }: {
       onError(error: unknown): string | undefined;
+      signal: AbortSignal;
       temporaryReferences: unknown;
     },
   ) => Response;
@@ -150,7 +151,9 @@ implementation for invocation by the router.
 ### opts.generateResponse
 
 A function responsible for using your `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
-encoding the [`unstable_RSCPayload`](https://api.reactrouter.com/v8/types/react-router.unstable_RSCPayload.html).
+encoding the [`unstable_RSCPayload`](https://api.reactrouter.com/v8/types/react-router.unstable_RSCPayload.html). Pass its `options` (`onError`,
+`signal`, and `temporaryReferences`) through to `renderToReadableStream` so
+`streamTimeout` and request aborts take effect.
 
 ### opts.loadServerAction
 
@@ -162,7 +165,8 @@ A version derived from the client build output used to detect stale clients duri
 
 ### opts.onError
 
-An optional error handler that will be called with any errors that occur during the request processing.
+An optional error handler that will be called with any errors that occur during the request processing. Defaults to logging errors
+with `console.error` unless the request was aborted.
 
 ### opts.request
 
@@ -175,11 +179,27 @@ An instance of [`RouterContextProvider`](../utils/RouterContextProvider) that sh
 
 ### opts.routeDiscovery
 
-The route discovery configuration, used to determine how the router should discover new routes during navigations.
+The route discovery configuration, used to determine how the router should discover new routes during navigations. Defaults to
+`{ mode: "lazy" }`, which requests route manifests from URLs ending in
+`.manifest`. Set `manifestPath` to a root-relative pathname (i.e.,
+`"/__manifest"`) to request them from that path, prefixed with the `basename`,
+instead. URLs ending in `.manifest` then match your routes like any other URL.
 
 ### opts.routes
 
 Your [route definitions](https://api.reactrouter.com/v8/types/react-router.unstable_RSCRouteConfigEntry.html).
+
+### opts.streamTimeout
+
+The number of milliseconds to wait for the [RSC](https://react.dev/reference/rsc/server-components) stream to finish
+once `generateResponse` is called. This covers the entire RSC render —
+including async Server Components and any other pending promises in the
+render, not only promises returned from a `loader` or `action`. When it
+elapses, the `signal` passed to `generateResponse` aborts and pending work
+rejects with a `"Server Timeout"` error. An `<Await>` in a Client Component
+renders its `errorElement`, while a pending Server Component, including an
+`<Await>` rendered in one, throws to the nearest error boundary. The timeout
+is not reported to `onError`. Defaults to `5000`.
 
 ## Returns
 

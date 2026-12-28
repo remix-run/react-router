@@ -6,9 +6,6 @@ title: File Route Conventions
 
 [MODES: framework]
 
-<br/>
-<br/>
-
 The `@react-router/fs-routes` package enables file-convention based route config.
 
 ## Setting up
@@ -29,18 +26,20 @@ export default flatRoutes() satisfies RouteConfig;
 ```
 
 Any modules in the `app/routes` directory will become routes in your application by default.
-The `ignoredRouteFiles` option allows you to specify files that should not be included as routes:
+Use `ignoredRouteFiles` to exclude routes with [minimatch](https://www.npmjs.com/package/minimatch) globs. Paths are relative to the app directory. The following example ignores `app/routes/home.tsx` and the folder route at `app/routes/staff/route.tsx`.
 
 ```tsx filename=app/routes.ts
 import { type RouteConfig } from "@react-router/dev/routes";
 import { flatRoutes } from "@react-router/fs-routes";
 
 export default flatRoutes({
-  ignoredRouteFiles: ["home.tsx"],
+  ignoredRouteFiles: ["routes/home.tsx", "routes/staff"],
 }) satisfies RouteConfig;
 ```
 
-This will look for routes in the `app/routes` directory by default, but this can be configured via the `rootDirectory` option which is relative to your app directory:
+For a folder route, the glob matches the folder path itself. On Windows, escape the backslashes in folder paths, as in `` String.raw`routes\\staff` ``.
+
+Set `rootDirectory` to look for routes in another directory. Globs are still relative to the app directory, so the following example looks for routes in `app/file-routes` and ignores `app/file-routes/home.tsx`.
 
 ```tsx filename=app/routes.ts
 import { type RouteConfig } from "@react-router/dev/routes";
@@ -48,6 +47,7 @@ import { flatRoutes } from "@react-router/fs-routes";
 
 export default flatRoutes({
   rootDirectory: "file-routes",
+  ignoredRouteFiles: ["file-routes/home.tsx"],
 }) satisfies RouteConfig;
 ```
 

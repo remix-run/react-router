@@ -531,6 +531,46 @@ describe("ssr", () => {
       }
     });
 
+    it("does not return a redirect that leaves the origin for concatenated paths", async () => {
+      for (let next of ["//example.com/path", "/\\example.com/path"]) {
+        let { query } = createStaticHandler([
+          {
+            path: "/",
+            loader: () => redirect("/" + next),
+          },
+        ]);
+        let request = createRequest("/");
+        let response = await query(request);
+        let location =
+          response instanceof Response
+            ? response.headers.get("Location")
+            : null;
+        let origin = new URL(request.url).origin;
+        expect(
+          location == null ? origin : new URL(location, request.url).origin,
+        ).toBe(origin);
+      }
+    });
+
+    it.each(["///example.com/path", "//\\example.com/path"])(
+      "rejects a manually returned redirect Location that leaves the origin: %j",
+      async (location) => {
+        let { query } = createStaticHandler([
+          {
+            path: "/",
+            loader: () =>
+              new Response(null, {
+                status: 302,
+                headers: { Location: location },
+              }),
+          },
+        ]);
+        await expect(query(createRequest("/"))).rejects.toThrow(
+          "External navigation is not allowed",
+        );
+      },
+    );
+
     it("should handle 404 navigations", async () => {
       let { query } = createStaticHandler(SSR_ROUTES);
       let context = await query(createRequest("/not/found"));

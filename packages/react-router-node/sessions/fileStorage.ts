@@ -5,7 +5,7 @@ import type {
   SessionIdStorageStrategy,
   SessionData,
 } from "react-router";
-import { createSessionStorage } from "react-router";
+import { createSession, createSessionStorage } from "react-router";
 
 interface FileSessionStorageOptions {
   /**
@@ -32,7 +32,7 @@ export function createFileSessionStorage<Data = SessionData, FlashData = Data>({
   cookie,
   dir,
 }: FileSessionStorageOptions): SessionStorage<Data, FlashData> {
-  return createSessionStorage({
+  let storage = createSessionStorage<Data, FlashData>({
     cookie,
     async createData(data, expires) {
       let content = JSON.stringify({ data, expires });
@@ -91,7 +91,29 @@ export function createFileSessionStorage<Data = SessionData, FlashData = Data>({
         return;
       }
       await fsp.mkdir(path.dirname(file), { recursive: true });
-      await fsp.writeFile(file, content, "utf-8");
+      let mode: number | undefined;
+      try {
+        mode = (await fsp.stat(file)).mode & 0o777;
+      } catch (error: any) {
+        if (error.code !== "ENOENT") throw error;
+      }
+
+      // Write to a temporary file and rename it into place so a concurrent
+      // commit or read of the same session never sees a partially written file.
+      // The temporary directory sits next to the session file because rename()
+      // fails with EXDEV across filesystems (e.g. a tmpfs os.tmpdir()).
+      let tmpDir = await fsp.mkdtemp(path.join(path.dirname(file), ".tmp-"));
+      try {
+        let tmpFile = path.join(tmpDir, "session");
+        await fsp.writeFile(tmpFile, content, "utf-8");
+        if (mode !== undefined) {
+          // Preserve existing permissions independently of the current umask.
+          await fsp.chmod(tmpFile, mode);
+        }
+        await fsp.rename(tmpFile, file);
+      } finally {
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+      }
     },
     async deleteData(id) {
       // Return early if the id is empty, otherwise we'll end up trying to
@@ -110,10 +132,27 @@ export function createFileSessionStorage<Data = SessionData, FlashData = Data>({
       }
     },
   });
+
+  return {
+    ...storage,
+    async getSession(cookieHeader, options) {
+      let session = await storage.getSession(cookieHeader, options);
+      return isValidSessionId(session.id)
+        ? session
+        : createSession<Data, FlashData>();
+    },
+    async commitSession(session, options) {
+      // A rejected id must create a new file instead of persisting in the cookie.
+      return storage.commitSession(
+        isValidSessionId(session.id) ? session : { ...session, id: "" },
+        options,
+      );
+    },
+  };
 }
 
 export function getFile(dir: string, id: string): string | null {
-  if (!/^[0-9a-f]{16}$/i.test(id)) {
+  if (!isValidSessionId(id)) {
     return null;
   }
 
@@ -122,4 +161,10 @@ export function getFile(dir: string, id: string): string | null {
   // which should speed up file access. This is a maximum of 2^16 directories,
   // each with 2^48 files.
   return path.join(dir, id.slice(0, 4), id.slice(4));
+}
+
+function isValidSessionId(id: unknown): id is string {
+  return (
+    typeof id === "string" && id.length === 16 && /^[0-9a-f]{16}$/i.test(id)
+  );
 }
