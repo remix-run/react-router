@@ -265,11 +265,23 @@ async function run() {
     ? app.listen(port, process.env.HOST, onListen)
     : app.listen(port, onListen);
 
-  ["SIGTERM", "SIGINT"].forEach((signal) => {
-    process.once(signal, () =>
-      server?.close((error) => {
+  (["SIGTERM", "SIGINT"] as const).forEach((signal) => {
+    // Run before the app's own listeners, so they can still be counted
+    process.prependOnceListener(signal, () => {
+      // An app that handles the signal decides when the process exits
+      let shouldExit = process.listenerCount(signal) === 0;
+
+      // `server.close()` waits for keep-alive connections that are in use, so
+      // ask clients to stop reusing them
+      server.prependListener("request", (_, res) => {
+        res.setHeader("Connection", "close");
+      });
+
+      server.close((error) => {
         if (error) console.error(error);
-      }),
-    );
+        // Open handles, such as a database pool, would keep the process alive
+        if (shouldExit) process.exit();
+      });
+    });
   });
 }
