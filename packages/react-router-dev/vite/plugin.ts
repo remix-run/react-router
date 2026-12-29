@@ -2622,13 +2622,32 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
           }
         }
 
-        server.hot.send({
-          type: "custom",
-          event: "react-router:hmr",
-          data: hmrEventData,
+        let clientGraph = server.environments.client.moduleGraph;
+        let ssrGraph = server.environments.ssr?.moduleGraph;
+        let activeModules = modules.filter((mod) => {
+          let clientMod = mod.id
+            ? clientGraph.getModuleById(mod.id)
+            : undefined;
+          if (clientMod && !isActiveClientModule(ctx, clientMod)) {
+            clientGraph.invalidateModule(clientMod);
+            let ssrMod = mod.id ? ssrGraph?.getModuleById(mod.id) : undefined;
+            if (ssrMod) {
+              ssrGraph!.invalidateModule(ssrMod);
+            }
+            return false;
+          }
+          return true;
         });
 
-        return modules;
+        if (activeModules.length > 0 || route) {
+          server.hot.send({
+            type: "custom",
+            event: "react-router:hmr",
+            data: hmrEventData,
+          });
+        }
+
+        return activeModules;
       },
     },
     {
@@ -2640,12 +2659,16 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
       // each other, so we need to manually trigger client HMR updates if server
       // code has changed.
       hotUpdate(this, { server, modules }) {
-        if (this.environment.name !== "ssr" && modules.length <= 0) {
+        if (this.environment.name !== "ssr" || modules.length <= 0) {
           return;
         }
 
         let clientModules = modules.flatMap((mod) =>
-          getParentClientNodes(server.environments.client.moduleGraph, mod),
+          getParentClientNodes(
+            ctx,
+            server.environments.client.moduleGraph,
+            mod,
+          ),
         );
 
         for (let clientModule of clientModules) {
@@ -2960,7 +2983,42 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
   ];
 };
 
+function isActiveClientModule(
+  ctx: ReactRouterPluginContext,
+  module: Vite.EnvironmentModuleNode,
+  seenNodes: Set<string> = new Set(),
+): boolean {
+  if (!module.id || seenNodes.has(module.url)) {
+    return false;
+  }
+  seenNodes.add(module.url);
+
+  let vite = getVite();
+  let [filepath] = module.id.split("?");
+  let entryClientPath = vite.normalizePath(
+    path.resolve(ctx.rootDirectory, ctx.entryClientFilePath),
+  );
+  if (
+    module.id.startsWith("\0") ||
+    module.url.startsWith("/@") ||
+    getRoute(ctx.reactRouterConfig, filepath) ||
+    vite.normalizePath(path.resolve(ctx.rootDirectory, filepath)) ===
+      entryClientPath
+  ) {
+    return true;
+  }
+
+  for (let importer of module.importers) {
+    if (isActiveClientModule(ctx, importer, seenNodes)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function getParentClientNodes(
+  ctx: ReactRouterPluginContext,
   clientModuleGraph: Vite.EnvironmentModuleGraph,
   module: Vite.EnvironmentModuleNode,
   seenNodes: Set<string> = new Set(),
@@ -2975,11 +3033,11 @@ function getParentClientNodes(
 
   let clientModule = clientModuleGraph.getModuleById(module.id);
   if (clientModule) {
-    return [clientModule];
+    return isActiveClientModule(ctx, clientModule) ? [clientModule] : [];
   }
 
   return [...module.importers].flatMap((importer) =>
-    getParentClientNodes(clientModuleGraph, importer, seenNodes),
+    getParentClientNodes(ctx, clientModuleGraph, importer, seenNodes),
   );
 }
 
