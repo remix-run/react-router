@@ -5602,7 +5602,16 @@ function normalizeNavigateOptions(
   let formMethod = rawFormMethod.toUpperCase() as FormMethod;
   let formAction = stripHashFromPath(path);
 
-  if (opts.body !== undefined) {
+  // Forms and submitters provide `formData` instead of a `body`, so read their
+  // entries when `submit(form, { encType: "text/plain" })` asks for text
+  let body =
+    opts.body === undefined &&
+    opts.formEncType === "text/plain" &&
+    isMutationMethod(formMethod)
+      ? opts.formData
+      : opts.body;
+
+  if (body !== undefined) {
     if (opts.formEncType === "text/plain") {
       // text only support POST/PUT/PATCH/DELETE submissions
       if (!isMutationMethod(formMethod)) {
@@ -5610,16 +5619,15 @@ function normalizeNavigateOptions(
       }
 
       let text =
-        typeof opts.body === "string"
-          ? opts.body
-          : opts.body instanceof FormData ||
-              opts.body instanceof URLSearchParams
+        typeof body === "string"
+          ? body
+          : body instanceof FormData || body instanceof URLSearchParams
             ? // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plain-text-form-data
-              Array.from(opts.body.entries()).reduce((acc, [name, value]) => {
+              Array.from(body.entries()).reduce((acc, [name, value]) => {
                 let fieldValue = typeof value === "string" ? value : value.name;
                 return `${acc}${name}=${fieldValue}\n`;
               }, "")
-            : String(opts.body);
+            : String(body);
 
       return {
         path,
@@ -5639,8 +5647,7 @@ function normalizeNavigateOptions(
       }
 
       try {
-        let json =
-          typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body;
+        let json = typeof body === "string" ? JSON.parse(body) : body;
 
         return {
           path,
