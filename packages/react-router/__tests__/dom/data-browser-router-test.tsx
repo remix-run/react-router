@@ -5640,6 +5640,102 @@ function testDomRouter(
       });
 
       it.each([
+        ["useSubmit", "form", "a=1\n"],
+        ["useSubmit", "button", "a=1\nb=2\n"],
+        ["fetcher.submit", "form", "a=1\n"],
+        ["fetcher.submit", "button", "a=1\nb=2\n"],
+      ])(
+        "serializes into text on %s(%s)/encType:text/plain submissions",
+        async (api, target, expectedText) => {
+          let actionSpy = jest.fn();
+          let submission: Navigation | Fetcher | undefined;
+          let router = createTestRouter(
+            [{ path: "/", action: actionSpy, Component: FormPage }],
+            { window: getWindow("/") },
+          );
+          render(<RouterProvider router={router} />);
+
+          function FormPage() {
+            let submit = useSubmit();
+            let fetcher = useFetcher();
+            let navigation = useNavigation();
+            let state = api === "useSubmit" ? navigation : fetcher;
+            if (state.state === "submitting") {
+              submission = state as Navigation | Fetcher;
+            }
+            return (
+              <form method="post">
+                <input name="a" defaultValue="1" />
+                <button
+                  type="submit"
+                  name="b"
+                  value="2"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    let submitFn =
+                      api === "useSubmit" ? submit : fetcher.submit;
+                    submitFn(
+                      target === "form"
+                        ? e.currentTarget.form
+                        : e.currentTarget,
+                      { encType: "text/plain" },
+                    );
+                  }}
+                >
+                  Submit
+                </button>
+              </form>
+            );
+          }
+
+          fireEvent.click(screen.getByText("Submit"));
+          await waitFor(() => expect(actionSpy).toHaveBeenCalled());
+          expect(submission?.text).toBe(expectedText);
+          expect(submission?.formData).toBeUndefined();
+          let { request } = actionSpy.mock.calls[0][0];
+          expect(request.headers.get("Content-Type")).toBe(
+            "text/plain;charset=UTF-8",
+          );
+          expect(await request.text()).toBe(expectedText);
+        },
+      );
+
+      it("ignores encType:text/plain on submit(form) GET submissions", async () => {
+        let loaderSpy = jest.fn();
+        let router = createTestRouter(
+          [
+            { path: "/", Component: FormPage },
+            { path: "/search", loader: loaderSpy, element: <h1>Search</h1> },
+          ],
+          { window: getWindow("/") },
+        );
+        render(<RouterProvider router={router} />);
+
+        function FormPage() {
+          let submit = useSubmit();
+          return (
+            <form action="/search">
+              <input name="q" defaultValue="1" />
+              <button
+                type="button"
+                onClick={(e) =>
+                  submit(e.currentTarget.form, { encType: "text/plain" })
+                }
+              >
+                Submit
+              </button>
+            </form>
+          );
+        }
+
+        fireEvent.click(screen.getByText("Submit"));
+        await waitFor(() => screen.getByText("Search"));
+        expect(loaderSpy.mock.calls[0][0].request.url).toBe(
+          "http://localhost/search?q=1",
+        );
+      });
+
+      it.each([
         ["Multipart/Form-Data", "multipart/form-data", false],
         ["Text/Plain", "text/plain", false],
         [
