@@ -122,6 +122,9 @@ export async function run(
 
   let isBooleanFlag = (arg: string) => {
     let index = argv.indexOf(arg);
+    if (index === -1) {
+      return false;
+    }
     let nextArg = argv[index + 1];
     return !nextArg || nextArg.startsWith("-");
   };
@@ -140,7 +143,7 @@ export async function run(
       host: { type: isBooleanFlag("--host") ? "boolean" : "string" },
       json: { type: "boolean" },
       logLevel: { type: "string", short: "l" },
-      minify: { type: "string" },
+      minify: { type: isBooleanFlag("--minify") ? "boolean" : "string" },
       mode: { type: "string", short: "m" },
       "no-typescript": { type: "boolean" },
       open: { type: isBooleanFlag("--open") ? "boolean" : "string" },
@@ -173,7 +176,7 @@ export async function run(
     host: getBooleanStringArg(values.host),
     json: getBooleanArg(values.json),
     logLevel: getStringArg(values.logLevel),
-    minify: getStringArg(values.minify),
+    minify: getBooleanStringArg(values.minify),
     mode: getStringArg(values.mode),
     open: getBooleanStringArg(values.open),
     port: getNumberArg(values.port),
