@@ -3130,6 +3130,46 @@ function testDomRouter(
         expect(pathAction).not.toHaveBeenCalled();
       });
 
+
+      it("preserves query-only and relative form actions with a basename when submitted via submit()", async () => {
+        let seen: string[] = [];
+        let router = createTestRouter(
+          [
+            {
+              path: "/items",
+              Component() {
+                let submit = useSubmit();
+                return (
+                  <form
+                    method="post"
+                    action="?tab=2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submit(e.currentTarget);
+                    }}
+                  >
+                    <input name="a" defaultValue="1" />
+                    <button type="submit">Submit</button>
+                  </form>
+                );
+              },
+              action: async ({ request }) => {
+                let url = new URL(request.url);
+                seen.push(url.pathname + url.search);
+                return null;
+              },
+            },
+          ],
+          {
+            basename: "/app",
+            window: getWindow("/app/items"),
+          },
+        );
+        let { container } = render(<RouterProvider router={router} />);
+
+        fireEvent.click(screen.getByText("Submit"));
+        await waitFor(() => expect(seen).toEqual(["/app/items?tab=2"]));
+      });
       it('supports a basename on <Form action="/#details"> submitted without a button', async () => {
         let rootAction = jest.fn(() => "root action");
         let pathAction = jest.fn(() => "path action");
