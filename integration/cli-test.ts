@@ -515,4 +515,18 @@ test.describe("cli", () => {
 
     expect(buildResult.status).toBe(0);
   });
+
+  test("builds with the --minify flag", async () => {
+    const cwd = await createProject();
+
+    for (const args of [
+      ["build", "--minify"],
+      ["build", "--minify", "esbuild"],
+      ["build", "--minify=false"],
+      ["--minify=esbuild", "build"],
+    ]) {
+      const { status, stderr } = run(args, { cwd });
+      expect(status, stderr.toString()).toBe(0);
+    }
+  });
 });
