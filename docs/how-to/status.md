@@ -47,8 +47,8 @@ import type { Route } from "./+types/project";
 import { data } from "react-router";
 import { fakeDb } from "../db";
 
-export async function loader({ params }: Route.ActionArgs) {
-  let project = await fakeDb.getProject(params.id);
+export async function loader({ params }: Route.LoaderArgs) {
+  let project = await fakeDb.getProject(params.projectId);
   if (!project) {
     // throw to ErrorBoundary
     throw data("Not Found", { status: 404 });
