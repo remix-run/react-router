@@ -7,6 +7,7 @@ export type WindowReactRouterContext = ServerHandoff & {
   state: HydrationState; // Deserialized via the stream
   stream: ReadableStream<Uint8Array> | undefined;
   streamController: ReadableStreamDefaultController<Uint8Array>;
+  deferredScripts?: boolean;
 };
 
 export interface ViewTransition {

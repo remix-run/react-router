@@ -848,10 +848,12 @@ export function Scripts(scriptProps: ScriptsProps): React.JSX.Element | null {
     scriptProps = { ...scriptProps, nonce: contextNonce };
   }
 
-  // Let <ServerRouter> know that we hydrated and we should render the single
-  // fetch streaming scripts
+  // Normally ServerRouter starts the transfer after rendering the shell.
+  // If it already visited the transfer, pick it up here instead.
+  let pendingStream = renderMeta?.pendingStream;
   if (renderMeta) {
     renderMeta.didRenderScripts = true;
+    renderMeta.pendingStream = undefined;
   }
 
   let matches = getActiveMatches(routerMatches, null, isSpaMode);
@@ -872,6 +874,9 @@ export function Scripts(scriptProps: ScriptsProps): React.JSX.Element | null {
       "}" +
       "}).pipeThrough(new TextEncoderStream());";
 
+    if (pendingStream) {
+      streamScript += "window.__reactRouterContext.deferredScripts = true;";
+    }
     let contextScript = staticContext
       ? `window.__reactRouterContext = ${serverHandoffString};${streamScript}`
       : " ";
@@ -1052,6 +1057,20 @@ import(${JSON.stringify(manifest.entry.module)});`;
         />
       ))}
       {initialScripts}
+      {/* The stream writes server-only script tags. Keep their contents
+          outside the tree React reconciles during hydration. */}
+      {pendingStream ? (
+        <div hidden data-react-router-stream="">
+          {pendingStream}
+        </div>
+      ) : !isStatic && window.__reactRouterContext?.deferredScripts ? (
+        <div
+          hidden
+          data-react-router-stream=""
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: "" }}
+        />
+      ) : null}
     </>
   );
 }

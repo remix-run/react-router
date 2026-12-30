@@ -81,7 +81,11 @@ test.describe("streamed promise hydration", () => {
                       </Await>
                     </React.Suspense>
                   </RevisionContext.Provider>
-                  <Scripts />
+                  {mode === "deferred-scripts" ? (
+                    <React.Suspense fallback={null}>
+                      <Await resolve={fast}>{() => <Scripts />}</Await>
+                    </React.Suspense>
+                  ) : <Scripts />}
                 </body>
               </html>
             );
@@ -129,7 +133,35 @@ test.describe("streamed promise hydration", () => {
 
   test.afterAll(async () => appFixture.close());
 
+  test("hydrates a streamed Scripts boundary without duplicating content", async ({
+    page,
+  }) => {
+    let errors: Error[] = [];
+    page.on("pageerror", (error) => errors.push(error));
+    let origin = appFixture.serverUrl;
+    // Let the client bootstrap run as soon as its module loads, including
+    // while React is still revealing the streamed boundaries.
+    await page.goto(origin + "/?mode=deferred-scripts&key=immediate", {
+      waitUntil: "commit",
+    });
+    try {
+      await expect(page.locator("#fast")).toBeVisible();
+    } finally {
+      await page.request.post(origin + "/resolve?key=immediate");
+    }
+    await expect(page.locator("#fast")).toHaveAttribute(
+      "data-hydrated",
+      "true",
+    );
+    await expect(page.locator("#slow")).toHaveAttribute(
+      "data-hydrated",
+      "true",
+    );
+    expect(errors).toEqual([]);
+  });
+
   [
+    { mode: "deferred-scripts", status: "fulfilled" },
     { mode: "resolve", status: "fulfilled" },
     { mode: "resolve", status: "rejected" },
     { mode: "unstable_promise", status: "fulfilled" },

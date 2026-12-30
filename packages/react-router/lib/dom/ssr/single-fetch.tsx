@@ -79,16 +79,20 @@ export const NO_BODY_STATUS_CODES = new Set([100, 101, 204, 205]);
 
 // StreamTransfer recursively renders down chunks of the `serverHandoffStream`
 // into the client-side `streamController`
-export function StreamTransfer({
-  context,
-  identifier,
-  reader,
-  textDecoder,
-  nonce,
-}: StreamTransferProps) {
-  // If the user didn't render the <Scripts> component then we don't have to
-  // bother streaming anything in
-  if (!context.renderMeta || !context.renderMeta.didRenderScripts) {
+export function StreamTransfer(props: StreamTransferProps) {
+  let { context, identifier, reader, textDecoder, nonce } = props;
+  if (!context.renderMeta) {
+    return null;
+  }
+
+  // Scripts may still be waiting for an ancestor Suspense boundary. Let it
+  // start the transfer when it renders, after the stream controller exists.
+  if (!context.renderMeta.didRenderScripts) {
+    context.renderMeta.pendingStream = (
+      <React.Suspense>
+        <StreamTransfer {...props} />
+      </React.Suspense>
+    );
     return null;
   }
 
