@@ -2439,6 +2439,10 @@ export function createRouter(init: RouterInit): Router {
       if (request.signal.aborted) {
         return { shortCircuited: true };
       }
+
+      // A fetcher reload that landed while the action was pending may have
+      // cleared the initial invalidation. Restore it now that the action has completed.
+      isRevalidationRequired = true;
     }
 
     if (isRedirectResult(result)) {
