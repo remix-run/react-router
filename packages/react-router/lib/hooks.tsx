@@ -210,9 +210,14 @@ export function useMatch<Path extends string>(
   );
 
   let { pathname } = useLocation();
+  let path = typeof pattern === "string" ? pattern : undefined;
+  let options = typeof pattern === "string" ? undefined : pattern;
   return React.useMemo(
     () => matchPath<Path>(pattern, decodePath(pathname)),
-    [pathname, pattern],
+    // Inline objects can change identity every render. Keep strings distinct
+    // because matchPath fills in their defaults on the returned pattern.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pathname, path, options?.path, options?.caseSensitive, options?.end],
   );
 }
 

@@ -1,6 +1,6 @@
 import * as React from "react";
 import * as TestRenderer from "react-test-renderer";
-import type { PathMatch } from "react-router";
+import type { PathMatch, PathPattern } from "react-router";
 import { MemoryRouter, Routes, Route, useMatch } from "react-router";
 
 function ShowMatch({ pattern }: { pattern: string }) {
@@ -96,6 +96,50 @@ describe("useMatch", () => {
   });
 
   describe("when re-rendered with the same URL", () => {
+    it("memoizes equivalent inline patterns until a matching option changes", () => {
+      let match: PathMatch<string> | null;
+      function Page({ pattern }: { pattern: string | PathPattern }) {
+        match = useMatch(
+          typeof pattern === "string" ? pattern : { ...pattern },
+        );
+        return null;
+      }
+
+      let renderer: TestRenderer.ReactTestRenderer;
+      function render(pattern: string | PathPattern) {
+        let app = (
+          <MemoryRouter initialEntries={["/Home/details"]}>
+            <Page pattern={pattern} />
+          </MemoryRouter>
+        );
+        TestRenderer.act(() => {
+          if (renderer) {
+            renderer.update(app);
+          } else {
+            renderer = TestRenderer.create(app);
+          }
+        });
+        return match;
+      }
+
+      let pattern = { path: "/home", end: false };
+      let first = render(pattern);
+      expect(first?.pathname).toBe("/Home");
+      expect(render(pattern)).toBe(first);
+      expect(render({ ...pattern, caseSensitive: true })).toBeNull();
+      let exact = { path: "/Home", caseSensitive: true, end: false };
+      expect(render(exact)?.pathname).toBe("/Home");
+      expect(render({ ...exact, end: true })).toBeNull();
+
+      let path = "/Home/details";
+      expect(render({ path })?.pattern).toStrictEqual({ path });
+      expect(render(path)?.pattern).toStrictEqual({
+        path,
+        caseSensitive: false,
+        end: true,
+      });
+    });
+
     it("returns the memoized match", () => {
       let path = "/home";
       let match: PathMatch<string>;
