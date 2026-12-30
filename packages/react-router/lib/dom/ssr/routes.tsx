@@ -320,7 +320,7 @@ export function createClientRoutes(
         middleware: routeModule.clientMiddleware,
         handle: routeModule.handle,
         shouldRevalidate: getShouldRevalidateFunction(
-          dataRoute.path,
+          manifest,
           routeModule,
           route,
           ssr,
@@ -526,12 +526,7 @@ export function createClientRoutes(
           : undefined,
         shouldRevalidate: async () => {
           let lazyRoute = await getLazyRoute();
-          return getShouldRevalidateFunction(
-            dataRoute.path,
-            lazyRoute,
-            route,
-            ssr,
-          );
+          return getShouldRevalidateFunction(manifest, lazyRoute, route, ssr);
         },
         handle: async () => (await getLazyRoute()).handle,
         // No need to wrap these in layout since the root route is never
@@ -561,15 +556,16 @@ export function createClientRoutes(
 }
 
 function getShouldRevalidateFunction(
-  path: string | undefined,
+  manifest: RouteManifest<EntryRoute>,
   route: Partial<DataRouteObject>,
   manifestRoute: Omit<EntryRoute, "children">,
   ssr: boolean,
 ) {
   // When prerendering is enabled with `ssr:false`, any `loader` data is
   // statically generated at build time so if we have a `loader` but not a
-  // `clientLoader`, we only revalidate if the route's params changed since we
-  // can't be sure if a `.data` file was pre-rendered otherwise.
+  // `clientLoader`, we only revalidate if the params of the route or one of its
+  // ancestors changed since we can't be sure if a `.data` file was pre-rendered
+  // otherwise.
   //
   // I.e., If I have a parent and a child route and I only prerender `/parent`,
   // we can't have parent revalidate when going from `/parent -> /parent/child`
@@ -578,7 +574,14 @@ function getShouldRevalidateFunction(
   // If users are somehow re-generating updated versions of these on the backend
   // they can still opt-into revalidation which will make the `.data` request
   if (!ssr && manifestRoute.hasLoader && !manifestRoute.hasClientLoader) {
-    let myParams = path ? compilePath(path)[1].map((p) => p.paramName) : [];
+    let myParams: string[] = [];
+    let current: Omit<EntryRoute, "children"> | undefined = manifestRoute;
+    while (current) {
+      if (current.path) {
+        myParams.push(...compilePath(current.path)[1].map((p) => p.paramName));
+      }
+      current = current.parentId ? manifest[current.parentId] : undefined;
+    }
     const didParamsChange = (opts: ShouldRevalidateFunctionArgs) =>
       myParams.some((p) => opts.currentParams[p] !== opts.nextParams[p]);
 
