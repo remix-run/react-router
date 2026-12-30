@@ -1,0 +1,1 @@
+Apply the latest router state when a view transition update callback runs so updates that land while the transition is pending, such as a settling fetcher, are not overwritten by the stale transition snapshot

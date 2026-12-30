@@ -537,9 +537,11 @@ export function RouterProvider({
           });
         });
 
-        // Update the DOM
+        // Update the DOM. Apply the latest state in case a router update
+        // arrived after the transition was scheduled but before the browser
+        // invokes the update callback.
         let t = router.window!.document.startViewTransition(() => {
-          reactDomFlushSyncImpl(() => setStateImpl(newState));
+          reactDomFlushSyncImpl(() => setStateImpl(lastState.current));
         });
         handleSkippedViewTransition(t, router.window!.document);
 
@@ -625,9 +627,12 @@ export function RouterProvider({
   // happened)
   React.useEffect(() => {
     if (renderDfd && pendingState && router.window) {
-      let newState = pendingState;
       let renderPromise = renderDfd.promise;
       let transition = router.window.document.startViewTransition(async () => {
+        // Router updates such as fetchers settling can land after the
+        // transition is scheduled but before the browser runs this callback.
+        // Apply the latest state instead of the stale pendingState snapshot.
+        let newState = lastState.current;
         if (useTransitions === false) {
           setStateImpl(newState);
         } else {
