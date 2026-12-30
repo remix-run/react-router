@@ -1137,23 +1137,27 @@ export function matchRoutesImpl<
 
   let branches = precomputedBranches ?? flattenAndRankRoutes(routes);
 
-  let matches = null;
+  // Incoming pathnames are generally encoded from either window.location
+  // or from router.navigate, but we want to match against the unencoded
+  // paths in the route definitions.  Memory router locations won't be
+  // encoded here but there also shouldn't be anything to decode so this
+  // should be a safe operation.  This avoids needing matchRoutes to be
+  // history-aware.
   let decoded = decodePath(pathname);
-  for (let i = 0; matches == null && i < branches.length; ++i) {
-    // Incoming pathnames are generally encoded from either window.location
-    // or from router.navigate, but we want to match against the unencoded
-    // paths in the route definitions.  Memory router locations won't be
-    // encoded here but there also shouldn't be anything to decode so this
-    // should be a safe operation.  This avoids needing matchRoutes to be
-    // history-aware.
-    matches = matchRouteBranch<string, RouteObjectType>(
-      branches[i],
-      decoded,
-      allowPartial,
-    );
+  for (let i = 0; i < branches.length; ++i) {
+    let result = matchRouteBranch(branches[i], decoded, allowPartial);
+    if (result === null) continue;
+    if (typeof result !== "number") return result;
+
+    // Descendants share the same parent metadata only when the entire
+    // prefix is identical. Stop skipping as soon as the ranking diverges.
+    let failedParent = branches[i].routesMeta[result];
+    while (branches[i + 1]?.routesMeta[result] === failedParent) {
+      ++i;
+    }
   }
 
-  return matches;
+  return null;
 }
 
 export interface UIMatch<Data = unknown, Handle = unknown> {
@@ -1264,7 +1268,17 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     }
 
     let path = joinPaths([parentPath, meta.relativePath]);
-    let routesMeta = parentsMeta.concat(meta);
+
+    // Compile a parent once for all its descendants. Its own branch needs
+    // a separate matcher because it must match to the end of the pathname.
+    function compileMeta(end: boolean) {
+      let [matcher, compiledParams] = compilePath(
+        meta.relativePath,
+        meta.caseSensitive,
+        end,
+      );
+      return { ...meta, matcher, compiledParams };
+    }
 
     // Add the children before adding this route to the array, so we traverse the
     // route tree depth-first and child routes appear before their parents in
@@ -1280,7 +1294,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
       flattenRoutes(
         route.children,
         branches,
-        routesMeta,
+        parentsMeta.concat(compileMeta(false)),
         path,
         hasParentOptionalSegments,
       );
@@ -1295,18 +1309,7 @@ function flattenRoutes<RouteObjectType extends RouteObject = RouteObject>(
     branches.push({
       path,
       score: computeScore(path, route.index),
-      routesMeta: routesMeta.map((meta, i) => {
-        let [matcher, params] = compilePath(
-          meta.relativePath,
-          meta.caseSensitive,
-          i === routesMeta.length - 1,
-        );
-        return {
-          ...meta,
-          matcher,
-          compiledParams: params,
-        } satisfies RouteMeta<RouteObjectType>;
-      }),
+      routesMeta: parentsMeta.concat(compileMeta(true)),
     });
   };
 
@@ -1469,6 +1472,8 @@ function compareIndexes(a: number[], b: number[]): number {
       0;
 }
 
+// A failed parent can rule out other branches. Return its index in that
+// case, or null for a leaf mismatch that only rules out this branch.
 function matchRouteBranch<
   ParamKey extends string = string,
   RouteObjectType extends RouteObject = RouteObject,
@@ -1476,7 +1481,7 @@ function matchRouteBranch<
   branch: RouteBranch<RouteObjectType>,
   pathname: string,
   allowPartial = false,
-): RouteMatch<ParamKey, RouteObjectType>[] | null {
+): RouteMatch<ParamKey, RouteObjectType>[] | number | null {
   let { routesMeta } = branch;
 
   let matchedParams = {};
@@ -1524,7 +1529,7 @@ function matchRouteBranch<
     }
 
     if (!match) {
-      return null;
+      return end ? null : i;
     }
 
     Object.assign(matchedParams, match.params);

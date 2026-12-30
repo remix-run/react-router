@@ -1,10 +1,12 @@
 /* eslint-disable jest/expect-expect */
 import { RoutePatternDataRouteMatcher } from "../../lib/router/matcher-route-pattern";
 import { V6RegExMatcher } from "../../lib/router/matcher";
+import { flattenAndRankRoutes, matchRoutesImpl } from "../../lib/router/utils";
 import type {
   DataRouteMatch,
   DataRouteObject,
   Params,
+  RouteObject,
 } from "../../lib/router/utils";
 
 type MatchSummary = {
@@ -26,6 +28,34 @@ function summarizeMatches(
 }
 
 describe("V6 regex and route-pattern matcher comparison", () => {
+  it("does not retry a failed parent for each of its descendants", () => {
+    let index = { index: true } as const;
+    let routes: RouteObject[] = [
+      {
+        path: "projects",
+        children: [
+          index,
+          {
+            path: ":id",
+            children: [{ path: "edit" }, { path: "settings" }, { index: true }],
+          },
+        ],
+      },
+    ];
+    let branches = flattenAndRankRoutes(routes);
+    // Count attempts on the non-terminal :id pattern, not its leaf matcher.
+    let checks = jest.fn(RegExp.prototype.exec);
+    for (let { routesMeta } of branches) {
+      if (routesMeta.length > 2) {
+        routesMeta[1].matcher!.exec = checks;
+      }
+    }
+
+    let matches = matchRoutesImpl(routes, "/projects", "/", false, branches);
+    expect(matches?.at(-1)?.route).toBe(index);
+    expect(checks).toHaveBeenCalledTimes(1);
+  });
+
   it("refreshes the regex match cost when replacing routes", () => {
     let matcher = new V6RegExMatcher("/");
     matcher.update([
@@ -206,6 +236,27 @@ describe("V6 regex and route-pattern matcher comparison", () => {
       assertSameBehavior(routes, "/about", {
         routeIds: ["language", "home"],
         params: { lang: "about" },
+      });
+    });
+
+    it("retries a shared child under a different optional parent expansion", () => {
+      let routes: DataRouteObject[] = [
+        {
+          path: "/:lang?",
+          id: "language",
+          children: [
+            {
+              path: "projects",
+              id: "projects",
+              children: [{ path: "edit", id: "edit" }],
+            },
+          ],
+        },
+      ];
+
+      assertSameBehavior(routes, "/projects/edit", {
+        routeIds: ["language", "projects", "edit"],
+        params: {},
       });
     });
 
