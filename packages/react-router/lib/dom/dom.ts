@@ -1,7 +1,7 @@
 import { createPath, parsePath, warning } from "../router/history";
 import type { RelativeRoutingType } from "../router/router";
 import type { FormEncType, HTMLFormMethod } from "../router/utils";
-import { stripBasename } from "../router/utils";
+import { isAbsoluteUrl, stripBasename } from "../router/utils";
 
 export const defaultMethod: HTMLFormMethod = "get";
 const defaultEncType: FormEncType = "application/x-www-form-urlencoded";
@@ -278,6 +278,10 @@ function stripBasenameFromAction(action: string, basename: string) {
   // Without a basename, preserve explicit targets such as "?" and "#".
   // Turning them into an empty action changes index-route targeting.
   if (basename === "/") return action;
+
+  // Relative targets on native forms have no basename to strip. Let the
+  // router resolve them against the current route.
+  if (!action.startsWith("/") && !isAbsoluteUrl(action)) return action;
 
   let path = parsePath(action);
   let pathname = stripBasename(path.pathname || "", basename);
