@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 import { isFirefoxMicrotaskWarning } from "./helpers/console.js";
 import {
@@ -84,6 +84,302 @@ test(
     appFixture.close();
   },
 );
+
+async function goBackBeforeHydration(
+  page: Page,
+  title: string,
+  key: string | undefined,
+) {
+  let resume!: () => void;
+  let gate = new Promise<void>((resolve) => (resume = resolve));
+  let entry = /\/assets\/entry\.client-[^/?]+\.js(?:\?.*)?$/;
+  let requested = page.waitForRequest(entry);
+  await page.route(
+    entry,
+    async (route) => {
+      await gate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+
+  try {
+    await page.reload({ waitUntil: "commit" });
+    await requested;
+    await expect(page.locator("h1")).toHaveText(title);
+    await page.goBack({ waitUntil: "commit" });
+    // The two entries can have the same visible URL.
+    await expect
+      .poll(() => page.evaluate(() => window.history.state?.key))
+      .toBe(key);
+    await expect(page.locator("h1")).toHaveText(title);
+  } finally {
+    resume();
+  }
+}
+
+test("loads the active entry after going back before hydration", async ({
+  page,
+}) => {
+  let fixture = await createFixture({
+    files: {
+      "app/routes/books.shelf.tsx": js`
+        import { Link } from "react-router";
+        export function loader() {
+          return "shelf";
+        }
+        export default function Shelf({ loaderData }) {
+          return <><h1>{loaderData}</h1><Link to="/books/one">Open</Link></>;
+        }
+      `,
+      "app/routes/books.$id.tsx": js`
+        import { Link } from "react-router";
+        export function loader({ params }) {
+          return params.id;
+        }
+        export function clientLoader({ serverLoader }) {
+          return serverLoader();
+        }
+        clientLoader.hydrate = true;
+        export default function Book({ loaderData }) {
+          return <><h1>{loaderData}</h1><Link to="/books/two">Next</Link></>;
+        }
+      `,
+    },
+  });
+  let appFixture = await createAppFixture(fixture);
+  let app = new PlaywrightFixture(appFixture, page);
+  try {
+    let errors: Error[] = [];
+    let documents: string[] = [];
+    page.on("pageerror", (error) => errors.push(error));
+    page.on("request", (request) => {
+      if (
+        request.isNavigationRequest() &&
+        request.frame() === page.mainFrame()
+      ) {
+        documents.push(request.url());
+      }
+    });
+
+    await app.goto("/books/shelf", true);
+    // A different route ID can throw during hydration. Two URLs matching
+    // the same route can silently reuse the previous loader data instead.
+    for (let [from, to] of [
+      ["shelf", "one"],
+      ["one", "two"],
+    ]) {
+      let key = await page.evaluate(() => window.history.state?.key);
+      await app.clickLink("/books/" + to);
+      await expect(page.locator("h1")).toHaveText(to);
+      documents.length = 0;
+
+      await goBackBeforeHydration(page, to, key);
+      await expect(page).toHaveURL(appFixture.serverUrl + "/books/" + from);
+      await expect(page.locator("h1")).toHaveText(from);
+      await page.goForward();
+      await expect(page.locator("h1")).toHaveText(to);
+      expect(documents).toEqual([appFixture.serverUrl + "/books/" + to]);
+      expect(errors).toEqual([]);
+    }
+  } finally {
+    appFixture.close();
+  }
+});
+
+test("does not give hydration data to a fetcher that runs first", async ({
+  page,
+}) => {
+  let fixture = await createFixture({
+    files: {
+      "app/routes/books.$id.tsx": js`
+        import { useFetcher } from "react-router";
+        export function loader({ params }) {
+          return params.id;
+        }
+        export const clientMiddleware = [
+          async ({ params }, next) => {
+            if (params.id === "one") {
+              document.body.dataset.waiting = "one";
+              await new Promise(resolve =>
+                window.addEventListener("resume", resolve, { once: true })
+              );
+            }
+            return next();
+          },
+        ];
+        export async function clientLoader({ serverLoader }) {
+          return "client " + await serverLoader();
+        }
+        clientLoader.hydrate = true;
+        export default function Book({ loaderData }) {
+          let fetcher = useFetcher();
+          return (
+            <>
+              <h1>{loaderData}</h1>
+              <button onClick={() => fetcher.load("/books/two")}>Load two</button>
+              <output>{fetcher.data}</output>
+            </>
+          );
+        }
+      `,
+    },
+  });
+  let appFixture = await createAppFixture(fixture);
+  try {
+    let requests: string[] = [];
+    page.on("request", (request) => {
+      let path = new URL(request.url()).pathname;
+      if (path.endsWith(".data")) requests.push(path);
+    });
+
+    await page.goto(appFixture.serverUrl + "/books/one");
+    await expect(page.locator("body")).toHaveAttribute("data-waiting", "one");
+    await page.getByRole("button").click();
+    await expect(page.locator("output")).not.toBeEmpty();
+    await page.evaluate(() => window.dispatchEvent(new Event("resume")));
+    await expect(page.locator("h1")).toHaveText("client one");
+    await expect(page.locator("output")).toHaveText("client two");
+    expect(requests).toEqual(["/books/two.data"]);
+  } finally {
+    appFixture.close();
+  }
+});
+
+test("keeps the Back destination when a link interrupts hydration", async ({
+  page,
+}) => {
+  let fixture = await createFixture({
+    files: {
+      "app/routes/books.$id.tsx": js`
+        import { Link } from "react-router";
+        export function loader({ params }) {
+          return params.id;
+        }
+        export async function clientLoader({ params, request, serverLoader }) {
+          if (sessionStorage.getItem("hold") === params.id) {
+            sessionStorage.removeItem("hold");
+            document.body.dataset.loading = params.id;
+            await new Promise(resolve => {
+              request.signal.addEventListener("abort", resolve, { once: true });
+            });
+            return null;
+          }
+          return serverLoader();
+        }
+        clientLoader.hydrate = true;
+        export default function Book({ loaderData }) {
+          return (
+            <>
+              <h1>{loaderData}</h1>
+              <Link to="/books/one">First</Link>
+              <Link to="/books/two">Next</Link>
+            </>
+          );
+        }
+      `,
+    },
+  });
+  let appFixture = await createAppFixture(fixture);
+  let app = new PlaywrightFixture(appFixture, page);
+  try {
+    await app.goto("/books/zero", true);
+    let clickDuringBack = async (name: string, repeat: boolean) => {
+      let key = await page.evaluate(() => window.history.state.key);
+      await app.clickLink("/books/two");
+      await expect(page.locator("h1")).toHaveText("two");
+
+      await page.evaluate(() => sessionStorage.setItem("hold", "one"));
+      await goBackBeforeHydration(page, "two", key);
+      await expect(page.locator("body")).toHaveAttribute("data-loading", "one");
+      let link = page.getByRole("link", { name });
+      if (repeat) {
+        // Hold the first click too. The POP is no longer the pending action,
+        // but neither PUSH nor REPLACE has committed a new history entry.
+        let target = name === "First" ? "one" : "two";
+        await page.evaluate((id) => {
+          delete document.body.dataset.loading;
+          sessionStorage.setItem("hold", id);
+        }, target);
+        await link.click();
+        await expect(page.locator("body")).toHaveAttribute(
+          "data-loading",
+          target,
+        );
+      }
+      await link.click();
+    };
+
+    for (let repeat of [false, true]) {
+      await app.clickLink("/books/one");
+      await expect(page.locator("h1")).toHaveText("one");
+
+      // A link to the still-rendered page must preserve the active entry.
+      await clickDuringBack("Next", repeat);
+      await expect(page).toHaveURL(appFixture.serverUrl + "/books/two");
+      await page.goBack();
+      await expect(page).toHaveURL(appFixture.serverUrl + "/books/one");
+      await expect(page.locator("h1")).toHaveText("one");
+
+      // A link to the active entry should not push a second copy of it.
+      await clickDuringBack("First", repeat);
+      await expect(page.locator("h1")).toHaveText("one");
+      await page.goBack();
+      await expect(page).toHaveURL(appFixture.serverUrl + "/books/zero");
+      await expect(page.locator("h1")).toHaveText("zero");
+    }
+  } finally {
+    appFixture.close();
+  }
+});
+
+test("preserves a traversed mask but clears it on a document reload", async ({
+  page,
+}) => {
+  let fixture = await createFixture({
+    files: {
+      "app/routes/gallery.tsx": js`
+        import { Link, useSearchParams } from "react-router";
+        export default function Gallery() {
+          let [params] = useSearchParams();
+          return (
+            <>
+              <h1>{params.has("image") ? "Preview" : "Gallery"}</h1>
+              <Link to="/gallery?image=1" mask="/images/1">Preview</Link>
+              <Link to="/images/1" replace={false}>Open</Link>
+            </>
+          );
+        }
+      `,
+      "app/routes/images.$id.tsx": js`
+        export default function Image() {
+          return <h1>Standalone image</h1>;
+        }
+      `,
+    },
+  });
+  let appFixture = await createAppFixture(fixture);
+  let app = new PlaywrightFixture(appFixture, page);
+  try {
+    await app.goto("/gallery", true);
+    await page.getByRole("link", { name: "Preview" }).click();
+    await expect(page.locator("h1")).toHaveText("Preview");
+    let key = await page.evaluate(() => window.history.state.key);
+    await page.getByRole("link", { name: "Open" }).click();
+    await expect(page.locator("h1")).toHaveText("Standalone image");
+
+    await goBackBeforeHydration(page, "Standalone image", key);
+    await expect(page).toHaveURL(appFixture.serverUrl + "/images/1");
+    await expect(page.locator("h1")).toHaveText("Preview");
+    await page.reload();
+    await expect(page.locator("h1")).toHaveText("Standalone image");
+    await expect
+      .poll(() => page.evaluate(() => window.history.state?.masked))
+      .toBeUndefined();
+  } finally {
+    appFixture.close();
+  }
+});
 
 test("allows users to pass a client side context to HydratedRouter", async ({
   page,

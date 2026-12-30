@@ -217,6 +217,57 @@ test("canceling an approved blocked navigation restores the blocker for subseque
   }
 });
 
+test.each([
+  { direction: -1, preloaded: false },
+  { direction: 1, preloaded: false },
+  { direction: -1, preloaded: true },
+  { direction: 1, preloaded: true },
+])(
+  "restores the document after a canceled early POP ($direction, preloaded: $preloaded)",
+  async ({ direction, preloaded }) => {
+    let history = createMemoryHistory({
+      initialEntries: [
+        "/a",
+        "/b",
+        { pathname: "/", state: { tab: "notes" } },
+        "/c",
+        "/d",
+      ],
+      initialIndex: 2,
+    });
+    // The browser's activation entry doesn't expose history.state.
+    let location = { ...history.location, key: "activation", state: null };
+    let loader = jest.fn(() => history.location.pathname);
+    let init = {
+      history,
+      future: { unstable_customRouteDiscovery: true },
+      routes: [{ id: "home", path: "/", loader }],
+      hydrationData: { loaderData: preloaded ? { home: "server" } : {} },
+      getHydrationTraversal: () => ({ location, delta: history.index - 2 }),
+      patchRoutesOnNavigation() {
+        throw new DiscoveryCancelledError();
+      },
+    };
+
+    // One traversal before router creation, another before listen().
+    history.go(direction);
+    let router = createRouter(init);
+    try {
+      history.go(direction);
+      router.initialize();
+      await tick();
+      expect(history.index).toBe(2);
+      expect(router.state.location).toEqual(history.location);
+      expect(router.state.navigation.state).toBe("idle");
+      expect(router.state.initialized).toBe(true);
+      expect(router.state.loaderData.home).toBe(preloaded ? "server" : "/");
+      expect(loader).toHaveBeenCalledTimes(preloaded ? 0 : 1);
+    } finally {
+      router.dispose();
+    }
+  },
+);
+
 test("multiple superseding POPs cancel back to the committed entry", async () => {
   let history = createMemoryHistory({ initialEntries: ["/a", "/b", "/"] });
   let discovery = createDeferred();

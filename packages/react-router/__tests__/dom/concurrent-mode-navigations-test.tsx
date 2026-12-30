@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  Link,
   MemoryRouter,
   Routes,
   Route,
@@ -8,6 +9,7 @@ import {
   HashRouter,
   createMemoryRouter,
   createRoutesFromElements,
+  RouterContextProvider,
   RouterProvider,
 } from "../../index";
 import {
@@ -22,6 +24,37 @@ import getHtml from "../utils/getHtml";
 import getWindow from "../utils/getWindow";
 
 describe("Handles concurrent mode features during navigations", () => {
+  it("compares a link with the Back destination while getContext is pending", async () => {
+    let context = createDeferred<RouterContextProvider>();
+    let getContext = jest
+      .fn(async () => new RouterContextProvider())
+      .mockImplementationOnce(() => context.promise);
+    let router = createMemoryRouter(
+      [{ path: ":id", element: <Link to="/two">Next</Link> }],
+      {
+        basename: "/books",
+        initialEntries: ["/books/zero", "/books/one", "/books/two"],
+        getContext,
+      },
+    );
+    render(<RouterProvider router={router} />);
+
+    // History has moved to one, but the router hasn't published a navigation.
+    let back = router.navigate(-1);
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(router.state.navigation.state).toBe("idle");
+    await act(async () => {
+      fireEvent.click(screen.getByText("Next"));
+      await context.resolve(new RouterContextProvider());
+      await back;
+    });
+    expect(router.state.historyAction).toBe("PUSH");
+
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/books/one");
+    router.dispose();
+  });
+
   function getComponents() {
     function Home() {
       let navigate = useNavigate();
