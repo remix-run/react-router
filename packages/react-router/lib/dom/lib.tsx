@@ -1974,10 +1974,19 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(
     let submitHandler: React.SubmitEventHandler<HTMLFormElement> = (event) => {
       onSubmit && onSubmit(event);
       if (event.defaultPrevented) return;
-      event.preventDefault();
 
       let submitter = (event as unknown as HTMLSubmitEvent).nativeEvent
         .submitter as HTMLFormSubmitter | null;
+
+      // Let the browser handle "target=_blank" etc.
+      let target =
+        submitter?.getAttribute("formtarget") ??
+        event.currentTarget.getAttribute("target");
+      if (navigate !== false && target && target.toLowerCase() !== "_self") {
+        return;
+      }
+
+      event.preventDefault();
 
       let submitMethod =
         (submitter?.getAttribute("formmethod") as HTMLFormMethod | undefined) ||
