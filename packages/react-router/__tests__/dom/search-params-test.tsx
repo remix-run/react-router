@@ -135,7 +135,7 @@ describe("useSearchParams", () => {
     expect(node.innerHTML).toMatch(/The new query is "Ryan Florence"/);
   });
 
-  it("allows removal of search params when a default is provided", () => {
+  it.each(["?value=initial", ""])("clears defaults at /search%s", (query) => {
     function SearchPage() {
       let [searchParams, setSearchParams] = useSearchParams({
         value: "initial",
@@ -151,7 +151,7 @@ describe("useSearchParams", () => {
 
     act(() => {
       ReactDOM.createRoot(node).render(
-        <MemoryRouter initialEntries={["/search?value=initial"]}>
+        <MemoryRouter initialEntries={["/search" + query]}>
           <Routes>
             <Route path="search" element={<SearchPage />} />
           </Routes>
