@@ -189,10 +189,12 @@ export async function writeAsyncIterableToWritable(
   writable: Writable,
 ) {
   let writableError = monitorWritableError(writable);
-  let iterator = iterable[Symbol.asyncIterator]();
+  let iterator: AsyncIterator<Uint8Array> | undefined;
   let completed = false;
 
   try {
+    iterator = iterable[Symbol.asyncIterator]();
+
     while (true) {
       writableError.throwIfClosed();
 
@@ -214,6 +216,12 @@ export async function writeAsyncIterableToWritable(
 
     writable.end();
   } catch (error: any) {
+    // If setup failed (e.g. a locked ReadableStream), leave the destination
+    // open and let the finally block remove the monitor's listeners.
+    if (!iterator) {
+      throw error;
+    }
+
     if (!completed) {
       try {
         Promise.resolve(iterator.return?.()).catch(() => {});
