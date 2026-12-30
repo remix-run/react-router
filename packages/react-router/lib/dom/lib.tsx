@@ -2386,20 +2386,26 @@ export function useSearchParams(
       `https://github.com/ungap/url-search-params.`,
   );
 
-  let defaultSearchParamsRef = React.useRef(createSearchParams(defaultInit));
+  let defaultSearchParamsRef = React.useRef(
+    defaultInit == null ? null : createSearchParams(defaultInit),
+  );
   let hasSetSearchParamsRef = React.useRef(false);
 
   let location = useLocation();
+  // Only stop merging defaults once navigation commits. Clearing a default
+  // with setSearchParams({}) can leave location.search unchanged.
+  let { search, defaults } = React.useMemo(
+    () => ({
+      search: location.search,
+      defaults: hasSetSearchParamsRef.current
+        ? null
+        : defaultSearchParamsRef.current,
+    }),
+    [location],
+  );
   let searchParams = React.useMemo(
-    () =>
-      // Only merge in the defaults if we haven't yet called setSearchParams.
-      // Once we call that we want those to take precedence, otherwise you can't
-      // remove a param with setSearchParams({}) if it has an initial value
-      getSearchParamsForLocation(
-        location.search,
-        hasSetSearchParamsRef.current ? null : defaultSearchParamsRef.current,
-      ),
-    [location.search],
+    () => getSearchParamsForLocation(search, defaults),
+    [search, defaults],
   );
 
   let navigate = useNavigate();
