@@ -425,6 +425,83 @@ describe("fetchers", () => {
       expect(t.router.state.fetchers.size).toBe(0);
     });
 
+    type Test = ReturnType<typeof initializeTest>;
+    it.each([
+      [
+        "revalidation",
+        async (t: Test, A: Awaited<ReturnType<Test["fetch"]>>) => {
+          let B = await t.revalidate();
+          expect(A.loaders.foo.signal.aborted).toBe(true);
+          await B.loaders.root.resolve("ROOT*");
+          await B.loaders.index.resolve("INDEX*");
+        },
+      ],
+      [
+        "navigation action",
+        async (t: Test, A: Awaited<ReturnType<Test["fetch"]>>) => {
+          let B = await t.navigate("/bar", {
+            formMethod: "post",
+            formData: createFormData({}),
+          });
+          expect(A.loaders.foo.signal.aborted).toBe(true);
+          await B.actions.bar.resolve("ACTION");
+          await B.loaders.root.resolve("ROOT*");
+          await B.loaders.bar.resolve("BAR*");
+        },
+      ],
+      [
+        "fetcher action",
+        async (t: Test, A: Awaited<ReturnType<Test["fetch"]>>) => {
+          let B = await t.fetch("/bar", "b", {
+            formMethod: "post",
+            formData: createFormData({}),
+          });
+          expect(A.loaders.foo.signal.aborted).toBe(true);
+          await B.actions.bar.resolve("ACTION");
+          await B.loaders.root.resolve("ROOT*");
+          await B.loaders.index.resolve("INDEX*");
+        },
+      ],
+    ])(
+      "removes an unmounted fetcher.load interrupted by a %s",
+      async (_, interrupt) => {
+        let t = initializeTest();
+
+        t.router.getFetcher("a"); // mount
+        let A = await t.fetch("/foo", "a");
+        t.router.deleteFetcher("a"); // unmount
+
+        // Interrupting the load aborts it, and nothing reloads it since the
+        // fetcher is unmounted
+        await interrupt(t, A);
+
+        expect(t.router.state.navigation.state).toBe("idle");
+        expect(t.router.state.fetchers.has("a")).toBe(false);
+      },
+    );
+
+    it("removes a fetcher.load aborted by a submission that leaves the page, once it unmounts", async () => {
+      let t = initializeTest();
+
+      t.router.getFetcher("a"); // mount
+      let A = await t.fetch("/foo", "a", "index");
+
+      // A form on the page submits to another route, aborting the load. The
+      // fetcher's route is no longer matched afterwards, so it isn't reloaded.
+      let B = await t.navigate("/bar", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      expect(A.loaders.foo.signal.aborted).toBe(true);
+      await B.actions.bar.resolve("ACTION");
+      await B.loaders.root.resolve("ROOT*");
+      await B.loaders.bar.resolve("BAR*");
+      expect(t.router.state.location.pathname).toBe("/bar");
+
+      t.router.deleteFetcher("a"); // unmount
+      expect(t.router.state.fetchers.has("a")).toBe(false);
+    });
+
     it("fetchers removed from data layer upon unmount", async () => {
       let t = initializeTest();
 
