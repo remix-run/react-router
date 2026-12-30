@@ -3640,8 +3640,11 @@ export function createRouter(init: RouterInit): Router {
       }
     }
 
-    // There's no need to abort on redirects, since we don't detect the
-    // redirect until the action/loaders have settled
+    // There's no need to abort on navigation redirects, since we don't detect
+    // the redirect until the action/loaders have settled
+    if (!isNavigation) {
+      pendingNavigationController?.abort();
+    }
     pendingNavigationController = null;
 
     let redirectNavigationType =
