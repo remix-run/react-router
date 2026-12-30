@@ -361,7 +361,7 @@ export function prerender<Metadata extends Record<string, unknown>>(
                 : file.path;
               const outputPath = path.join(
                 buildDirectory,
-                ...normalizedPath.split("/"),
+                ...normalizedPath.split("/").map(decodePathSegment),
               );
 
               await mkdir(path.dirname(outputPath), { recursive: true });
@@ -403,6 +403,22 @@ export function prerender<Metadata extends Record<string, unknown>>(
       viteConfig = resolvedConfig;
     },
   };
+}
+
+// Characters to leave encoded: path separators, which would change the directory
+// the file is written to, and characters that Windows file names can't contain.
+const keepEncodedChars =
+  process.platform === "win32" ? /[/\\\0<>:"|?*]/ : /[/\\\0]/;
+
+// File paths come from request URLs, so they are percent-encoded. Static file
+// servers decode the URL before looking up a file, so files need decoded names.
+function decodePathSegment(segment: string): string {
+  try {
+    const decoded = decodeURIComponent(segment);
+    return keepEncodedChars.test(decoded) ? segment : decoded;
+  } catch {
+    return segment;
+  }
 }
 
 async function defaultPostProcess(
