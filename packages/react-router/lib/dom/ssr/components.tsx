@@ -412,7 +412,7 @@ function RSCPrefetchPageLinksImpl({
 }: PageLinkDescriptor & {
   matches: DataRouteMatch[];
 }) {
-  let location = useLocation();
+  let { location } = useDataRouterState("PrefetchPageLinks");
   let { unstable_apiServerOrigin } = useFrameworkContext();
 
   let dataHrefs = React.useMemo(() => {
@@ -458,10 +458,9 @@ function PrefetchPageLinksImpl({
 }: PageLinkDescriptor & {
   matches: DataRouteMatch[];
 }) {
-  let location = useLocation();
   let { manifest, routeModules, unstable_apiServerOrigin } =
     useFrameworkContext();
-  let { matches } = useDataRouterState("PrefetchPageLinks");
+  let { location, matches } = useDataRouterState("PrefetchPageLinks");
   let { loaderData } = useDataRouterData("PrefetchPageLinks");
 
   let newMatchesForData = React.useMemo(
