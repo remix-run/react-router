@@ -20,6 +20,7 @@ import { sendResponse } from "@remix-run/node-fetch-server";
 import {
   unstable_setDevServerHooks as setDevServerHooks,
   createRequestHandler,
+  createStaticHandler,
   matchRoutes,
 } from "react-router";
 import type {
@@ -2679,13 +2680,13 @@ export const reactRouterVitePlugin: ReactRouterVitePlugin = () => {
             Array.from(prerenderPaths),
           );
 
-          let buildRoutes = createPrerenderRoutes(reactRouterManifest.routes);
+          let matchPath = createPrerenderMatcher(
+            reactRouterManifest.routes,
+            prerenderPaths.size,
+          );
 
           for (let prerenderPath of prerenderPaths) {
-            let matches = matchRoutes(
-              buildRoutes,
-              `/${prerenderPath}/`.replace(/^\/\/+/, "/"),
-            );
+            let matches = matchPath(prerenderPath);
 
             if (!matches) {
               continue;
@@ -3285,6 +3286,30 @@ function createPrerenderRoutes(
   });
 }
 
+function createPrerenderMatcher(manifest: GenericRouteManifest, count: number) {
+  let routes = createPrerenderRoutes(manifest);
+
+  // The static handler ranks routes once. Keep matching per path when its
+  // ID collision checks or one-time splat warnings would change diagnostics.
+  let handler =
+    count > 1 &&
+    routes.length > 0 &&
+    !Object.values(manifest).some(
+      (route) =>
+        route &&
+        (route.id in Object.prototype || /[^/]\*/.test(route.path ?? "")),
+    )
+      ? createStaticHandler(routes)
+      : null;
+
+  return (path: string) => {
+    let pathname = `/${path}/`.replace(/^\/\/+/, "/");
+    return handler?.match
+      ? handler.match(pathname)
+      : matchRoutes(routes, pathname);
+  };
+}
+
 async function validateSsrFalsePrerenderExports(
   viteConfig: Vite.ResolvedConfig,
   ctx: ReactRouterPluginContext,
@@ -3303,14 +3328,13 @@ async function validateSsrFalsePrerenderExports(
   }
 
   // Identify all routes used by a prerender path
-  let prerenderRoutes = createPrerenderRoutes(manifest.routes);
+  let matchPath = createPrerenderMatcher(
+    manifest.routes,
+    prerenderPaths.length,
+  );
   let prerenderedRoutes = new Set<string>();
   for (let path of prerenderPaths) {
-    // Ensure we have a leading slash for matching
-    let matches = matchRoutes(
-      prerenderRoutes,
-      `/${path}/`.replace(/^\/\/+/, "/"),
-    );
+    let matches = matchPath(path);
     invariant(
       matches,
       `Unable to prerender path because it does not match any routes: ${path}`,
@@ -3978,10 +4002,9 @@ function assertPrerenderPathsMatchRoutes(
   config: ResolvedReactRouterConfig,
   prerenderPaths: string[],
 ): void {
-  let routes = createPrerenderRoutes(config.routes);
-
+  let matchPath = createPrerenderMatcher(config.routes, prerenderPaths.length);
   for (let path of prerenderPaths) {
-    let matches = matchRoutes(routes, `/${path}/`.replace(/^\/\/+/, "/"));
+    let matches = matchPath(path);
     if (!matches) {
       throw new Error(
         `Unable to prerender path because it does not match any routes: ${path}`,

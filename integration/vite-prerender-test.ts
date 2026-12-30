@@ -407,6 +407,64 @@ test.describe(`Prerendering`, () => {
       );
     });
 
+    test("Reports the first unmatched prerender path", async () => {
+      let cwd = await createProject({
+        "react-router.config.ts": reactRouterConfig({
+          basename: "/base",
+          prerender: ["products", "///products/a%2Fb", "not%20found", "/later"],
+        }),
+        "app/routes.ts": js`
+          import { route } from "@react-router/dev/routes";
+          export default [route("products/:id?", "routes/_index.tsx")];
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toString("utf8")).toContain(
+        "Unable to prerender path because it does not match any routes: not%20found",
+      );
+    });
+
+    test("Reports an unmatched path before checking index route IDs", async () => {
+      let cwd = await createProject({
+        "react-router.config.ts": reactRouterConfig({
+          prerender: ["/", "/missing"],
+        }),
+        "app/routes.ts": js`
+          import { index } from "@react-router/dev/routes";
+          export default [index("routes/_index.tsx", { id: "constructor" })];
+        `,
+      });
+
+      let result = build({ cwd });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toString("utf8")).toContain(
+        "Unable to prerender path because it does not match any routes: /missing",
+      );
+    });
+
+    test("Warns for a malformed splat on each path checked", async () => {
+      let cwd = await createProject({
+        "react-router.config.ts": reactRouterConfig({
+          prerender: ["/files/a", "/missing", "/files/b"],
+        }),
+        "app/routes.ts": js`
+          import { route } from "@react-router/dev/routes";
+          export default [route("files*", "routes/_index.tsx")];
+        `,
+      });
+
+      let result = build({ cwd });
+      let stderr = result.stderr.toString("utf8");
+      expect(result.status).not.toBe(0);
+      expect(stderr).toContain(
+        "Unable to prerender path because it does not match any routes: /missing",
+      );
+      let warnings = stderr.match(/Route path "files\*" will be treated as/g);
+      expect(warnings).toHaveLength(2);
+    });
+
     test("closes the child compiler when prerendering fails", async () => {
       let cwd = await createProject({
         ...files,
