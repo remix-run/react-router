@@ -830,6 +830,22 @@ describe("flatRoutes", () => {
       expect(routes).toHaveLength(5);
     });
 
+    test("preserves the parent of a pathless layout with an escaped dot", () => {
+      let routes = flatRoutesUniversal(APP_DIR, [
+        path.join(APP_DIR, "routes", "account.tsx"),
+        path.join(APP_DIR, "routes", "account._v1[.]0.tsx"),
+        path.join(APP_DIR, "routes", "account._v1[.]0.orders.tsx"),
+      ]);
+
+      expect(routes["routes/account"]).toMatchObject({ path: "account" });
+      expect(routes["routes/account._v1[.]0"].parentId).toBe("routes/account");
+      expect(routes["routes/account._v1[.]0.orders"]).toMatchObject({
+        parentId: "routes/account._v1[.]0",
+        path: "orders",
+      });
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
     test("legit collisions without nested pathless layouts should collide (paths)", () => {
       let testFiles = [
         path.join(APP_DIR, "routes", "nested._a.tsx"),
