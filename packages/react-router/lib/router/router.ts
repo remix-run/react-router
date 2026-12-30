@@ -2227,7 +2227,7 @@ export function createRouter(init: RouterInit): Router {
       opts && opts.hmrRouteIds,
     );
 
-    if (shortCircuited) {
+    if (shortCircuited || request.signal.aborted) {
       return;
     }
 

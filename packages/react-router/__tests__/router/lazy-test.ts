@@ -2098,6 +2098,81 @@ describe("lazily loaded route modules", () => {
       expect(loader).toHaveBeenCalledTimes(2);
       expect(lazyLoader).toHaveBeenCalledTimes(1);
     });
+
+    it("keeps the revalidated loader data when a fetcher action completes a pending lazy navigation", async () => {
+      let [lazy, lazyDeferred] = createAsyncStub();
+      let t = setup({
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            loader: true,
+            action: true,
+            children: [{ id: "lazy", path: "lazy", lazy }],
+          },
+        ],
+        hydrationData: { loaderData: { root: "ROOT" } },
+      });
+
+      let submission = await t.fetch("/", "submission", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      let navigation = await t.navigate("/lazy");
+      await navigation.loaders.root.resolve("ROOT BEFORE ACTION");
+      await submission.actions.root.resolve("ACTION");
+      await submission.loaders.root.resolve("ROOT AFTER ACTION");
+      expect(t.router.state.navigation.state).toBe("loading");
+
+      await lazyDeferred.resolve({ Component: () => null });
+      expect(t.router.state).toMatchObject({
+        navigation: { state: "idle" },
+        location: { pathname: "/lazy" },
+        loaderData: { root: "ROOT AFTER ACTION" },
+      });
+      expect(lazy).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns all fetchers to idle when a fetcher action completes a pending lazy navigation", async () => {
+      let [lazy, lazyDeferred] = createAsyncStub();
+      let t = setup({
+        routes: [
+          {
+            id: "root",
+            path: "/",
+            action: true,
+            children: [
+              { id: "lazy", path: "lazy", lazy },
+              { id: "sidebar", path: "sidebar", loader: true },
+            ],
+          },
+        ],
+      });
+
+      let load = await t.fetch("/sidebar", "load");
+      await load.loaders.sidebar.resolve("SIDEBAR");
+
+      let submission = await t.fetch("/", "submission", {
+        formMethod: "post",
+        formData: createFormData({}),
+      });
+      t.shimHelper(submission.loaders, "fetch", "loader", "sidebar");
+      await t.navigate("/lazy", undefined, ["sidebar"]);
+      await submission.actions.root.resolve("ACTION");
+      await submission.loaders.sidebar.resolve("SIDEBAR AFTER ACTION");
+      expect(t.router.state.navigation.state).toBe("loading");
+
+      await lazyDeferred.resolve({ Component: () => null });
+      expect(t.router.state.navigation.state).toBe("idle");
+      expect(submission.fetcher).toMatchObject({
+        state: "idle",
+        data: "ACTION",
+      });
+      expect(load.fetcher).toMatchObject({
+        state: "idle",
+        data: "SIDEBAR AFTER ACTION",
+      });
+    });
   });
 
   describe("errors", () => {
