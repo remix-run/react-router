@@ -223,7 +223,7 @@ export const middleware: Route.MiddlewareFunction[] = [
 Client middleware runs in the browser in framework and data mode for client-side navigations and fetcher calls. Client middleware differs from server middleware because there's no HTTP Request, so it doesn't have a `Response` to bubble up. In most cases, you can just ignore the return value from `next` and return nothing from your middleware on the client:
 
 ```ts
-async function clientMiddleware({ request }, next) {
+async function clientLoggingMiddleware({ request }, next) {
   console.log(request.method, request.url);
   await next();
   console.log(`Finished ${request.method} ${request.url}`);
@@ -231,12 +231,12 @@ async function clientMiddleware({ request }, next) {
 
 // Framework mode
 export const clientMiddleware: Route.ClientMiddlewareFunction[] =
-  [clientMiddleware];
+  [clientLoggingMiddleware];
 
 // Or, Data mode
 const route = {
   path: "/",
-  middleware: [clientMiddleware],
+  middleware: [clientLoggingMiddleware],
   loader: rootLoader,
   Component: Root,
 };
@@ -486,7 +486,9 @@ export const authMiddleware = async ({
   request,
   context,
 }) => {
-  const session = await getSession(request);
+  const session = await getSession(
+    request.headers.get("Cookie"),
+  );
   const userId = session.get("userId");
 
   if (!userId) {
@@ -499,6 +501,7 @@ export const authMiddleware = async ({
 ```
 
 ```tsx filename=app/routes/protected.tsx
+import { userContext } from "~/context";
 import { authMiddleware } from "~/middleware/auth";
 
 export const middleware: Route.MiddlewareFunction[] = [
@@ -599,7 +602,7 @@ export const middleware: Route.MiddlewareFunction[] = [
 <docs-info>On the server, this approach only works for document POST requests because `context` is scoped to a request. SPA navigation submissions use separate POST/GET requests so you cannot share `context` between them. This pattern always works in `clientMiddleware`/`clientLoader`/`clientAction` because there's no separate HTTP requests.</docs-info>
 
 ```tsx
-const sharedDataContext = createContext<any>();
+const sharedDataContext = createContext<any>(null);
 
 export const middleware: Route.MiddlewareFunction[] = [
   async ({ request, context }, next) => {

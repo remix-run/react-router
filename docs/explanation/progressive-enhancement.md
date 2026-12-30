@@ -86,7 +86,7 @@ export function AddToCart({ id }) {
 
   return (
     <fetcher.Form method="post" action="/add-to-cart">
-      <input name="id" value={id} />
+      <input type="hidden" name="id" value={id} />
       <button type="submit">
         {fetcher.state === "submitting"
           ? "Adding..."
@@ -122,7 +122,7 @@ export function SearchBox() {
 This component doesn't need any state management. It just renders a form that submits to `/search`. When JavaScript loads, React Router will intercept the form submission and handle it client side. Here's the next iteration:
 
 ```tsx lines=[1,4-6,11]
-import { useNavigation } from "react-router";
+import { Form, useNavigation } from "react-router";
 
 export function SearchBox() {
   const navigation = useNavigation();
