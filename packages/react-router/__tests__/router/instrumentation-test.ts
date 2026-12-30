@@ -2078,6 +2078,130 @@ describe("instrumentation", () => {
       expect(await response.text()).toBe("INDEX");
     });
 
+    it("loads the other lazy properties after instrumented lazy middleware", async () => {
+      let spy = jest.fn();
+      let createHandler = () =>
+        createStaticHandler(
+          [
+            {
+              id: "index",
+              index: true,
+              lazy: {
+                middleware: async () => [
+                  async (_: unknown, next: MiddlewareNextFunction) => {
+                    spy("middleware");
+                    return await next();
+                  },
+                ],
+                loader: async () => () => {
+                  spy("loader");
+                  return "INDEX";
+                },
+              },
+            },
+          ],
+          {
+            instrumentations: [
+              {
+                route(route) {
+                  route.instrument({
+                    async "lazy.middleware"(load) {
+                      spy("lazy.middleware");
+                      await load();
+                    },
+                  });
+                },
+              },
+            ],
+          },
+        );
+
+      let request = new Request("http://localhost/");
+      let context: unknown;
+      await createHandler().query(request, {
+        generateMiddlewareResponse: async (query) => {
+          context = await query(request);
+          return new Response();
+        },
+      });
+      expect(spy.mock.calls).toEqual([
+        ["lazy.middleware"],
+        ["middleware"],
+        ["loader"],
+      ]);
+      expect(context).toMatchObject({ loaderData: { index: "INDEX" } });
+      spy.mockClear();
+
+      let response = await createHandler().queryRoute(request, {
+        generateMiddlewareResponse: async (queryRoute) =>
+          await queryRoute(request),
+      });
+      expect(spy.mock.calls).toEqual([
+        ["lazy.middleware"],
+        ["middleware"],
+        ["loader"],
+      ]);
+      expect(await response.text()).toBe("INDEX");
+    });
+
+    it("instruments lazy loaders once after instrumented lazy middleware", async () => {
+      let spy = jest.fn();
+      let { query } = createStaticHandler(
+        [
+          {
+            id: "index",
+            index: true,
+            lazy: {
+              middleware: async () => [
+                async (_: unknown, next: MiddlewareNextFunction) => {
+                  spy("middleware");
+                  return await next();
+                },
+              ],
+              loader: async () => () => {
+                spy("loader");
+                return "INDEX";
+              },
+            },
+          },
+        ],
+        {
+          instrumentations: [
+            {
+              route(route) {
+                route.instrument({
+                  async "lazy.middleware"(load) {
+                    spy("lazy.middleware");
+                    await load();
+                  },
+                  async "lazy.loader"(load) {
+                    spy("lazy.loader");
+                    await load();
+                  },
+                });
+              },
+            },
+          ],
+        },
+      );
+
+      let request = new Request("http://localhost/");
+      let context: unknown;
+      await query(request, {
+        generateMiddlewareResponse: async (query) => {
+          context = await query(request);
+          return new Response();
+        },
+      });
+      expect(spy.mock.calls).toEqual([
+        ["lazy.middleware"],
+        ["middleware"],
+        ["lazy.loader"],
+        ["loader"],
+      ]);
+      expect(context).toMatchObject({ loaderData: { index: "INDEX" } });
+    });
+
     it("allows instrumentation of actions", async () => {
       let spy = jest.fn();
       let { query, queryRoute } = createStaticHandler(
