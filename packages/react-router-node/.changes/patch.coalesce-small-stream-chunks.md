@@ -1,0 +1,1 @@
+Coalesce small chunks in `createReadableStreamFromReadable` so producers that emit many tiny writes (such as React DOM's Bun build in the default server entry) do not pay the full stream bridge cost for every chunk

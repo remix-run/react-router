@@ -4,10 +4,11 @@
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import {
+  createReadableStreamFromReadable,
   writeAsyncIterableToWritable,
   writeReadableStreamToWritable,
 } from "../stream";
@@ -230,6 +231,60 @@ describe("writeAsyncIterableToWritable", () => {
 });
 
 describe("createReadableStreamFromReadable", () => {
+  async function readAllChunks(stream: ReadableStream<Uint8Array>) {
+    let reader = stream.getReader();
+    let chunks: Uint8Array[] = [];
+    while (true) {
+      let { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      chunks.push(value);
+    }
+    return chunks;
+  }
+
+  it("coalesces small chunks written in the same tick", async () => {
+    let source = new PassThrough();
+    let stream = createReadableStreamFromReadable(source);
+
+    for (let i = 0; i < 1000; i++) {
+      source.write("x");
+    }
+    source.end();
+
+    let chunks = await readAllChunks(stream);
+    expect(Buffer.concat(chunks).toString()).toBe("x".repeat(1000));
+    expect(chunks.length).toBeLessThan(10);
+  });
+
+  it("flushes a small chunk without waiting for more data or end", async () => {
+    let source = new PassThrough();
+    let stream = createReadableStreamFromReadable(source);
+    let reader = stream.getReader();
+
+    source.write("hello");
+
+    let { done, value } = await withTimeout(reader.read(), 100);
+    expect(done).toBe(false);
+    expect(Buffer.from(value!).toString()).toBe("hello");
+
+    source.end();
+    await reader.read();
+  });
+
+  it("flushes buffered chunks when the source ends", async () => {
+    let source = new PassThrough();
+    let stream = createReadableStreamFromReadable(source);
+
+    source.write("a");
+    source.write("b");
+    source.end("c");
+
+    let chunks = await readAllChunks(stream);
+    expect(Buffer.concat(chunks).toString()).toBe("abc");
+  });
+
   it("does not crash when cancelling a file that fails to open", () => {
     expect(runFixtureProcess("stream-cancelled-missing-file.ts")).toEqual(
       survivedProcess,

@@ -271,6 +271,9 @@ class StreamPump {
     destroy?: (error?: Error) => void;
   };
   private controller?: ReadableStreamController<Uint8Array>;
+  private bufferedChunks: Uint8Array<ArrayBuffer>[] = [];
+  private bufferedSize = 0;
+  private flushScheduled = false;
 
   constructor(
     stream: Stream & {
@@ -308,6 +311,9 @@ class StreamPump {
   }
 
   cancel(reason?: Error) {
+    this.bufferedChunks = [];
+    this.bufferedSize = 0;
+
     if (this.stream.destroy) {
       this.stream.destroy(reason);
     }
@@ -332,10 +338,32 @@ class StreamPump {
             ? Buffer.from(chunk)
             : new Uint8Array(chunk);
 
-        let available = (this.controller.desiredSize || 0) - bytes.byteLength;
-        this.controller.enqueue(bytes);
-        if (available <= 0) {
-          this.pause();
+        // Some producers (e.g. React DOM's Bun build) emit many tiny chunks
+        // synchronously. Coalesce chunks that arrive in the same tick so
+        // each one does not pay the full ReadableStream/writable bridge
+        // cost. Large chunks, and a buffer that reaches the high water
+        // mark, are flushed immediately; anything else is flushed on the
+        // next microtask, so streaming output is never held back waiting
+        // for more data.
+        if (
+          this.bufferedChunks.length === 0 &&
+          bytes.byteLength >= this.highWaterMark
+        ) {
+          this.enqueueBytes(bytes);
+          return;
+        }
+
+        this.bufferedChunks.push(bytes);
+        this.bufferedSize += bytes.byteLength;
+
+        if (this.bufferedSize >= this.highWaterMark) {
+          this.flushBufferedChunks();
+        } else if (!this.flushScheduled) {
+          this.flushScheduled = true;
+          queueMicrotask(() => {
+            this.flushScheduled = false;
+            this.flushBufferedChunks();
+          });
         }
       } catch {
         this.controller.error(
@@ -346,6 +374,30 @@ class StreamPump {
         this.cancel();
       }
     }
+  }
+
+  private enqueueBytes(bytes: Uint8Array<ArrayBuffer>) {
+    if (!this.controller) {
+      return;
+    }
+
+    let available = (this.controller.desiredSize || 0) - bytes.byteLength;
+    this.controller.enqueue(bytes);
+    if (available <= 0) {
+      this.pause();
+    }
+  }
+
+  private flushBufferedChunks() {
+    if (!this.controller || this.bufferedChunks.length === 0) {
+      return;
+    }
+
+    let chunks = this.bufferedChunks;
+    this.bufferedChunks = [];
+    this.bufferedSize = 0;
+
+    this.enqueueBytes(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
   }
 
   pause() {
@@ -362,12 +414,16 @@ class StreamPump {
 
   close() {
     if (this.controller) {
+      this.flushBufferedChunks();
       this.controller.close();
       delete this.controller;
     }
   }
 
   error(error: Error) {
+    this.bufferedChunks = [];
+    this.bufferedSize = 0;
+
     if (this.controller) {
       this.controller.error(error);
       delete this.controller;
