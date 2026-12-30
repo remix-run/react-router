@@ -269,6 +269,63 @@ describe("<PrefetchPageLinks />", () => {
     ).toHaveAttribute("crossorigin", "use-credentials");
     unmount();
   });
+
+  it("encodes commas in the route ids of the data prefetch", async () => {
+    let manifestRoute = {
+      hasLoader: true,
+      hasAction: false,
+      hasErrorBoundary: false,
+    };
+    let context = mockFrameworkContext({
+      routeModules: {
+        root: { default: () => null },
+        "routes/a,b": { default: () => null },
+      },
+      manifest: {
+        ...mockFrameworkContext().manifest,
+        routes: {
+          // Opts out so that the prefetch needs a `_routes` param
+          root: {
+            ...manifestRoute,
+            id: "root",
+            path: "/",
+            module: "root.js",
+            hasClientLoader: true,
+          },
+          "routes/a,b": {
+            ...manifestRoute,
+            id: "routes/a,b",
+            parentId: "root",
+            path: "about",
+            module: "about.js",
+          },
+        },
+      },
+    });
+    let router = createMemoryRouter(
+      [
+        {
+          id: "root",
+          path: "/",
+          element: <PrefetchPageLinks page="/about" />,
+          loader: () => null,
+          children: [{ id: "routes/a,b", path: "about", loader: () => null }],
+        },
+      ],
+      { hydrationData: { loaderData: { root: null } } },
+    );
+
+    let { container, unmount } = render(
+      <FrameworkContext.Provider value={context}>
+        <RouterProvider router={router} />
+      </FrameworkContext.Provider>,
+    );
+
+    expect(
+      container.ownerDocument.querySelector("link[rel='prefetch'][as='fetch']"),
+    ).toHaveAttribute("href", "/about.data?_routes=routes%2Fa%252Cb");
+    unmount();
+  });
 });
 
 describe("<ServerRouter>", () => {

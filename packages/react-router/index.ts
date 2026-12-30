@@ -429,6 +429,7 @@ export { getTurboStreamSingleFetchDataStrategy as UNSAFE_getTurboStreamSingleFet
 /** @internal */
 export {
   decodeViaTurboStream as UNSAFE_decodeViaTurboStream,
+  encodeRoutesParam as UNSAFE_encodeRoutesParam,
   SingleFetchRedirectSymbol as UNSAFE_SingleFetchRedirectSymbol,
 } from "./lib/dom/ssr/single-fetch";
 

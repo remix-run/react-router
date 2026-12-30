@@ -13,6 +13,7 @@ import {
   routeRSCServerRequest,
 } from "../../lib/rsc/server.ssr";
 import { URL_LIMIT } from "../../lib/dom/ssr/fog-of-war";
+import { encodeRoutesParam } from "../../lib/dom/ssr/single-fetch";
 import type { MiddlewareFunction } from "../../lib/router/utils";
 import { data, redirect } from "../../lib/router/utils";
 
@@ -217,6 +218,44 @@ describe("RSC server", () => {
     expect(response.headers.get("X-Lazy-Middleware")).toBe("true");
     expect(response.headers.get("React-Router-Resource")).toBe("true");
     expect(await response.text()).toBe("Resource body");
+  });
+
+  test("only runs the loaders in the _routes param", async () => {
+    let calls: string[] = [];
+    let loader = (id: string) => () => {
+      calls.push(id);
+      return id;
+    };
+
+    await matchRSCServerRequest({
+      createTemporaryReferenceSet: () => ({}),
+      request: new Request(
+        `https://remix.run/child.rsc?${new URLSearchParams({
+          _routes: encodeRoutesParam(["routes/a,b"]),
+        })}`,
+      ),
+      routes: [
+        {
+          id: "root",
+          path: "/",
+          loader: loader("root"),
+          Component: () => null,
+          children: [
+            {
+              id: "routes/a,b",
+              path: "child",
+              loader: loader("routes/a,b"),
+              Component: () => null,
+            },
+          ],
+        },
+      ],
+      generateResponse(match) {
+        return new Response(null, { status: match.statusCode });
+      },
+    });
+
+    expect(calls).toEqual(["routes/a,b"]);
   });
 
   describe(".data suffixes", () => {
