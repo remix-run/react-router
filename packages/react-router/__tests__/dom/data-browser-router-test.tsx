@@ -39,6 +39,7 @@ import {
   useLocation,
   useNavigate,
   useNavigation,
+  useParams,
   useRouteError,
   useSearchParams,
   useSubmit,
@@ -7873,6 +7874,48 @@ function testDomRouter(
               </pre>
             </div>"
           `);
+        });
+
+        it("goes back to its own fetcher when the key becomes undefined", async () => {
+          let router = createTestRouter(
+            [
+              {
+                path: "/:id?",
+                Component() {
+                  let params = useParams();
+                  let fetcher = useFetcher({ key: params.id });
+                  return (
+                    <>
+                      <Link to="/">Home</Link>
+                      <button
+                        onClick={() => fetcher.load(`/echo?id=${params.id}`)}
+                      >
+                        Load Fetcher
+                      </button>
+                      <p>{`id:${params.id}`}</p>
+                      <p>{`data:${fetcher.data}`}</p>
+                    </>
+                  );
+                },
+              },
+              {
+                path: "/echo",
+                loader: ({ request }) => request.url,
+              },
+            ],
+            { window: getWindow("/a") },
+          );
+          render(<RouterProvider router={router} />);
+
+          await waitFor(() => screen.getByText("id:a"));
+          fireEvent.click(screen.getByText("Load Fetcher"));
+          await waitFor(() =>
+            screen.getByText("data:http://localhost/echo?id=a"),
+          );
+
+          fireEvent.click(screen.getByText("Home"));
+          await waitFor(() => screen.getByText("id:undefined"));
+          expect(screen.getByText("data:undefined")).toBeDefined();
         });
 
         it("exposes fetcher keys via useFetchers", async () => {
