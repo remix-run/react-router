@@ -4,7 +4,7 @@ title: Error Boundaries
 
 # Error Boundaries
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 To avoid rendering an empty page to users, route modules will automatically catch errors in your code and render the closest `ErrorBoundary`.
 
@@ -216,7 +216,7 @@ The following table shows which error boundary will render given the origin of t
 
 ## Error Sanitization
 
-[modes: framework]
+[modes: framework, rsc]
 
 In Framework Mode when building for production, any errors that happen on the server are automatically sanitized before being sent to the browser to prevent leaking any sensitive server information (like stack traces).
 
@@ -224,5 +224,8 @@ This means that a thrown `Error` will have a generic message and no stack trace 
 
 Also note that data sent with `throw data(yourData)` is not sanitized as the data there is intended to be rendered.
 
+RSC Framework Mode and RSC Data Mode sanitize production errors too, with a different generic message for client and server error boundaries. See [Sanitized Errors][rsc-sanitized-errors].
+
 [picking-a-mode]: ../start/modes
 [type-safety]: ../explanation/type-safety
+[rsc-sanitized-errors]: ../start/rsc/error-handling#sanitized-errors

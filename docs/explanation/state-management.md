@@ -4,7 +4,7 @@ title: State Management
 
 # State Management
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 State management in React typically involves maintaining a synchronized cache of server data on the client side. However, when using React Router as your framework, most of the traditional caching solutions become redundant because of how it inherently handles data synchronization.
 

@@ -5,7 +5,7 @@ order: 7
 
 # Pending UI
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Introduction
 

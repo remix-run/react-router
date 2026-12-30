@@ -4,7 +4,7 @@ title: React Transitions
 
 # React Transitions
 
-[MODES: framework, data, declarative]
+[MODES: framework, data, declarative, rsc]
 
 [React 18][react-18] introduced the concept of "transitions" which allow you to differentiate urgent from non-urgent UI updates. To learn more about React Transitions and "concurrent rendering" Please refer to React's official documentation:
 

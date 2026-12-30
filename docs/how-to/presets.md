@@ -6,6 +6,8 @@ title: Presets
 
 [MODES: framework]
 
+<docs-info>This isn't supported in RSC Framework Mode. See [RSC Limitations](../start/rsc/limitations).</docs-info>
+
 The [React Router config][react-router-config] supports a `presets` option to ease integration with other tools and hosting providers.
 
 [Presets][preset-type] can only do two things:

@@ -4,7 +4,7 @@ title: Backend For Frontend
 
 # Backend For Frontend
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 While React Router can serve as your fullstack application, it also fits perfectly into the "Backend for Frontend" architecture.
 

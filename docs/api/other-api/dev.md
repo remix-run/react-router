@@ -4,7 +4,7 @@ title: "@react-router/dev (CLI)"
 
 # React Router CLI
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 The React Router CLI comes from the `@react-router/dev` package. Make sure it is in your `package.json` `devDependencies` so it doesn't get deployed to your server.
 

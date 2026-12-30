@@ -178,6 +178,39 @@ const globalVar = (typeof globalThis !== "undefined" ? globalThis : global) as {
 const ServerStorage = (globalVar.___reactRouterServerStorage___ ??=
   new AsyncLocalStorage<ServerContext>());
 
+/**
+ * Returns the [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
+ * React Router is handling. Use it to read the URL, headers, or cookies from
+ * Server Functions and server components, which don't receive a `request`
+ * argument. It also works in loaders, actions, resource routes, and
+ * middleware.
+ *
+ * The request's URL has the `.rsc` suffix of data requests removed, so it
+ * matches the URL the user is on. Its method is the method of the incoming
+ * request, so server components rendered in response to a form submission or a
+ * Server Function call see the `POST` request.
+ *
+ * Throws when called outside of a request, for example at module scope.
+ *
+ * @example
+ * "use server";
+ * import { unstable_getRequest as getRequest } from "react-router";
+ * import { getSession } from "./sessions";
+ *
+ * export async function addToCart(formData: FormData) {
+ *   let session = await getSession(getRequest().headers.get("Cookie"));
+ *   let userId = session.get("userId");
+ *   if (!userId) throw new Error("Unauthorized");
+ *   // ...
+ * }
+ *
+ * @name unstable_getRequest
+ * @public
+ * @category RSC
+ * @mode rsc
+ * @returns The [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
+ * for the current request.
+ */
 export function getRequest() {
   const ctx = ServerStorage.getStore();
 
@@ -227,8 +260,7 @@ export function getRequest() {
  * @name unstable_responseHeaders
  * @public
  * @category RSC
- * @mode data
- * @mode framework
+ * @mode rsc
  * @returns The outgoing response {@link Headers} for the current request.
  */
 export function responseHeaders(): Headers {
@@ -265,8 +297,7 @@ export function responseHeaders(): Headers {
  * @name unstable_responseStatus
  * @public
  * @category RSC
- * @mode data
- * @mode framework
+ * @mode rsc
  * @param status The HTTP status code, from 200 to 599 excluding redirects and
  * statuses without a body (204, 205).
  * @returns {void}
@@ -439,6 +470,13 @@ type RSCRouteConfigEntryBase = {
   shouldRevalidate?: ShouldRevalidateFunction;
 };
 
+/**
+ * A route in an {@link unstable_RSCRouteConfig}. It takes the same route module
+ * exports as a `lazy` route module, plus `id`, `path`, `index`, and `children`.
+ *
+ * @name unstable_RSCRouteConfigEntry
+ * @category Types
+ */
 export type RSCRouteConfigEntry = RSCRouteConfigEntryBase & {
   id: string;
   path?: string;
@@ -465,12 +503,41 @@ export type RSCRouteConfigEntry = RSCRouteConfigEntryBase & {
       }
   );
 
+/**
+ * The route config passed to {@link unstable_matchRSCServerRequest} in RSC
+ * Data Mode. Each entry needs an `id`, and either a `Component` or a `lazy`
+ * function that imports a route module.
+ *
+ * @example
+ * import type { unstable_RSCRouteConfig as RSCRouteConfig } from "react-router";
+ *
+ * export const routes = [
+ *   {
+ *     id: "root",
+ *     path: "",
+ *     lazy: () => import("./root/route"),
+ *     children: [
+ *       { id: "home", index: true, lazy: () => import("./home/route") },
+ *     ],
+ *   },
+ * ] satisfies RSCRouteConfig;
+ *
+ * @name unstable_RSCRouteConfig
+ * @category Types
+ */
 export type RSCRouteConfig = Array<RSCRouteConfigEntry>;
 
 type RSCRouteDataMatch = Omit<RouteMatch, "route"> & {
   route: RSCRouteConfigEntry;
 };
 
+/**
+ * A route as sent to the client in an RSC payload, with its rendered
+ * elements and client exports.
+ *
+ * @name unstable_RSCRouteManifest
+ * @category Types
+ */
 export type RSCRouteManifest = {
   clientAction?: ClientActionFunction;
   clientLoader?: ClientLoaderFunction;
@@ -498,12 +565,26 @@ export type RSCRouteManifest = {
   shouldRevalidate?: ShouldRevalidateFunction;
 };
 
+/**
+ * A matched route in an {@link unstable_RSCRenderPayload}.
+ *
+ * @name unstable_RSCRouteMatch
+ * @category Types
+ */
 export type RSCRouteMatch = RSCRouteManifest & {
   params: Params;
   pathname: string;
   pathnameBase: string;
 };
 
+/**
+ * The RSC payload for a document or navigation request. It carries the
+ * matched routes with their rendered elements, loader and action data,
+ * errors, and the location.
+ *
+ * @name unstable_RSCRenderPayload
+ * @category Types
+ */
 export type RSCRenderPayload = {
   type: "render";
   actionData: Record<string, any> | null;
@@ -522,6 +603,13 @@ export type RSCRenderPayload = {
   formState?: ReactFormState;
 };
 
+/**
+ * The RSC payload for a route discovery request. It carries the routes to
+ * add to the client router.
+ *
+ * @name unstable_RSCManifestPayload
+ * @category Types
+ */
 export type RSCManifestPayload = {
   type: "manifest";
   // Routes we should patch into the router for subsequent navigations.
@@ -545,32 +633,76 @@ export type RSCRedirectPayload = {
   actionResult?: Promise<unknown>;
 };
 
+/**
+ * The payload {@link unstable_matchRSCServerRequest} encodes into the RSC
+ * response. Check `type` to tell the variants apart: `"render"`, `"manifest"`,
+ * `"action"` (a Server Function result), or `"redirect"`.
+ *
+ * @name unstable_RSCPayload
+ * @category Types
+ */
 export type RSCPayload =
   | RSCRenderPayload
   | RSCManifestPayload
   | RSCActionPayload
   | RSCRedirectPayload;
 
+/**
+ * The `match` passed to the `generateResponse` option of
+ * {@link unstable_matchRSCServerRequest}: the payload to encode, and the
+ * status code and headers to send with it.
+ *
+ * @name unstable_RSCMatch
+ * @category Types
+ */
 export type RSCMatch = {
   statusCode: number;
   headers: Headers;
   payload: RSCPayload;
 };
 
+/**
+ * Your RSC bundler's `decodeAction` function, used for Server Functions
+ * submitted by forms before JavaScript loads.
+ *
+ * @name unstable_DecodeActionFunction
+ * @category Types
+ */
 export type DecodeActionFunction = (
   formData: FormData,
 ) => Promise<() => Promise<unknown>>;
 
+/**
+ * Your RSC bundler's `decodeFormState` function, used to return
+ * `useActionState` state for forms submitted before JavaScript loads.
+ *
+ * @name unstable_DecodeFormStateFunction
+ * @category Types
+ */
 export type DecodeFormStateFunction = (
   result: unknown,
   formData: FormData,
 ) => Promise<ReactFormState | undefined>;
 
+/**
+ * Your RSC bundler's `decodeReply` function, used to decode Server Function
+ * arguments.
+ *
+ * @name unstable_DecodeReplyFunction
+ * @category Types
+ */
 export type DecodeReplyFunction = (
   reply: FormData | string,
   options: { temporaryReferences: unknown },
 ) => Promise<unknown[]>;
 
+/**
+ * Your RSC bundler's `loadServerAction` function, used to load a Server
+ * Function by ID.
+ *
+ * @name unstable_LoadServerActionFunction
+ * @category Types
+ */
 export type LoadServerActionFunction = (id: string) => Promise<Function>;
 
 export type RouteDiscovery =
@@ -600,37 +732,43 @@ export type RouteDiscovery =
  * import {
  *   createTemporaryReferenceSet,
  *   decodeAction,
+ *   decodeFormState,
  *   decodeReply,
  *   loadServerAction,
  *   renderToReadableStream,
  * } from "@vitejs/plugin-rsc/rsc";
  * import { unstable_matchRSCServerRequest as matchRSCServerRequest } from "react-router";
+ * import { routes } from "./routes";
  *
- * matchRSCServerRequest({
- *   createTemporaryReferenceSet,
- *   decodeAction,
- *   decodeFormState,
- *   decodeReply,
- *   loadServerAction,
- *   request,
- *   routes: routes(),
- *   generateResponse(match, options) {
- *     return new Response(
- *       renderToReadableStream(match.payload, options),
- *       {
+ * export function fetchServer(request: Request) {
+ *   return matchRSCServerRequest({
+ *     createTemporaryReferenceSet,
+ *     decodeAction,
+ *     decodeFormState,
+ *     decodeReply,
+ *     loadServerAction,
+ *     request,
+ *     routes,
+ *     generateResponse(match, options) {
+ *       return new Response(renderToReadableStream(match.payload, options), {
  *         status: match.statusCode,
  *         headers: match.headers,
- *       }
- *     );
- *   },
- * });
+ *       });
+ *     },
+ *   });
+ * }
  *
  * @name unstable_matchRSCServerRequest
  * @public
  * @category RSC
- * @mode data
+ * @mode rsc
  * @param opts Options
- * @param opts.allowedActionOrigins Origin patterns that are allowed to execute actions.
+ * @param opts.allowedActionOrigins Hosts, other than the request's own origin,
+ * that may submit actions and Server Functions, such as `"example.com"`. Use
+ * `*` to match one subdomain level and `**` to match any number. A form
+ * submission or Server Function call whose `Origin` header matches neither the
+ * request URL's origin nor one of these patterns gets a `400` response without
+ * running any route code.
  * @param opts.basename The basename to use when matching the request.
  * @param opts.createTemporaryReferenceSet A function that returns a temporary
  * reference set for the request, used to track temporary references in the [RSC](https://react.dev/reference/rsc/server-components)
@@ -645,16 +783,21 @@ export type RouteDiscovery =
  * implementation for invocation by the router.
  * @param opts.generateResponse A function responsible for using your
  * `renderToReadableStream` to generate a [`Response`](https://developer.mozilla.org/en-US/docs/Web/API/Response)
- * encoding the {@link unstable_RSCPayload}. Pass its `options` (`onError`,
- * `signal`, and `temporaryReferences`) through to `renderToReadableStream` so
- * `streamTimeout` and request aborts take effect.
+ * encoding the {@link unstable_RSCPayload}. It receives the `match`
+ * (`payload`, `statusCode`, `headers`) and an `options` object
+ * (`onError`, `signal`, `temporaryReferences`). Pass `options` to
+ * `renderToReadableStream`: React Router's `onError` turns redirects and
+ * `Response`s thrown while rendering server components into the response's
+ * status and headers, and `signal` applies `streamTimeout` and request aborts.
  * @param opts.loadServerAction Your `react-server-dom-xyz/server`'s
  * `loadServerAction` function, used to load a server action by ID.
  * @param opts.clientVersion A version derived from the client build output used
  * to detect stale clients during lazy route discovery.
- * @param opts.onError An optional error handler that will be called with any
- * errors that occur during the request processing. Defaults to logging errors
- * with `console.error` unless the request was aborted.
+ * @param opts.onError An optional error handler, called with errors thrown from
+ * loaders, actions, middleware, resource routes, Server Functions, and while
+ * rendering server components, and with rejected cross-origin submissions.
+ * Each error is reported once. Defaults to logging errors with `console.error`
+ * unless the request was aborted.
  * @param opts.request The [`Request`](https://developer.mozilla.org/en-US/docs/Web/API/Request)
  * to match against.
  * @param opts.requestContext An instance of {@link RouterContextProvider}

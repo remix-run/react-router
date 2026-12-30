@@ -5,7 +5,7 @@ order: 6
 
 # Actions
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Introduction
 

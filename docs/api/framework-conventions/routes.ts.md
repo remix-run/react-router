@@ -5,7 +5,7 @@ order: 2
 
 # routes.ts
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Summary
 

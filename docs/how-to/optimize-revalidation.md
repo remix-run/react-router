@@ -4,7 +4,7 @@ title: Revalidation Optimization
 
 # Revalidation Optimization
 
-[MODES: framework, data]
+[MODES: framework, data, rsc]
 
 After a mutation or some navigations, React Router re-runs loaders so
 the UI stays in sync with the server. That default is the right

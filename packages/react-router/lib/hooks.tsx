@@ -134,6 +134,7 @@ export function useHref(
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns Whether the component is within a {@link Router} context
  */
 export function useInRouterContext(): boolean {
@@ -761,6 +762,9 @@ export function useResolvedPath(
  *
  * @public
  * @category Hooks
+ * @mode framework
+ * @mode data
+ * @mode declarative
  * @param routes An array of {@link RouteObject}s that define the route hierarchy
  * @param locationArg An optional {@link Location} object or pathname string to
  * use instead of the current {@link Location}
@@ -1554,6 +1558,7 @@ type UseNavigationResultStates = {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The current {@link Navigation} object
  */
 export function useNavigation(): UseNavigationResult {
@@ -1596,6 +1601,7 @@ export function useNavigation(): UseNavigationResult {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns An object with a `revalidate` function and the current revalidation
  * `state`
  */
@@ -1647,6 +1653,7 @@ export function useRevalidator(): {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns An array of {@link UIMatch | UI matches} for the current route hierarchy
  */
 export function useMatches(): UIMatch[] {
@@ -1679,6 +1686,7 @@ export function useMatches(): UIMatch[] {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The data returned from the route's [`loader`](../../start/framework/route-module#loader) or [`clientLoader`](../../start/framework/route-module#clientloader) function
  */
 export function useLoaderData<T = any>(): SerializeFrom<T> {
@@ -1715,6 +1723,7 @@ export function useLoaderData<T = any>(): SerializeFrom<T> {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param routeId The ID of the route to return loader data from
  * @returns The data returned from the specified route's [`loader`](../../start/framework/route-module#loader)
  * function, or `undefined` if not found
@@ -1754,6 +1763,7 @@ export function useRouteLoaderData<T = any>(
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The data returned from the route's [`action`](../../start/framework/route-module#action)
  * function, or `undefined` if no [`action`](../../start/framework/route-module#action)
  * has been called
@@ -1783,6 +1793,7 @@ export function useActionData<T = any>(): SerializeFrom<T> | undefined {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The error that was thrown during route [loading](../../start/framework/route-module#loader),
  * [`action`](../../start/framework/route-module#action) execution, or rendering
  */
@@ -1819,6 +1830,7 @@ export function useRouteError(): unknown {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The resolved value from the nearest {@link Await} component
  */
 export function useAsyncValue(): unknown {
@@ -1853,6 +1865,7 @@ export function useAsyncValue(): unknown {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The error that was thrown in the nearest {@link Await} component
  */
 export function useAsyncError(): unknown {
@@ -1969,6 +1982,7 @@ let blockerId = 0;
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param shouldBlock Either a boolean or a function returning a boolean which
  * indicates whether the navigation should be blocked. The function format
  * receives a single object parameter containing the `currentLocation`,
@@ -2148,6 +2162,7 @@ type UseRoute<RouteId extends keyof RouteModules | unknown> = {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param args An optional route ID. Omit it to read the current route.
  * @returns An object with the route's `handle`, `loaderData`, and
  * `actionData`, or `undefined` if the specified route is not matched.
@@ -2270,6 +2285,7 @@ function toRouterStateMatch(match: DataRouteMatch): unstable_RouterStateMatch {
  * @category Hooks
  * @mode framework
  * @mode data
+ * @mode rsc
  * @returns The current router state with `active` and `pending` variants
  */
 export function useRouterState(): unstable_RouterState {

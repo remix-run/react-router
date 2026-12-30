@@ -154,6 +154,7 @@ export const createSession: CreateSessionFunction = <
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param object The value to check.
  * @returns `true` if the value is a React Router {@link Session} object;
  * otherwise, `false`.
@@ -167,6 +168,7 @@ export type IsSessionFunction = (object: any) => object is Session;
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param object The value to check.
  * @returns `true` if the value is a React Router {@link Session} object;
  * otherwise, `false`.

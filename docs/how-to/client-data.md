@@ -4,7 +4,7 @@ title: Client Data
 
 # Client Data
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 You can fetch and mutate data directly in the browser using `clientLoader` and `clientAction` functions.
 

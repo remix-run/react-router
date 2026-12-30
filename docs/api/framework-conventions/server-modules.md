@@ -6,6 +6,9 @@ title: .server modules
 
 [MODES: framework]
 
+<docs-info>RSC Framework Mode doesn't support this convention. Use `"server-only"` and `"client-only"` imports instead. See [`.server` and `.client` Modules](../../start/rsc/route-module#server-and-client-modules).</docs-info>
+
+
 ## Summary
 
 Server-only modules that are excluded from client bundles and only run on the server.

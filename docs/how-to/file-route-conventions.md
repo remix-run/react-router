@@ -4,7 +4,7 @@ title: File Route Conventions
 
 # File Route Conventions
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 The `@react-router/fs-routes` package enables file-convention based route config.
 

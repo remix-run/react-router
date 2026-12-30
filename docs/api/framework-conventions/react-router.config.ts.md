@@ -5,7 +5,10 @@ order: 3
 
 # react-router.config.ts
 
-[MODES: framework]
+[MODES: framework, rsc]
+
+<docs-info>RSC Framework Mode doesn't support every option on this page. See [RSC Limitations](../../start/rsc/limitations#config).</docs-info>
+
 
 ## Summary
 

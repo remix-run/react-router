@@ -14,6 +14,8 @@ React Router catches errors in your route modules and sends them to [error bound
 
 To access these caught errors on the server, use the `handleError` export of the server entry module.
 
+<docs-info>In RSC Framework Mode, there's no `entry.server.tsx`. Pass an `onError` function to `unstable_matchRSCServerRequest` in `entry.rsc.tsx` instead. See [Logging Errors](../start/rsc/error-handling#logging-errors).</docs-info>
+
 ### 1. Reveal the server entry
 
 If you don't see [`entry.server.tsx`][entryserver] in your app directory, you're using a default entry. Reveal it with this cli command:

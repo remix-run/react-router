@@ -6,6 +6,8 @@ title: Instrumentation
 
 [MODES: framework, data]
 
+<docs-info>This isn't supported in RSC Framework Mode. See [RSC Limitations](../start/rsc/limitations).</docs-info>
+
 Instrumentation allows you to add logging, error reporting, and performance tracing to your React Router application without modifying your actual route handlers. This enables comprehensive observability solutions for production applications on both the server and client.
 
 ## Overview

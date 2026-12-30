@@ -1337,6 +1337,9 @@ export type RouteProps = PathRouteProps | LayoutRouteProps | IndexRouteProps;
  *
  * @public
  * @category Components
+ * @mode framework
+ * @mode data
+ * @mode declarative
  * @param props Props
  * @param {PathRouteProps.action} props.action n/a
  * @param {PathRouteProps.caseSensitive} props.caseSensitive n/a
@@ -1553,6 +1556,9 @@ export interface RoutesProps {
  *
  * @public
  * @category Components
+ * @mode framework
+ * @mode data
+ * @mode declarative
  * @param props Props
  * @param {RoutesProps.children} props.children n/a
  * @param {RoutesProps.location} props.location n/a
@@ -1765,6 +1771,7 @@ interface AwaitPromiseProps<Resolve> extends Omit<
  * @category Components
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param props Props
  * @param {AwaitProps.children} props.children n/a
  * @param {AwaitProps.errorElement} props.errorElement n/a
@@ -2139,6 +2146,9 @@ export const createRoutesFromElements = createRoutesFromChildren;
  *
  * @public
  * @category Utils
+ * @mode framework
+ * @mode data
+ * @mode declarative
  * @param matches The array of {@link RouteMatch | route matches} to render
  * @returns A React element that renders the matched routes or `null` if no matches
  */

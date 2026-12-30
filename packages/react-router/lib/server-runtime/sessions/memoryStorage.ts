@@ -24,6 +24,7 @@ interface MemorySessionStorageOptions {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param options Options for creating the in-memory session storage.
  * @returns A {@link SessionStorage} object that stores session data in memory.
  */

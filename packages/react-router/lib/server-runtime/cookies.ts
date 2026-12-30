@@ -74,6 +74,7 @@ export interface Cookie {
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param name The name of the cookie.
  * @param cookieOptions Options for parsing and serializing the cookie.
  * @returns A {@link Cookie} object for parsing and serializing the cookie.
@@ -139,6 +140,7 @@ export const createCookie = (
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param object The value to check.
  * @returns `true` if the value is a React Router {@link Cookie} object;
  * otherwise, `false`.
@@ -152,6 +154,7 @@ export type IsCookieFunction = (object: any) => object is Cookie;
  * @category Utils
  * @mode framework
  * @mode data
+ * @mode rsc
  * @param object The value to check.
  * @returns `true` if the value is a React Router {@link Cookie} object;
  * otherwise, `false`.

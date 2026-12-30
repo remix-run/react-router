@@ -4,7 +4,7 @@ title: HTTP Headers
 
 # HTTP Headers
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Reading request headers
 

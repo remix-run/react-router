@@ -5,7 +5,7 @@ order: 2
 
 # Routing
 
-[MODES: framework]
+[MODES: framework, rsc]
 
 ## Configuring Routes
 

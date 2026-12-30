@@ -4,7 +4,9 @@ title: Pre-Rendering
 
 # Pre-Rendering
 
-[MODES: framework]
+[MODES: framework, rsc]
+
+<docs-info>Pre-rendering also works in RSC Framework Mode, where each page also gets a `.rsc` file for client navigations. With `ssr: false`, only pre-rendered pages can render. See [RSC Rendering Strategies](../start/rsc/rendering).</docs-info>
 
 Pre-Rendering allows you to speed up page loads for static content by rendering pages at build time instead of at runtime.
 
