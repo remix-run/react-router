@@ -1988,6 +1988,21 @@ export function stripBasename(
   return pathname.slice(startIndex) || "/";
 }
 
+// Strip the basename from a redirect location, which may have a search and hash.
+// `stripBasename` only handles pathnames, so `/base?q=1` must be split first.
+// Locations outside of the basename are returned as-is.
+export function stripBasenameFromRedirect(
+  location: string,
+  basename: string,
+): string {
+  let end = location.search(/[?#]/);
+  let pathname = end === -1 ? location : location.slice(0, end);
+  let stripped = stripBasename(pathname, basename);
+  return stripped == null
+    ? location
+    : stripped + location.slice(pathname.length);
+}
+
 export function prependBasename({
   basename,
   pathname,

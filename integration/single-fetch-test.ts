@@ -3210,6 +3210,36 @@ test.describe("single-fetch", () => {
     expect(await app.getHtml("#target")).toContain("Target");
   });
 
+  test("processes redirects to the basename root with a query string", async ({
+    page,
+  }) => {
+    let fixture = await createFixture({
+      files: {
+        ...files,
+        "react-router.config.ts": reactRouterConfig({
+          basename: "/base",
+        }),
+        "app/routes/data.tsx": js`
+          import { redirect } from 'react-router';
+          export function loader() {
+            throw redirect('/?from=data');
+          }
+          export default function Component() {
+            return null
+          }
+        `,
+      },
+    });
+
+    let appFixture = await createAppFixture(fixture);
+    let app = new PlaywrightFixture(appFixture, page);
+    await app.goto("/base/");
+    await app.clickLink("/base/data");
+    await expect(page.getByText("Index")).toBeVisible();
+    let url = new URL(page.url());
+    expect(url.pathname + url.search).toBe("/base?from=data");
+  });
+
   test("processes redirects returned outside of react router", async ({
     page,
   }) => {

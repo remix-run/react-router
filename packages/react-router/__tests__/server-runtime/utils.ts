@@ -33,6 +33,7 @@ export function mockServerBuild(
     }
   >,
   opts: {
+    basename?: string;
     future?: Partial<FutureConfig>;
     handleError?: HandleErrorFunction;
     handleDocumentRequest?: HandleDocumentRequestFunction;
@@ -42,6 +43,7 @@ export function mockServerBuild(
 ): ServerBuild {
   return {
     ssr: true,
+    basename: opts.basename,
     future: {
       ...opts.future,
     },

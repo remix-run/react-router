@@ -39,6 +39,7 @@ import {
   redirectDocument as baseRedirectDocument,
   replace as baseReplace,
   stripBasename,
+  stripBasenameFromRedirect,
 } from "../router/utils";
 import { getDocumentHeadersImpl } from "../server-runtime/headers";
 import { sanitizeError } from "../server-runtime/errors";
@@ -1524,7 +1525,7 @@ function generateRedirectResponse(
   let redirect = response.headers.get("Location")!;
 
   if (isDataRequest && basename) {
-    redirect = stripBasename(redirect, basename) || redirect;
+    redirect = stripBasenameFromRedirect(redirect, basename);
   }
 
   let payload: RSCRedirectPayload = {
