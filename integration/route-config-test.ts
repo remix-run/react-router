@@ -272,6 +272,251 @@ test.describe("route config", () => {
           "Test route",
         );
       });
+
+      test("builds when routes.ts uses tsconfig.json paths aliases and transitive imports", async () => {
+        let cwd = await createProject(
+          {
+            "tsconfig.base.json": `{
+              // JSONC base config with trailing comma
+              "compilerOptions": {
+                "paths": {
+                  "~/*": ["./app/*"],
+                  "@shared/*": ["./shared/*"],
+                },
+              },
+            }`,
+            "tsconfig.json": `{
+              "extends": "./tsconfig.base.json",
+              "include": ["env.d.ts", "**/*.ts", "**/*.tsx", ".react-router/types/**/*"],
+              "compilerOptions": {
+                "lib": ["DOM", "DOM.Iterable", "ES2022"],
+                "jsx": "react-jsx",
+                "noEmit": true,
+              },
+            }`,
+            "shared/route-ids.ts": js`
+              export const AUTH_ROUTE_ID = "aliased-auth-route";
+            `,
+            "app/features/auth/routes.ts": js`
+              import { route } from "@react-router/dev/routes";
+              import { AUTH_ROUTE_ID } from "@shared/route-ids";
+
+              export const authRoutes = [
+                route("login", "features/auth/login.tsx", { id: AUTH_ROUTE_ID }),
+              ];
+            `,
+            "app/features/auth/login.tsx": js`
+              export default function Login() {
+                return <div>Aliased Login Route</div>;
+              }
+            `,
+            "app/features/dashboard/index.ts": js`
+              import { route } from "@react-router/dev/routes";
+
+              export const dashboardRoutes = [
+                route("dashboard", "features/dashboard/page.tsx"),
+              ];
+            `,
+            "app/features/dashboard/page.tsx": js`
+              export default function Dashboard() {
+                return <div>Aliased Dashboard Route</div>;
+              }
+            `,
+            "app/routes.ts": js`
+              import { type RouteConfig } from "@react-router/dev/routes";
+              import { authRoutes } from "~/features/auth/routes";
+              import { dashboardRoutes } from "~/features/dashboard";
+
+              export default [
+                ...authRoutes,
+                ...dashboardRoutes,
+              ] satisfies RouteConfig;
+            `,
+          },
+          templateName,
+        );
+
+        let buildResult = build({ cwd });
+        expect(buildResult.stderr.toString()).toBe("");
+        expect(buildResult.status).toBe(0);
+
+        let serverBuild = await fs.readFile(
+          path.join(cwd, "build/server/index.js"),
+          "utf8",
+        );
+        expect(serverBuild).toContain("aliased-auth-route");
+        expect(serverBuild).toContain("Aliased Login Route");
+        expect(serverBuild).toContain("Aliased Dashboard Route");
+      });
+
+      test("builds when routes.ts uses Vite resolve.alias", async () => {
+        let cwd = await createProject(
+          {
+            "vite.config.ts": js`
+              import path from "node:path";
+              import { defineConfig } from "vite";
+              import { reactRouter } from "@react-router/dev/vite";
+
+              export default defineConfig({
+                resolve: {
+                  alias: [
+                    {
+                      find: "@custom",
+                      replacement: path.resolve(import.meta.dirname, "custom-routes"),
+                    },
+                    {
+                      find: /^@regex\/(.*)/,
+                      replacement: path.resolve(import.meta.dirname, "regex-routes/$1"),
+                    },
+                  ],
+                },
+                plugins: [reactRouter()],
+              });
+            `,
+            "custom-routes/billing.ts": js`
+              import { route } from "@react-router/dev/routes";
+
+              export const billingRoutes = [
+                route("billing", "routes/billing.tsx"),
+              ];
+            `,
+            "regex-routes/settings.ts": js`
+              import { route } from "@react-router/dev/routes";
+
+              export const settingsRoutes = [
+                route("settings", "routes/settings.tsx"),
+              ];
+            `,
+            "app/routes/billing.tsx": js`
+              export default function Billing() {
+                return <div>Billing Route</div>;
+              }
+            `,
+            "app/routes/settings.tsx": js`
+              export default function Settings() {
+                return <div>Settings Route</div>;
+              }
+            `,
+            "app/routes.ts": js`
+              import { type RouteConfig } from "@react-router/dev/routes";
+              import { billingRoutes } from "@custom/billing";
+              import { settingsRoutes } from "@regex/settings";
+
+              export default [
+                ...billingRoutes,
+                ...settingsRoutes,
+              ] satisfies RouteConfig;
+            `,
+          },
+          templateName,
+        );
+
+        let buildResult = build({ cwd });
+        expect(buildResult.stderr.toString()).toBe("");
+        expect(buildResult.status).toBe(0);
+
+        let serverBuild = await fs.readFile(
+          path.join(cwd, "build/server/index.js"),
+          "utf8",
+        );
+        expect(serverBuild).toContain("Billing Route");
+        expect(serverBuild).toContain("Settings Route");
+      });
+
+      test("fails the build with a clear error when routes.ts imports a missing path alias", async () => {
+        let cwd = await createProject(
+          {
+            "app/routes.ts": js`
+              import { missing } from "~/does-not-exist";
+              export default missing;
+            `,
+          },
+          templateName,
+        );
+
+        let buildResult = build({ cwd });
+        expect(buildResult.status).toBe(1);
+        expect(buildResult.stderr.toString()).toContain(
+          'Route config in "routes.ts" is invalid.',
+        );
+      });
+    });
+  });
+
+  test.describe("RSC Framework", () => {
+    test.skip(({ browserName }) => browserName !== "chromium");
+
+    test("builds when routes.ts uses tsconfig.json paths and Vite resolve.alias", async () => {
+      let cwd = await createProject(
+        {
+          "vite.config.ts": js`
+            import path from "node:path";
+            import { defineConfig } from "vite";
+            import { unstable_reactRouterRSC as reactRouterRSC } from "@react-router/dev/vite";
+            import react from "@vitejs/plugin-react";
+            import rsc from "@vitejs/plugin-rsc";
+
+            export default defineConfig({
+              resolve: {
+                alias: {
+                  "@rsc-alias": path.resolve(import.meta.dirname, "rsc-extra"),
+                },
+              },
+              plugins: [
+                // @ts-ignore
+                reactRouterRSC({ __runningWithinTheReactRouterMonoRepo: true }),
+                react(),
+                rsc(),
+              ],
+            });
+          `,
+          "app/feature-routes.ts": js`
+            import { route } from "@react-router/dev/routes";
+
+            export const featureRoutes = [
+              route("rsc-tsconfig", "routes/rsc-tsconfig.tsx"),
+            ];
+          `,
+          "rsc-extra/extra-routes.ts": js`
+            import { route } from "@react-router/dev/routes";
+
+            export const extraRoutes = [
+              route("rsc-alias", "routes/rsc-alias.tsx"),
+            ];
+          `,
+          "app/routes/rsc-tsconfig.tsx": js`
+            export function ServerComponent() {
+              return <div>RSC Tsconfig Route</div>;
+            }
+          `,
+          "app/routes/rsc-alias.tsx": js`
+            export function ServerComponent() {
+              return <div>RSC Alias Route</div>;
+            }
+          `,
+          "app/routes.ts": js`
+            import { type RouteConfig } from "@react-router/dev/routes";
+            import { featureRoutes } from "~/feature-routes";
+            import { extraRoutes } from "@rsc-alias/extra-routes";
+
+            export default [
+              ...featureRoutes,
+              ...extraRoutes,
+            ] satisfies RouteConfig;
+          `,
+        },
+        "rsc-vite-framework",
+      );
+
+      let buildResult = build({ cwd });
+      expect(buildResult.status).toBe(0);
+
+      let serverBuild = await fs.readFile(
+        path.join(cwd, "build/server/index.js"),
+        "utf8",
+      );
+      expect(serverBuild).toContain('"routes/rsc-tsconfig"');
+      expect(serverBuild).toContain('"routes/rsc-alias"');
     });
   });
 });

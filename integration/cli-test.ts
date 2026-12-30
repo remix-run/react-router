@@ -355,6 +355,98 @@ test.describe("cli", () => {
     expect(status).toBe(0);
   });
 
+  test("routes resolves tsconfig.json paths and Vite resolve.alias in routes.ts", async () => {
+    const cwd = await createProject({
+      "vite.config.ts": dedent`
+        import path from "node:path";
+        import { defineConfig } from "vite";
+        import { reactRouter } from "@react-router/dev/vite";
+
+        export default defineConfig({
+          resolve: {
+            alias: {
+              "@cli-alias": path.resolve(import.meta.dirname, "cli-extra"),
+            },
+          },
+          plugins: [reactRouter()],
+        });
+      `,
+      "app/ts-routes.ts": dedent`
+        import { route } from "@react-router/dev/routes";
+        export const tsRoutes = [route("from-tsconfig", "routes/ts.tsx")];
+      `,
+      "cli-extra/vite-routes.ts": dedent`
+        import { route } from "@react-router/dev/routes";
+        export const viteRoutes = [route("from-vite", "routes/vite.tsx")];
+      `,
+      "app/routes.ts": dedent`
+        import { type RouteConfig } from "@react-router/dev/routes";
+        import { tsRoutes } from "~/ts-routes";
+        import { viteRoutes } from "@cli-alias/vite-routes";
+        export default [...tsRoutes, ...viteRoutes] satisfies RouteConfig;
+      `,
+    });
+
+    let { stdout, stderr, status } = run(["routes"], { cwd });
+    expect(stderr.toString()).toBe("");
+    expect(status).toBe(0);
+    expect(stdout.toString().trim()).toBe(dedent`
+      <Routes>
+        <Route file="root.tsx">
+          <Route path="from-tsconfig" file="routes/ts.tsx" />
+          <Route path="from-vite" file="routes/vite.tsx" />
+        </Route>
+      </Routes>
+    `);
+  });
+
+  test("typegen resolves tsconfig.json paths and Vite resolve.alias in routes.ts", async () => {
+    const cwd = await createProject({
+      "vite.config.ts": dedent`
+        import path from "node:path";
+        import { defineConfig } from "vite";
+        import { reactRouter } from "@react-router/dev/vite";
+
+        export default defineConfig({
+          resolve: {
+            alias: {
+              "@cli-alias": path.resolve(import.meta.dirname, "cli-extra"),
+            },
+          },
+          plugins: [reactRouter()],
+        });
+      `,
+      "app/ts-routes.ts": dedent`
+        import { route } from "@react-router/dev/routes";
+        export const tsRoutes = [route("items/:id", "routes/item.tsx")];
+      `,
+      "cli-extra/vite-routes.ts": dedent`
+        import { route } from "@react-router/dev/routes";
+        export const viteRoutes = [route("admin", "routes/admin.tsx")];
+      `,
+      "app/routes/item.tsx": "export default function Item() { return null; }",
+      "app/routes/admin.tsx":
+        "export default function Admin() { return null; }",
+      "app/routes.ts": dedent`
+        import { type RouteConfig } from "@react-router/dev/routes";
+        import { tsRoutes } from "~/ts-routes";
+        import { viteRoutes } from "@cli-alias/vite-routes";
+        export default [...tsRoutes, ...viteRoutes] satisfies RouteConfig;
+      `,
+    });
+
+    let { stderr, status } = run(["typegen"], { cwd });
+    expect(stderr.toString()).toBe("");
+    expect(status).toBe(0);
+
+    let generated = readFileSync(
+      path.join(cwd, ".react-router/types/+routes.ts"),
+      "utf-8",
+    );
+    expect(generated).toContain('"/items/:id"');
+    expect(generated).toContain('"/admin"');
+  });
+
   test.describe("reveal", async () => {
     test("generates entry.{server,client}.tsx in the app directory", async () => {
       const cwd = await createProject();

@@ -867,6 +867,7 @@ export async function createConfigLoader({
   skipRoutes,
   validateConfig,
   rsc,
+  viteResolve,
 }: {
   watch: boolean;
   rootDirectory?: string;
@@ -874,6 +875,7 @@ export async function createConfigLoader({
   skipRoutes?: boolean;
   validateConfig?: ValidateConfigFunction;
   rsc?: boolean;
+  viteResolve?: ViteRunner.ResolveConfig;
 }): Promise<ConfigLoader> {
   root = Path.normalize(root ?? process.env.REACT_ROUTER_ROOT ?? process.cwd());
 
@@ -881,6 +883,7 @@ export async function createConfigLoader({
   let viteRunnerContext = await ViteRunner.createContext({
     root,
     mode,
+    resolve: viteResolve,
     // Filter out any info level logs from Vite's module runner
     customLogger: vite.createLogger("warn", {
       prefix: "[react-router]",
@@ -929,6 +932,58 @@ export async function createConfigLoader({
   let fsWatcher: FSWatcher | undefined;
   let changeHandlers: ChangeHandler[] = [];
 
+  let collectExternalWatchedFiles = () => {
+    let files = new Set<string>();
+    let realRoot = tryRealpath(root);
+    let realAppDirectory = tryRealpath(appDirectory);
+
+    let addIfExternal = (rawPath: string) => {
+      let filepath = Path.normalize(rawPath.replace(/[?#].*$/, ""));
+      if (
+        !Path.isAbsolute(filepath) ||
+        filepath.startsWith("\0") ||
+        filepath.includes("/node_modules/") ||
+        !isPathOutsideDefaultWatchScope(filepath, { root, appDirectory }) ||
+        !isPathOutsideDefaultWatchScope(filepath, {
+          root: realRoot,
+          appDirectory: realAppDirectory,
+        })
+      ) {
+        return;
+      }
+      files.add(filepath);
+    };
+
+    for (let id of viteRunnerContext.environment.moduleGraph.idToModuleMap.keys()) {
+      addIfExternal(id);
+    }
+    for (let tsconfigFile of viteRunnerContext.getTsconfigFiles()) {
+      addIfExternal(tsconfigFile);
+    }
+
+    return files;
+  };
+
+  let watchedExternalFiles = collectExternalWatchedFiles();
+
+  let syncExternalWatchedFiles = ({ prune }: { prune: boolean }) => {
+    let nextFiles = collectExternalWatchedFiles();
+    for (let file of nextFiles) {
+      if (!watchedExternalFiles.has(file)) {
+        watchedExternalFiles.add(file);
+        fsWatcher?.add(file);
+      }
+    }
+    if (prune) {
+      for (let file of Array.from(watchedExternalFiles)) {
+        if (!nextFiles.has(file)) {
+          watchedExternalFiles.delete(file);
+          fsWatcher?.unwatch(file);
+        }
+      }
+    }
+  };
+
   return {
     getConfig,
     onChange: (handler: ChangeHandler) => {
@@ -941,10 +996,18 @@ export async function createConfigLoader({
       changeHandlers.push(handler);
 
       if (!fsWatcher) {
-        fsWatcher = chokidar.watch([root, appDirectory], {
-          ignoreInitial: true,
-          ignored: (path) => isIgnoredByWatcher(path, { root, appDirectory }),
-        });
+        fsWatcher = chokidar.watch(
+          [root, appDirectory, ...watchedExternalFiles],
+          {
+            ignoreInitial: true,
+            ignored: (path) =>
+              isIgnoredByWatcher(path, {
+                root,
+                appDirectory,
+                watchedFiles: watchedExternalFiles,
+              }),
+          },
+        );
 
         fsWatcher.on("error", (error: unknown) => {
           let message = error instanceof Error ? error.message : String(error);
@@ -954,6 +1017,7 @@ export async function createConfigLoader({
         fsWatcher.on("all", async (...args) => {
           let [event, rawFilepath] = args;
           let filepath = Path.normalize(rawFilepath);
+          let realFilepath = tryRealpath(filepath);
 
           let fileAddedOrRemoved = event === "add" || event === "unlink";
 
@@ -971,10 +1035,24 @@ export async function createConfigLoader({
             updateReactRouterConfigFile();
           }
 
+          let tsconfigFiles = viteRunnerContext.getTsconfigFiles();
+          let tsconfigFileChanged =
+            tsconfigFiles.has(filepath) ||
+            tsconfigFiles.has(realFilepath) ||
+            (event === "add" &&
+              (filepath === Path.join(root, "tsconfig.json") ||
+                filepath === Path.join(root, "jsconfig.json")));
+
           let moduleGraphChanged =
             configFileAddedOrRemoved ||
+            tsconfigFileChanged ||
             Boolean(
-              viteRunnerContext.environment.moduleGraph.getModuleById(filepath),
+              viteRunnerContext.environment.moduleGraph.getModuleById(
+                filepath,
+              ) ??
+              viteRunnerContext.environment.moduleGraph.getModuleById(
+                realFilepath,
+              ),
             );
 
           // Bail out if no relevant changes detected
@@ -984,6 +1062,7 @@ export async function createConfigLoader({
 
           viteRunnerContext.environment.moduleGraph.invalidateAll();
           viteRunnerContext.runner.clearCache();
+          viteRunnerContext.clearTsconfigCache();
 
           let result = await getConfig();
 
@@ -996,6 +1075,8 @@ export async function createConfigLoader({
             fsWatcher!.unwatch(prevAppDirectory);
             fsWatcher!.add(appDirectory);
           }
+
+          syncExternalWatchedFiles({ prune: result.ok });
 
           let configCodeChanged =
             configFileAddedOrRemoved ||
@@ -1013,11 +1094,12 @@ export async function createConfigLoader({
             : undefined;
           let routeConfigCodeChanged =
             routeConfigFile !== undefined &&
-            isEntryFileDependency(
-              viteRunnerContext.environment.moduleGraph,
-              routeConfigFile,
-              filepath,
-            );
+            (tsconfigFileChanged ||
+              isEntryFileDependency(
+                viteRunnerContext.environment.moduleGraph,
+                routeConfigFile,
+                filepath,
+              ));
 
           let configChanged =
             result.ok &&
@@ -1062,15 +1144,18 @@ export async function loadConfig({
   rootDirectory,
   mode,
   skipRoutes,
+  viteResolve,
 }: {
   rootDirectory: string;
   mode: string;
   skipRoutes?: boolean;
+  viteResolve?: ViteRunner.ResolveConfig;
 }) {
   let configLoader = await createConfigLoader({
     rootDirectory,
     mode,
     skipRoutes,
+    viteResolve,
     watch: false,
   });
   let config = await configLoader.getConfig();
@@ -1251,6 +1336,14 @@ function findEntry(
   }
 }
 
+function tryRealpath(filePath: string): string {
+  try {
+    return Path.normalize(fs.realpathSync(filePath));
+  } catch {
+    return Path.normalize(filePath);
+  }
+}
+
 function isEntryFileDependency(
   moduleGraph: Vite.EnvironmentModuleGraph,
   entryFilepath: string,
@@ -1259,19 +1352,29 @@ function isEntryFileDependency(
 ): boolean {
   // Ensure normalized paths
   entryFilepath = Path.normalize(entryFilepath);
+  let realEntryFilepath = tryRealpath(entryFilepath);
   filepath = Path.normalize(filepath);
+  let realFilepath = tryRealpath(filepath);
 
-  if (visited.has(filepath)) {
+  if (visited.has(filepath) || visited.has(realFilepath)) {
     return false;
   }
 
   visited.add(filepath);
+  visited.add(realFilepath);
 
-  if (filepath === entryFilepath) {
+  if (
+    filepath === entryFilepath ||
+    filepath === realEntryFilepath ||
+    realFilepath === entryFilepath ||
+    realFilepath === realEntryFilepath
+  ) {
     return true;
   }
 
-  let mod = moduleGraph.getModuleById(filepath);
+  let mod =
+    moduleGraph.getModuleById(filepath) ??
+    moduleGraph.getModuleById(realFilepath);
 
   if (!mod) {
     return false;
@@ -1285,6 +1388,7 @@ function isEntryFileDependency(
 
     if (
       importer.id === entryFilepath ||
+      importer.id === realEntryFilepath ||
       isEntryFileDependency(moduleGraph, entryFilepath, importer.id, visited)
     ) {
       return true;
@@ -1294,18 +1398,38 @@ function isEntryFileDependency(
   return false;
 }
 
-export function isIgnoredByWatcher(
+function isPathOutsideDefaultWatchScope(
   path: string,
   { root, appDirectory }: { root: string; appDirectory: string },
 ): boolean {
-  let dirname = Path.dirname(path);
+  let normalizedPath = Path.normalize(path);
+  let dirname = Path.dirname(normalizedPath);
 
-  let ignoredByPath =
+  return (
     !dirname.startsWith(appDirectory) &&
     // Ensure we're only watching files outside of the app directory
     // that are at the root level, not nested in subdirectories
-    path !== root && // Watch the root directory itself
-    dirname !== root; // Watch files at the root level
+    normalizedPath !== root && // Watch the root directory itself
+    dirname !== root // Watch files at the root level
+  );
+}
+
+export function isIgnoredByWatcher(
+  path: string,
+  {
+    root,
+    appDirectory,
+    watchedFiles,
+  }: {
+    root: string;
+    appDirectory: string;
+    watchedFiles?: ReadonlySet<string>;
+  },
+): boolean {
+  let normalizedPath = Path.normalize(path);
+  let ignoredByPath =
+    !watchedFiles?.has(normalizedPath) &&
+    isPathOutsideDefaultWatchScope(normalizedPath, { root, appDirectory });
 
   if (ignoredByPath) {
     return true;
