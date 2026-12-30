@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+
 import type { DiscoveryState, RouteDiscoveryRuntime } from "./route-discovery";
 import type { StaticHandlerContext } from "../../router/router";
 
@@ -33,6 +35,7 @@ export interface FrameworkContextObject {
   serializeError?(error: Error): SerializedError;
   renderMeta?: {
     didRenderScripts?: boolean;
+    pendingStream?: ReactElement;
     streamCache?: Record<
       number,
       Promise<void> & {

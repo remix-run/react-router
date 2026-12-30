@@ -115,7 +115,10 @@ function createHydratedRouter({
     invariant(stream, "No stream found for single fetch decoding");
     ssrInfo.context.stream = undefined;
     ssrInfo.stateDecodingPromise = decodeViaTurboStream(stream, window)
-      .then((value) => {
+      .then(async (value) => {
+        if (localSsrInfo.context.deferredScripts) {
+          await waitForScriptsBoundary();
+        }
         ssrInfo!.context.state =
           value.value as typeof localSsrInfo.context.state;
         localSsrInfo.stateDecodingPromise!.value = true;
@@ -265,6 +268,27 @@ function createHydratedRouter({
   window.__reactRouterDataRouter = router;
 
   return router;
+}
+
+// React may execute the streamed bootstrap while the Suspense content is
+// still staged in a hidden container. Starting hydration there can replace
+// the boundary before React moves its server HTML into the document.
+function waitForScriptsBoundary() {
+  let stream = document.querySelector("[data-react-router-stream]");
+  let container = stream?.parentElement?.closest("div[hidden][id]");
+  if (!container || document.readyState !== "loading") return;
+  return new Promise<void>((resolve) => {
+    function finish() {
+      observer.disconnect();
+      document.removeEventListener("DOMContentLoaded", finish);
+      resolve();
+    }
+    let observer = new MutationObserver(() => {
+      if (!container.contains(stream)) finish();
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", finish);
+  });
 }
 
 /**
