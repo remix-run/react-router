@@ -280,7 +280,10 @@ function stripBasenameFromAction(action: string, basename: string) {
   if (basename === "/") return action;
 
   let path = parsePath(action);
-  let pathname = stripBasename(path.pathname || "", basename);
+  // Relative and query/hash-only actions (no absolute pathname) are resolved
+  // by the router against the current location, so basename does not apply.
+  if (!path.pathname || !path.pathname.startsWith("/")) return action;
+  let pathname = stripBasename(path.pathname, basename);
   return pathname == null ? null : createPath({ ...path, pathname });
 }
 
