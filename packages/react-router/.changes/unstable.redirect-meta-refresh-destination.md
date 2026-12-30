@@ -1,4 +1,0 @@
-Keep a leading quote from being stripped in the RSC redirect meta refresh fallback, and check redirect locations the same way everywhere
-
-- A redirect location that starts with a quote is written into the meta refresh tag with a `./` prefix, so the browser keeps it as a relative path instead of stripping the quote and following it to another origin. Leading whitespace is dropped, as the URL parser does for a `Location` header.
-- Locations that only become external once the browser parses them, such as `///example.com/path` or `/\example.com/path`, are rejected with `External navigation is not allowed`. This applies to RSC `Location` headers, to redirects thrown by the HTML renderer, to `RSCStaticRouter`, and to redirects caught by route error boundaries, both on the server and in the browser. The meta refresh fallback leaves its tag out for them. Explicit external locations such as `https://example.com/path` or `//example.com/path` are unchanged.
