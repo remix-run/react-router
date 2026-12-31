@@ -1868,6 +1868,62 @@ function testDomRouter(
           `);
       });
 
+      it.each([
+        ["Form", "dialog"],
+        ["fetcher.Form", "DIALOG"],
+      ])(
+        "leaves a button in a <%s> with formMethod=%s to the browser",
+        async (type, formMethod) => {
+          let actionSpy = jest.fn(() => null);
+          let router = createTestRouter(
+            [
+              {
+                path: "/",
+                action: actionSpy,
+                Component: Home,
+                ErrorBoundary: () => <h1>Error</h1>,
+              },
+            ],
+            { window: getWindow("/") },
+          );
+          render(<RouterProvider router={router} />);
+
+          function Home() {
+            let fetcher = useFetcher();
+            let FormComponent = type === "Form" ? Form : fetcher.Form;
+            return (
+              <dialog open>
+                <h1>Edit</h1>
+                <FormComponent method="post">
+                  <button type="submit" formMethod={formMethod}>
+                    Cancel
+                  </button>
+                </FormComponent>
+              </dialog>
+            );
+          }
+
+          // jsdom doesn't implement closing the dialog, so check that the
+          // router didn't handle the event and then cancel it
+          let defaultPrevented;
+          window.addEventListener(
+            "submit",
+            (event) => {
+              defaultPrevented = event.defaultPrevented;
+              event.preventDefault();
+            },
+            { once: true },
+          );
+          await act(async () => {
+            fireEvent.click(screen.getByText("Cancel"));
+          });
+
+          expect(screen.getByRole("heading")).toHaveTextContent("Edit");
+          expect(defaultPrevented).toBe(false);
+          expect(actionSpy).not.toHaveBeenCalled();
+        },
+      );
+
       it("allows a button to override the <form action>", async () => {
         let router = createTestRouter(
           [

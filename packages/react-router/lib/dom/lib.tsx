@@ -1974,14 +1974,19 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(
     let submitHandler: React.SubmitEventHandler<HTMLFormElement> = (event) => {
       onSubmit && onSubmit(event);
       if (event.defaultPrevented) return;
-      event.preventDefault();
 
       let submitter = (event as unknown as HTMLSubmitEvent).nativeEvent
         .submitter as HTMLFormSubmitter | null;
 
+      // Let the browser handle `formmethod="dialog"`, which closes the
+      // surrounding `<dialog>` without submitting the form
+      let submitterMethod = submitter?.getAttribute("formmethod");
+      if (submitterMethod?.toLowerCase() === "dialog") return;
+
+      event.preventDefault();
+
       let submitMethod =
-        (submitter?.getAttribute("formmethod") as HTMLFormMethod | undefined) ||
-        method;
+        (submitterMethod as HTMLFormMethod | undefined) || method;
 
       let doSubmit = () =>
         submit(submitter || event.currentTarget, {
