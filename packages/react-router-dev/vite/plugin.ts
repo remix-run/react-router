@@ -56,6 +56,7 @@ import {
   getCssStringFromViteDevModuleCode,
   getStylesForPathname,
   isCssModulesFile,
+  resolveDependantChunks,
 } from "./styles";
 import * as VirtualModule from "./virtual-module";
 import { resolveFileUrl } from "./resolve-file-url";
@@ -406,33 +407,6 @@ const getReactRouterManifestBuildAssets = (
     ),
   };
 };
-
-function resolveDependantChunks(
-  viteManifest: Vite.Manifest,
-  entryChunks: Vite.ManifestChunk[],
-): Vite.ManifestChunk[] {
-  let chunks = new Set<Vite.ManifestChunk>();
-
-  function walk(chunk: Vite.ManifestChunk) {
-    if (chunks.has(chunk)) {
-      return;
-    }
-
-    chunks.add(chunk);
-
-    if (chunk.imports) {
-      for (let importKey of chunk.imports) {
-        walk(viteManifest[importKey]);
-      }
-    }
-  }
-
-  for (let entryChunk of entryChunks) {
-    walk(entryChunk);
-  }
-
-  return Array.from(chunks);
-}
 
 function getAllDynamicCssFiles(
   ctx: ReactRouterPluginContext,
