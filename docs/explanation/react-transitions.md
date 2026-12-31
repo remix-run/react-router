@@ -116,25 +116,25 @@ fetcher.submit(data, { method: "post", action: "/path" });
 startTransition(() => navigate("/path"));
 startTransition(() => {
   setOptimistic(something);
-  return navigate("/path"));
+  return navigate("/path");
 });
 
 // ✅ Awaited promise
 startTransition(async () => {
   setOptimistic(something);
-  await navigate("/path"));
+  await navigate("/path");
 });
 
 // ❌ Non-returned promise
 startTransition(() => {
   setOptimistic(something);
-  navigate("/path"));
+  navigate("/path");
 });
 
 // ❌ Non-Awaited promise
 startTransition(async () => {
   setOptimistic(something);
-  navigate("/path"));
+  navigate("/path");
 });
 ```
 
