@@ -1,0 +1,1 @@
+Add optional `modulePreloadFetchPriority` prop to `<Scripts>` to set `fetchPriority` on entry-import and route-module `<link rel="modulepreload">` elements without affecting the manifest, entry module, or `<script>` tags
