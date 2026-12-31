@@ -118,6 +118,21 @@ describe("matchRoutes", () => {
     expect(matches[1].route).toBe(userProfileRoute);
   });
 
+  it.each([
+    ["fix%2Fmy-fix", "fix/my-fix"],
+    ["fix%2fmy-fix", "fix/my-fix"],
+    ["fix%252Fmy-fix", "fix%2Fmy-fix"],
+    ["fix%252fmy-fix", "fix%2fmy-fix"],
+    ["fix%25252Fmy-fix", "fix%252Fmy-fix"],
+    ["fix%2Fmy%252Ffix", "fix/my%2Ffix"],
+  ])("decodes the branch parameter in %s once", (segment, branch) => {
+    let matches = matchRoutes(
+      [{ path: "/branches", children: [{ path: ":branch" }] }],
+      `/branches/${segment}`,
+    );
+    expect(matches?.[1].params).toEqual({ branch });
+  });
+
   describe("with a basename", () => {
     it("matches a pathname that starts with the basename", () => {
       expect(pickPaths(routes, "/app/users/mj", "/app")).toEqual([
