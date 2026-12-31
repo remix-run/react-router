@@ -5313,6 +5313,36 @@ function testDomRouter(
         expect(formData.get("b")).toBe("2");
       });
 
+      it("gathers form data from a submitter in an iframe", async () => {
+        let actionSpy = jest.fn();
+        let router = createTestRouter(
+          [{ path: "/", action: actionSpy, Component: FormPage }],
+          { window: getWindow("/") },
+        );
+        let { container } = render(<iframe title="Form" />);
+        let frame = container.querySelector("iframe")!;
+        let { getByText } = render(<RouterProvider router={router} />, {
+          baseElement: frame.contentDocument!.body,
+        });
+
+        function FormPage() {
+          return (
+            <Form method="post">
+              <input name="item" defaultValue="note" />
+              <button name="intent" value="save">
+                Submit
+              </button>
+            </Form>
+          );
+        }
+
+        fireEvent.click(getByText("Submit"));
+        expect(actionSpy).toHaveBeenCalledTimes(1);
+        let formData = await actionSpy.mock.calls[0][0].request.formData();
+        expect(formData.get("item")).toBe("note");
+        expect(formData.get("intent")).toBe("save");
+      });
+
       it("gathers form data on submit(form) submissions", async () => {
         let actionSpy = jest.fn();
         let router = createTestRouter(

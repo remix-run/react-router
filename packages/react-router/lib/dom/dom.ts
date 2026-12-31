@@ -7,7 +7,15 @@ export const defaultMethod: HTMLFormMethod = "get";
 const defaultEncType: FormEncType = "application/x-www-form-urlencoded";
 
 export function isHtmlElement(object: any): object is HTMLElement {
-  return typeof HTMLElement !== "undefined" && object instanceof HTMLElement;
+  if (typeof HTMLElement !== "undefined" && object instanceof HTMLElement) {
+    return true;
+  }
+
+  // A form rendered into an iframe uses that window's HTMLElement constructor.
+  let ownerHTMLElement = object?.ownerDocument?.defaultView?.HTMLElement;
+  return (
+    typeof ownerHTMLElement === "function" && object instanceof ownerHTMLElement
+  );
 }
 
 export function isButtonElement(object: any): object is HTMLButtonElement {
