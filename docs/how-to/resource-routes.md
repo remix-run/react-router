@@ -80,7 +80,7 @@ Resource Routes are flexible when it comes to the return type - you can return [
 Throwing an `Error` from Resource route (or anything other than a `Response`/`data()`) will trigger [`handleError`][handleError] and result in a 500 HTTP Response:
 
 ```tsx
-export function action() {
+export async function action() {
   let db = await getDb();
   if (!db) {
     // Fatal error - return a 500 response and trigger `handleError`
@@ -95,13 +95,13 @@ If a resource route generates a `Response` (via `new Response()` or `data()`), i
 ```tsx
 export function action() {
   // Non-fatal error - don't trigger `handleError`:
-  throw new Response(
+  throw Response.json(
     { error: "Unauthorized" },
     { status: 401 },
   );
 
   // These 3 are equivalent to the above
-  return new Response(
+  return Response.json(
     { error: "Unauthorized" },
     { status: 401 },
   );

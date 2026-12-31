@@ -111,7 +111,9 @@ Here's an example middleware to check for logged in users and set the user in
 
 ```tsx filename=routes/_auth.tsx
 async function authMiddleware({ request, context }) {
-  const session = await getSession(request);
+  const session = await getSession(
+    request.headers.get("Cookie"),
+  );
   const userId = session.get("userId");
 
   if (!userId) {
