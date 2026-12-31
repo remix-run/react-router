@@ -382,17 +382,21 @@ function isValidGithubRepoUrl(
   try {
     let url = new URL(input);
     let pathSegments = url.pathname.slice(1).split("/");
+    let isRepoRootWithSlash = /^\/[^/]+\/[^/]+\/$/.test(url.pathname);
 
     return (
       url.protocol === "https:" &&
       url.hostname === "github.com" &&
-      // The pathname must have at least 2 segments. If it has more than 2, the
-      // third must be "tree" and it must have at least 4 segments.
+      // The pathname must have at least 2 segments. If it has more than 2, it
+      // must be the repo root with a trailing slash, or the third must be
+      // "tree" and it must have at least 4 segments.
       // https://github.com/:owner/:repo
+      // https://github.com/:owner/:repo/
       // https://github.com/:owner/:repo/tree/:ref
       pathSegments.length >= 2 &&
       (pathSegments.length > 2
-        ? pathSegments[2] === "tree" && pathSegments.length >= 4
+        ? isRepoRootWithSlash ||
+          (pathSegments[2] === "tree" && pathSegments.length >= 4)
         : true)
     );
   } catch {
@@ -460,7 +464,8 @@ function getRepoInfo(validatedGithubUrl: string): RepoInfo {
   ];
   let filePath = file.join("/");
 
-  if (tree === undefined) {
+  // `tree` is an empty string for a repo root URL with a trailing slash
+  if (tree === undefined || tree === "") {
     return {
       owner,
       name,
