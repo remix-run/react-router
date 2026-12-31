@@ -457,6 +457,30 @@ describe("create-react-router CLI", () => {
     expect(existsSync(path.join(projectDir, "app/root.tsx"))).toBeTruthy();
   });
 
+  it.each([
+    "https://github.com/react-router-fake-tester-username/react-router-fake-tester-repo",
+    "https://github.com/react-router-fake-tester-username/react-router-fake-tester-repo/",
+  ])("works for GitHub repo URL %s", async (template) => {
+    let projectDir = getProjectDir(
+      template.endsWith("/") ? "github-url-trailing-slash" : "github-url",
+    );
+
+    let { status, stderr } = await execCreateReactRouter({
+      args: [
+        projectDir,
+        "--template",
+        template,
+        "--no-git-init",
+        "--no-install",
+      ],
+    });
+
+    expect(stderr.trim()).toBeFalsy();
+    expect(status).toBe(0);
+    expect(existsSync(path.join(projectDir, "package.json"))).toBeTruthy();
+    expect(existsSync(path.join(projectDir, "app/root.tsx"))).toBeTruthy();
+  });
+
   it("works for remote tarballs", async () => {
     let projectDir = getProjectDir("remote-tarball");
 
