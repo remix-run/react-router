@@ -360,20 +360,26 @@ export interface RouterProviderProps {
 // We never wait for a view transition's animation to start, so nothing else
 // observes `ready`. A skipped transition rejects it: with an `AbortError` when
 // `skipTransition()` or a newer transition skipped it, and with an
-// `InvalidStateError` when the browser skips it in a hidden document. Handle
-// those rejections and rethrow any other one, such as a duplicate
-// `view-transition-name`.
+// `InvalidStateError` when the browser skips it in a hidden document or because
+// the viewport was resized. Handle those rejections and rethrow any other one.
+// A duplicate `view-transition-name` is an `InvalidStateError` too, and the
+// messages differ between browsers, so check the viewport's size instead.
 function handleSkippedViewTransition(
   transition: ViewTransition,
-  document: Document,
+  window: Window,
 ) {
+  let { innerWidth, innerHeight } = window;
   transition.ready.catch((reason: unknown) => {
+    let name =
+      typeof reason === "object" && reason !== null && "name" in reason
+        ? reason.name
+        : undefined;
+    let resized =
+      window.innerWidth !== innerWidth || window.innerHeight !== innerHeight;
     let skipped =
-      document.visibilityState === "hidden" ||
-      (typeof reason === "object" &&
-        reason !== null &&
-        "name" in reason &&
-        reason.name === "AbortError");
+      window.document.visibilityState === "hidden" ||
+      name === "AbortError" ||
+      (name === "InvalidStateError" && resized);
     if (!skipped) throw reason;
   });
 }
@@ -541,7 +547,7 @@ export function RouterProvider({
         let t = router.window!.document.startViewTransition(() => {
           reactDomFlushSyncImpl(() => setStateImpl(newState));
         });
-        handleSkippedViewTransition(t, router.window!.document);
+        handleSkippedViewTransition(t, router.window!);
 
         // Clean up after the animation completes
         t.finished.finally(() => {
@@ -640,7 +646,7 @@ export function RouterProvider({
         }
         await renderPromise;
       });
-      handleSkippedViewTransition(transition, router.window.document);
+      handleSkippedViewTransition(transition, router.window);
       transition.finished.finally(() => {
         setRenderDfd(undefined);
         setTransition(undefined);

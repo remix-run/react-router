@@ -10248,6 +10248,10 @@ function testDomRouter(
           "Transition was skipped. New ViewTransition started",
           "AbortError",
         );
+        let viewportResized = new DOMException(
+          "Transition was aborted because of invalid state. Viewport size changed",
+          "InvalidStateError",
+        );
 
         // Jest fails the test if `ready`'s rejection goes unhandled
         async function navigateWithSkippedViewTransition({
@@ -10255,21 +10259,35 @@ function testDomRouter(
           visibilityState,
           flushSync,
           ready,
+          resize,
         }: {
           reason: DOMException;
           visibilityState: DocumentVisibilityState;
           flushSync: boolean;
           ready?: Promise<void>;
+          resize?: "innerWidth" | "innerHeight";
         }) {
           let testWindow = getWindow("/");
           Object.defineProperty(testWindow.document, "visibilityState", {
             configurable: true,
             get: () => visibilityState,
           });
-          testWindow.document.startViewTransition = skippedViewTransition(
-            reason,
-            ready,
-          ) as unknown as Document["startViewTransition"];
+          let skipViewTransition = skippedViewTransition(reason, ready);
+          testWindow.document.startViewTransition = ((
+            update: () => unknown,
+          ) => {
+            let transition = skipViewTransition(update);
+            if (resize) {
+              // The viewport has its new size by the time `ready` rejects
+              queueMicrotask(() => {
+                Object.defineProperty(testWindow, resize, {
+                  configurable: true,
+                  value: testWindow[resize] - 100,
+                });
+              });
+            }
+            return transition;
+          }) as unknown as Document["startViewTransition"];
           let transitioningToPage: boolean[] = [];
           let router = createTestRouter(
             [
@@ -10327,13 +10345,40 @@ function testDomRouter(
           expect(transitioningToPage.at(-1)).toBe(false);
         });
 
-        it.each([false, true])(
-          "rethrows unexpected ready rejections in a visible document (flushSync: %s)",
-          async (flushSync) => {
-            let reason = new DOMException(
-              "Duplicate view-transition-name",
-              "InvalidStateError",
-            );
+        it.each([
+          { resize: "innerWidth", flushSync: false },
+          { resize: "innerWidth", flushSync: true },
+          { resize: "innerHeight", flushSync: false },
+        ] as const)(
+          "handles a transition skipped by a viewport resize ($resize, flushSync: $flushSync)",
+          async ({ resize, flushSync }) => {
+            let transitioningToPage = await navigateWithSkippedViewTransition({
+              reason: viewportResized,
+              visibilityState: "visible",
+              flushSync,
+              resize,
+            });
+            expect(transitioningToPage).toContain(true);
+            expect(transitioningToPage.at(-1)).toBe(false);
+          },
+        );
+
+        let duplicateName = new DOMException(
+          "Duplicate view-transition-name",
+          "InvalidStateError",
+        );
+        let updateTimedOut = new DOMException(
+          "Transition was aborted because of timeout in DOM update",
+          "TimeoutError",
+        );
+
+        it.each([
+          { reason: duplicateName, flushSync: false, resize: undefined },
+          { reason: duplicateName, flushSync: true, resize: undefined },
+          { reason: updateTimedOut, flushSync: false, resize: "innerWidth" },
+        ] as const)(
+          "rethrows unexpected ready rejections in a visible document ($reason.name, flushSync: $flushSync, resize: $resize)",
+          async ({ reason, flushSync, resize }) => {
             let ready = Promise.reject<void>(reason);
             let catchReady = ready.catch.bind(ready);
             let handledReady: Promise<unknown> | undefined;
@@ -10351,6 +10396,7 @@ function testDomRouter(
               visibilityState: "visible",
               flushSync,
               ready,
+              resize,
             });
 
             expect(handledReady).toBeDefined();
