@@ -1408,14 +1408,33 @@ export function explodeOptionalSegments(path: string): string[] {
 }
 
 function rankRouteBranches(branches: RouteBranch[]): void {
-  branches.sort((a, b) =>
-    a.score !== b.score
-      ? b.score - a.score // Higher score first
-      : compareIndexes(
-          a.routesMeta.map((meta) => meta.childrenIndex),
-          b.routesMeta.map((meta) => meta.childrenIndex),
-        ),
-  );
+  // Tie-break equal scores by flattened position. Flattening is depth-first
+  // and visits siblings in declaration order, so this preserves every
+  // existing equal-score behavior: earlier siblings with identical paths
+  // are tried first, child branches come before their parents, and
+  // exploded optional-segment variants keep their required-before-omitted
+  // order.
+  //
+  // The previous comparator compared childrenIndex arrays and returned 0
+  // for non-siblings, which made equivalence non-transitive
+  // ([0, 2] ~ [1, 0] and [1, 0] ~ [0, 1], yet [0, 2] > [0, 1]) and so was
+  // not a valid strict weak ordering for Array.prototype.sort. A purely
+  // index-based ordering cannot replace it without changing behavior:
+  // nested equal-score branches ([0] vs [0, 0], e.g. nested "/") need the
+  // deeper branch first, while exploded optional segments
+  // (/:lang [0] vs /:slug [0, 0]) need the parent branch first, and only
+  // flattened position distinguishes those cases. Position is a total
+  // order, so the resulting comparator is a strict weak ordering.
+  let ranked = branches
+    .map((branch, index) => ({ branch, index }))
+    .sort((a, b) =>
+      a.branch.score !== b.branch.score
+        ? b.branch.score - a.branch.score // Higher score first
+        : a.index - b.index,
+    );
+  ranked.forEach(({ branch }, index) => {
+    branches[index] = branch;
+  });
 }
 
 const paramRe = /^:[\w-]+$/;
@@ -1452,21 +1471,6 @@ function computeScore(path: string, index: boolean | undefined): number {
         ),
       initialScore,
     );
-}
-
-function compareIndexes(a: number[], b: number[]): number {
-  let siblings =
-    a.length === b.length && a.slice(0, -1).every((n, i) => n === b[i]);
-
-  return siblings
-    ? // If two routes are siblings, we should try to match the earlier sibling
-      // first. This allows people to have fine-grained control over the matching
-      // behavior by simply putting routes with identical paths in the order they
-      // want them tried.
-      a[a.length - 1] - b[b.length - 1]
-    : // Otherwise, it doesn't really make sense to rank non-siblings by index,
-      // so they sort equally.
-      0;
 }
 
 function matchRouteBranch<
