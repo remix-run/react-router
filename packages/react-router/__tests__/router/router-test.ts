@@ -2266,6 +2266,31 @@ describe("a router", () => {
       });
     });
 
+    it("derives statusText from the status for thrown data() values", async () => {
+      let t = setup({
+        routes: TASK_ROUTES,
+        initialEntries: ["/"],
+        hydrationData: {
+          loaderData: {
+            root: "ROOT_DATA",
+            index: "INDEX_DATA",
+          },
+        },
+      });
+
+      let nav = await t.navigate("/tasks");
+      await nav.loaders.tasks.reject(data("broken", { status: 404 }));
+      expect(t.router.state).toMatchObject({
+        navigation: IDLE_NAVIGATION,
+        loaderData: {
+          root: "ROOT_DATA",
+        },
+        errors: {
+          tasks: new ErrorResponseImpl(404, "Not Found", "broken"),
+        },
+      });
+    });
+
     it("sends proper arguments to actions", async () => {
       let t = setup({
         routes: TASK_ROUTES,
