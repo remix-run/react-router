@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Route, createRoutesFromChildren } from "react-router";
+import { Link, Route, createRoutesFromChildren } from "react-router";
 
 describe("creating routes from JSX", () => {
   it("creates a route config of nested JavaScript objects", () => {
@@ -246,6 +246,12 @@ describe("creating routes from JSX", () => {
        },
      ]
     `);
+  });
+
+  it("uses the display name for a child without a function name", () => {
+    expect(() => createRoutesFromChildren(<Link to="/" />)).toThrow(
+      "[Link] is not a <Route> component",
+    );
   });
 
   it("throws when the index route has children", () => {
