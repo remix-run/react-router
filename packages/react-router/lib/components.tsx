@@ -2061,10 +2061,11 @@ export function createRoutesFromChildren(
       return;
     }
 
+    let type: string | React.ComponentType = element.type;
     invariant(
-      element.type === Route,
+      type === Route,
       `[${
-        typeof element.type === "string" ? element.type : element.type.name
+        typeof type === "string" ? type : (type.name ?? type.displayName)
       }] is not a <Route> component. All component children of <Routes> must be a <Route> or <React.Fragment>`,
     );
 
