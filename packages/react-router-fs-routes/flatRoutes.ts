@@ -316,7 +316,13 @@ function findRouteModuleForFolder(
   ignoredFileRegex: RegExp[],
 ): string | null {
   let relativePath = path.relative(appDirectory, filepath);
-  let isIgnored = ignoredFileRegex.some((regex) => regex.test(relativePath));
+  let normalizedPath = normalizeSlashes(relativePath);
+  // Keep matching existing Windows globs with escaped backslashes.
+  let isIgnored = ignoredFileRegex.some(
+    (regex) =>
+      regex.test(normalizedPath) ||
+      (normalizedPath !== relativePath && regex.test(relativePath)),
+  );
   if (isIgnored) return null;
 
   let routeRouteModule = findFile(filepath, "route", routeModuleExts);
