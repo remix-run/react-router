@@ -251,7 +251,10 @@ export interface MemoryHistory extends History {
 export function createMemoryHistory(
   options: MemoryHistoryOptions = {},
 ): MemoryHistory {
-  let { initialEntries = ["/"], initialIndex, v5Compat = false } = options;
+  let { initialEntries, initialIndex, v5Compat = false } = options;
+  if (!initialEntries?.length) {
+    initialEntries = ["/"];
+  }
   let entries: Location[]; // Declare so we can access from createMemoryLocation
   entries = initialEntries.map((entry, index) =>
     createMemoryLocation(
