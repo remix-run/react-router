@@ -203,6 +203,18 @@ describe("a memory history with some initial entries", () => {
     expect(deltas).toEqual([-1, 0, 2, 0, 0]);
   });
 
+  it("starts at the root when initialEntries is empty", () => {
+    let history = createMemoryHistory({ initialEntries: [] });
+
+    expect(history.index).toBe(0);
+    expect(history.location).toMatchObject({ pathname: "/", key: "default" });
+
+    history.push("/shop");
+    expect(history.location.pathname).toBe("/shop");
+    history.go(-1);
+    expect(history.location.pathname).toBe("/");
+  });
+
   it("clamps the initial index to a valid value", () => {
     let history = createMemoryHistory({
       initialEntries: ["/one", "/two", "/three"],
