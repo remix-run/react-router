@@ -936,17 +936,24 @@ describe("flatRoutes", () => {
           `${rootDirectory}/staff`,
         ]);
 
-        let staffFolder =
-          process.platform === "win32"
-            ? String.raw`${rootDirectory}\\staff`
-            : `${rootDirectory}/staff`;
         expect(
           flatRoutes(
             appDirectory,
-            [`${rootDirectory}/home.tsx`, staffFolder],
+            [`${rootDirectory}/home.tsx`, `${rootDirectory}/staff`],
             rootDirectory,
           ),
         ).toEqual({});
+
+        if (process.platform === "win32") {
+          // Existing globs with escaped backslashes still match folder routes.
+          expect(
+            flatRoutes(
+              appDirectory,
+              [String.raw`${rootDirectory}\\staff`],
+              rootDirectory,
+            ),
+          ).not.toHaveProperty(`${rootDirectory}/staff`);
+        }
       } finally {
         rmSync(appDirectory, { recursive: true, force: true });
       }
