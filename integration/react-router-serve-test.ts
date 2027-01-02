@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+
 import { test, expect } from "@playwright/test";
 
 import { PlaywrightFixture } from "./helpers/playwright-fixture.js";
@@ -78,6 +81,28 @@ test.describe("react-router-serve", () => {
         await app.goto("/");
         await app.clickLink("/burgers");
         await page.waitForSelector("text=cheeseburger");
+      });
+
+      test("treats an empty PORT as unset", async () => {
+        let proc = spawn(
+          process.argv[0],
+          [
+            "node_modules/@react-router/serve/dist/cli.js",
+            "build/server/index.js",
+          ],
+          {
+            cwd: fixture.projectDir,
+            env: { NODE_ENV: "production", PORT: "" },
+          },
+        );
+        try {
+          // The server should be reachable at the URL it logs on startup.
+          let [output] = await once(proc.stdout, "data");
+          let [serverUrl] = String(output).match(/http:\/\/localhost:\d+/)!;
+          expect((await fetch(serverUrl)).status).toBe(200);
+        } finally {
+          proc.kill();
+        }
       });
     });
   }

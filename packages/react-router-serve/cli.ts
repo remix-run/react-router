@@ -63,7 +63,7 @@ function isRSCServerBuild(build: unknown): build is RSCServerBuildModule {
 }
 
 function parseNumber(raw?: string) {
-  if (raw === undefined) return undefined;
+  if (!raw) return undefined;
   let maybe = Number(raw);
   if (Number.isNaN(maybe)) return undefined;
   return maybe;
